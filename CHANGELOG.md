@@ -3,6 +3,125 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
+## 0.5.0 — 2026-11-28
+
+Per-app ZFS datasets and restore points, automatic updates with snapshot
+rollback, safe network editing, a tabbed System page with full action
+history, and two-way Podman netavark switching on FreeBSD.
+
+### Storage & ZFS restore points
+
+- **A ZFS dataset of its own for each new app.** On hosts where App data
+  lives on ZFS, new installs create their own child dataset automatically
+  so snapshots and deletes stay scoped to one app. Existing plain-folder
+  apps can be moved one at a time from **Settings > Storage** (with
+  downtime and free-space estimates) or in bulk through the unified jobs
+  banner. Stateless apps are labeled **No app data**. (#315, #336, #339,
+  #342, #353)
+- **Restore points, manual snapshots, and kept copies.** Each stack's
+  **History** tab lists its ZFS restore points with one-click restore (app
+  only, or app and data), manual **Save restore point** with an optional
+  note, and a **Keep forever** toggle that exempts a snapshot from pruning.
+  Daily restore points run on a configurable schedule and retention policy
+  in **Settings**, with per-app overrides. Rolling back or starting fresh
+  can preserve current data as a kept copy rather than deleting it. (#334,
+  #339, #341, #343, #347, #358)
+- **Remember kept app data on reinstall.** When a stack is deleted while
+  keeping its data, reinstalling detects the existing folder or dataset and
+  lets you reuse it or set it aside into **System > Cleanup** (or
+  **History > Restore points** on ZFS). (#347, #358)
+- **FreeBSD UFS (`vfs`) setup fix.** On FreeBSD hosts without ZFS, Setup
+  and **System > Checks** detect Podman's default `driver = "zfs"` mismatch
+  and offer a one-click switch to `vfs`. Note: Podman's `vfs` storage
+  driver copies full image layers instead of sharing snapshots, so disk
+  usage is significantly higher than ZFS and interrupted pulls can leave
+  unreferenced layers behind. (#348)
+
+### Automatic updates & history
+
+- **Automatic updates with snapshot safety.** Automatic updates default to
+  off for new installs, with a bulk toggle in **Settings** and per-stack
+  opt-in. Before an automatic update runs on a ZFS-backed stack, fjord
+  saves a pre-update restore point and automatically rolls back if the
+  updated stack fails to come up healthy. (#333, #338)
+- **Action history and failed log excerpts.** Every stack gains a
+  **History** tab recording installs, starts, updates, restores, and
+  failures, and **System > History** aggregates activity across all apps.
+  Failed actions capture bounded, ANSI-stripped, secret-redacted log
+  excerpts so unattended failures explain themselves without digging
+  through raw container logs. Repeated unattended failures collapse into
+  counted notices. (#312, #326, #337, #345, #349, #352, #354)
+- **Unified Jobs banner.** Bulk operations (Update all, bulk dataset
+  migration) report live progress in a single top banner and keep your
+  active tab when moving between stacks. (#353)
+
+### Networking & FreeBSD netavark
+
+- **Safe editing for existing networks.** Each network row on **Networks**
+  now has an **Edit** dialog. Idle networks can be edited in full across
+  CNI conflists and non-conflist backends; networks with attached apps lock
+  breaking fields (bridge, address mode, IPv4 subnet) while allowing safe
+  in-place updates to gateway, pool range, IPv6 segment, MTU, and optional
+  DHCP segment, refusing any edit that would invalidate a stack's pinned
+  IPv4 or IPv6 address. (#360, #362)
+- **Expandable attached apps list.** Network rows replace truncated raw
+  container-name chips with a clickable count pill (`N apps`) that expands
+  an inline list of attached stacks (status indicator, clickable stack
+  link, live or pinned IPs, and badges) alongside any external containers.
+  (#360)
+- **Two-way Podman netavark switching on FreeBSD.** fjord follows Podman's
+  active network backend (CNI or netavark), checks the three pf anchors
+  netavark needs, moves Podman's DNS server off a taken port 53, runs
+  `netavark-migrate`, restores networks and stacks after switching, and
+  lets you switch both ways from **System**. (#289, #291, #292, #293, #294,
+  #306, #311, #316, #328)
+- **External network discovery and boot DHCP retries.** Networks created
+  outside fjord appear on open stack pages without a reload, and stacks
+  whose network gave no DHCP answer during host boot are retried
+  automatically. (#321, #331)
+
+### Interface & installing
+
+- **System page tabs that load immediately.** **System** is split into
+  **Checks**, **Cleanup**, and **History** tabs with deep links
+  (`#/system/checks`, `#/system/cleanup`, `#/system/history`). Tabs render
+  immediately on load and each tab fetches its own data on demand, with
+  readiness checks running concurrently under load-resilient timeouts.
+  (#346, #351, #359)
+- **App page leads with Open.** Stack pages place **Open** front and
+  center, derive default public URLs from the stack name, and reseed
+  default app folder paths when the App data location changes or when
+  reinstalling. (#327, #332, #350, #358)
+- **Date and time format preferences.** Choose ISO 8601 or regional date
+  formats and 24-hour, 12-hour, or ISO 8601 time formatting in
+  **Settings**. (#323, #330, #335)
+- **Generated `base64` secrets.** Manifests can set `format: base64` on
+  generated secret variables for apps that require 32-byte base64 keys
+  instead of hex. (#340)
+- **French translations.** Filled French locale translations across all
+  0.5.0 UI strings. (#355, #358, #360)
+
+### Fixes & hardening
+
+- Validate ZFS dataset names and snapshot notes strictly and redact secret
+  values before storing failed log excerpts. (#352)
+- Update `gorilla/websocket` for `GO-2026-6278`. (#310)
+- Ignore synthetic Debian source-only SPDX packages in image SBOM diffs.
+  (#344)
+- Refuse images without a build for the host architecture before writing
+  stack files, and filter the version menu to tags the image actually
+  builds. (#309, #322)
+- Remember which catalog an app was installed from, fix port prompts and
+  Open links around `network_mode: host`, fix AppJail one-click pf anchor
+  setup, tolerate a slow first start of Podman's API service, show saved
+  restart counts in **If unhealthy**, and refresh stack status promptly
+  when a busy lock clears. (#299, #305, #307, #313, #314, #317, #320, #325,
+  #329, #354)
+- Expanded automated Playwright UI test coverage for System tabs, ZFS
+  dataset migration, restore points, kept-data reinstalls, failure notices,
+  log excerpts, jobs banner, and network editing. (#308, #318, #319, #324,
+  #356, #357, #361)
+
 ## 0.4.5 — 2026-11-22
 
 - **Turn a banner off for good.** Each banner about the host has "Don't
