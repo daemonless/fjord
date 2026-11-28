@@ -138,6 +138,7 @@ busy-clear
 migrate-dataset
 restore-points
 kept-reinstall
+network-edit
 linux
 "
 # Opt-in: image-specific, or needing something the default host lacks.
