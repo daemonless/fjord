@@ -207,12 +207,23 @@
     notices = notices.filter((n) => n.id !== id);
   }
 
-  onMount(() => {
+  let mounted = false;
+  let checksLoaded = false;
+  let cleanupLoaded = false;
+  $: if (mounted && activeTab === 'checks' && !checksLoaded) {
+    checksLoaded = true;
     load();
-    loadNotices();
+  }
+  $: if (mounted && activeTab === 'cleanup' && !cleanupLoaded) {
+    cleanupLoaded = true;
     loadDf();
     loadPruneEngines();
     loadLeftovers();
+  }
+
+  onMount(() => {
+    mounted = true;
+    loadNotices();
   });
 
   const STATUS = {
