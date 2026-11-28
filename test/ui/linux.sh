@@ -1,9 +1,12 @@
 # fjord on a Linux host (Fedora, Debian): skipped anywhere else. Needs the
-# linuxserver catalog among the host's catalogs, and PARENT, the interface a
-# macvlan LAN network goes on (netlab-linux: enp0s6f1, on lan4 with DHCP).
-UI_ENV="-e PARENT=${PARENT:-enp0s6f1}"
+# linuxserver catalog among the host's catalogs. PARENT is the interface a
+# macvlan LAN network goes on: the one the host's default route leaves by,
+# unless PARENT names another (it needs a DHCP server on its segment).
 before() {
   [ "$(on uname -s)" = Linux ] || { echo "SKIP linux: $HOST is not a Linux host"; return 1; }
+  _parent=${PARENT:-$(on 'ip -o route show default' | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')}
+  [ -n "$_parent" ] || { echo "SKIP linux: $HOST has no default route to take the interface from; set PARENT"; return 1; }
+  UI_ENV="-e PARENT=$_parent"
   # Only an SELinux host (Fedora) refuses a folder fjord did not label;
   # Debian runs it. The script is told which it is on.
   UI_ENV="$UI_ENV -e SELINUX=$(on 'test -e /sys/fs/selinux/enforce && cat /sys/fs/selinux/enforce || echo 0')"

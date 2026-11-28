@@ -135,6 +135,9 @@ jobs-banner
 failure-notices
 excerpt
 busy-clear
+migrate-dataset
+restore-points
+kept-reinstall
 linux
 "
 # Opt-in: image-specific, or needing something the default host lacks.
