@@ -188,3 +188,85 @@ networks:
 		t.Fatalf("expected idle network editable=full, got %q", nets[1].Editable)
 	}
 }
+
+type fakeNetBackend struct {
+	engine.Backend
+	removed []string
+	created []engine.NetworkSpec
+}
+
+func (f *fakeNetBackend) Networks(context.Context) ([]engine.Network, error) { return nil, nil }
+func (f *fakeNetBackend) NetworkParents(context.Context) ([]engine.NetworkParent, error) {
+	return nil, nil
+}
+func (f *fakeNetBackend) RemoveNetwork(_ context.Context, name string, _ bool) error {
+	f.removed = append(f.removed, name)
+	return nil
+}
+func (f *fakeNetBackend) CreateNetwork(_ context.Context, spec engine.NetworkSpec) (engine.Network, error) {
+	f.created = append(f.created, spec)
+	return engine.Network{Name: spec.Name, Driver: "macvlan", Subnet: spec.Subnet, Gateway: spec.Gateway}, nil
+}
+
+func TestEditNetworkNetavarkJSON(t *testing.T) {
+	dir := t.TempDir()
+	restore := hostnet.UseNetavark(dir)
+	defer restore()
+
+	raw := `{
+  "name": "lan86",
+  "driver": "macvlan",
+  "network_interface": "enp0s3",
+  "subnets": [{"subnet": "192.168.86.0/24", "gateway": "192.168.86.1", "lease_range": {"start_ip": "192.168.86.241", "end_ip": "192.168.86.245"}}],
+  "ipam_options": {"driver": "host-local"}
+}`
+	if err := os.WriteFile(filepath.Join(dir, "lan86.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hostnet.HasLiveConflist("lan86") {
+		t.Fatal("HasLiveConflist must be false for netavark .json networks")
+	}
+
+	mgr := stack.NewManager(t.TempDir())
+	compose := "services:\n  app:\n    image: nginx\n    networks:\n      lan86:\n        ipv4_address: 192.168.86.246\nnetworks:\n  lan86:\n    external: true\n"
+	if err := mgr.Save(&stack.Stack{Name: "demo", Compose: compose}); err != nil {
+		t.Fatal(err)
+	}
+	be := &fakeNetBackend{}
+	s := &server{
+		manager:   mgr,
+		live:      newLiveStatus(),
+		defEngine: "podman",
+		backends:  map[string]engine.Backend{"podman": be},
+	}
+
+	// Attached netavark network must report editable="locked" and refuse edits with 409.
+	decorated := s.decorateNetworks(context.Background(), be, []engine.Network{
+		{Name: "lan86", Driver: "macvlan", UsedBy: []string{"demo"}},
+	})
+	if decorated[0].Editable != "locked" {
+		t.Fatalf("expected locked for attached netavark network, got %q", decorated[0].Editable)
+	}
+	b, _ := json.Marshal(map[string]any{"mtu": 1450})
+	req := httptest.NewRequest(http.MethodPut, "/api/networks/lan86", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	s.handleNetworkDelete(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for attached netavark edit, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Once idle, netavark edit removes and recreates cleanly via the backend.
+	if err := mgr.Delete("demo"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(map[string]any{"rangeEnd": "192.168.86.244", "mtu": 1450})
+	req = httptest.NewRequest(http.MethodPut, "/api/networks/lan86", bytes.NewReader(b))
+	rec = httptest.NewRecorder()
+	s.handleNetworkDelete(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for idle netavark edit, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(be.removed) != 1 || be.removed[0] != "lan86" || len(be.created) != 1 || be.created[0].MTU != 1450 || be.created[0].RangeEnd != "192.168.86.244" {
+		t.Fatalf("expected remove+create on backend, got removed=%v created=%+v", be.removed, be.created)
+	}
+}

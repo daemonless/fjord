@@ -1544,7 +1544,9 @@
             <select id="edit-mode" bind:value={editForm.addressSource} disabled={editLockedBreaking} class={inputCls}>
               <option value="dhcp">DHCP</option>
               <option value="pool">Range (pool)</option>
-              <option value="static">Static only</option>
+              {#if editForm.addressSource === 'static' || kinds.some((k) => !k.noStatic)}
+                <option value="static">Static only</option>
+              {/if}
             </select>
           </div>
         </div>
