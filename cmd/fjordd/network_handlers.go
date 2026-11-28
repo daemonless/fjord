@@ -17,6 +17,7 @@ import (
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/hostnet"
 	"github.com/daemonless/fjord/pkg/lannet"
+	"github.com/daemonless/fjord/pkg/stack"
 )
 
 // handleNetworks lists (GET) or creates (POST) the networks that give a stack
@@ -98,28 +99,201 @@ func (s *server) decorateNetworks(ctx context.Context, be engine.Backend, nets [
 		if !ok {
 			// Not a conflist: the engine owns it and allocates on it.
 			nets[i].AddressSource = "engine"
-			continue
+		} else {
+			if n.Bridge == "" {
+				nets[i].Bridge = d.Bridge
+			}
+			nets[i].Static = d.Static
+			nets[i].Subnet6, nets[i].Gateway6 = d.Subnet6, d.Gateway6
+			nets[i].RangeStart, nets[i].RangeEnd = d.RangeStart, d.RangeEnd
+			nets[i].MTU = d.MTU
+			switch {
+			case d.DHCP:
+				nets[i].AddressSource = "dhcp"
+			case d.Static:
+				nets[i].AddressSource = "static"
+			default:
+				nets[i].AddressSource = "pool"
+			}
 		}
-		if n.Bridge == "" {
-			nets[i].Bridge = d.Bridge
-		}
-		nets[i].Static = d.Static
-		nets[i].Subnet6, nets[i].Gateway6 = d.Subnet6, d.Gateway6
-		switch {
-		case d.DHCP:
-			nets[i].AddressSource = "dhcp"
-		case d.Static:
-			nets[i].AddressSource = "static"
-		default:
-			nets[i].AddressSource = "pool"
-		}
+		nets[i].Editable = networkEditMode(nets[i])
 	}
+	s.populateNetworkUsers(nets)
 	if be != nil {
 		if parents, err := be.NetworkParents(ctx); err == nil {
 			s.markWireWarnings(nets, parents)
 		}
 	}
 	return nets
+}
+
+// networkEditMode reports what edits the UI should offer for n:
+// "full" when idle, "safe" when apps are attached to a CNI conflist,
+// "locked" when apps are attached to a non-conflist backend, or "" when not
+// user-editable (engine defaults or stack-owned private segments).
+func networkEditMode(n engine.Network) string {
+	if n.Private || n.OwnedBy != "" || n.Leftover || n.AddressSource == "engine" {
+		return ""
+	}
+	if len(n.UsedBy) == 0 {
+		return "full"
+	}
+	if _, err := os.Stat(hostnet.ConflistPath(n.Name)); err == nil {
+		return "safe"
+	}
+	return "locked"
+}
+
+// populateNetworkUsers turns each network's raw UsedBy names plus fjord's own
+// stack declarations and cached live status into deduplicated NetworkUser rows.
+func (s *server) populateNetworkUsers(nets []engine.Network) {
+	if s.manager == nil || len(nets) == 0 {
+		return
+	}
+	type stackNetRef struct {
+		stack       string
+		displayName string
+		ip          string
+		ip6         string
+		pinned      bool
+		running     bool
+		containers  map[string]bool
+	}
+	byNet := map[string][]*stackNetRef{}
+	list, err := s.manager.List()
+	if err == nil {
+		for _, entry := range list {
+			st, gerr := s.manager.Get(entry.Name)
+			if gerr != nil {
+				continue
+			}
+			atts := stackAttachments(st)
+			if len(atts) == 0 {
+				continue
+			}
+			displayName := ""
+			if st.State != nil {
+				displayName = st.State.DisplayName
+			}
+			liveSt, hasLive := s.live.peek(st.Name)
+			perNet := map[string]*stackNetRef{}
+			for _, a := range atts {
+				if a.Network == "" {
+					continue
+				}
+				ref := perNet[a.Network]
+				if ref == nil {
+					ref = &stackNetRef{
+						stack:       st.Name,
+						displayName: displayName,
+						containers:  map[string]bool{},
+					}
+					perNet[a.Network] = ref
+				}
+				if a.IP != "" && ref.ip == "" {
+					ref.ip = a.IP
+					ref.pinned = true
+				}
+				if a.IP6 != "" && ref.ip6 == "" {
+					ref.ip6 = a.IP6
+					ref.pinned = true
+				}
+			}
+			if hasLive {
+				for _, c := range liveSt.Containers {
+					isRun := c.State == "running"
+					for netName, ref := range perNet {
+						if c.Name != "" {
+							ref.containers[c.Name] = true
+						}
+						if isRun {
+							ref.running = true
+						}
+						if addr := c.Addresses[netName]; addr != "" {
+							if strings.Contains(addr, ":") {
+								if ref.ip6 == "" {
+									ref.ip6 = addr
+								}
+							} else if ref.ip == "" {
+								ref.ip = addr
+							}
+						}
+					}
+				}
+			}
+			for netName, ref := range perNet {
+				byNet[netName] = append(byNet[netName], ref)
+			}
+		}
+	}
+
+	for i := range nets {
+		n := &nets[i]
+		refs := byNet[n.Name]
+		matched := map[string]bool{}
+		var users []engine.NetworkUser
+		for _, ref := range refs {
+			for _, u := range n.UsedBy {
+				if u == ref.stack || ref.containers[u] || strings.HasPrefix(u, ref.stack+"_") || strings.HasPrefix(u, ref.stack+"-") {
+					matched[u] = true
+					if u != ref.stack {
+						ref.running = true
+					}
+				}
+			}
+			users = append(users, engine.NetworkUser{
+				Stack:       ref.stack,
+				DisplayName: ref.displayName,
+				IP:          ref.ip,
+				IP6:         ref.ip6,
+				Pinned:      ref.pinned,
+				Running:     ref.running,
+			})
+		}
+		for _, u := range n.UsedBy {
+			if matched[u] {
+				continue
+			}
+			users = append(users, engine.NetworkUser{
+				Container: u,
+				Running:   true,
+			})
+		}
+		sort.Slice(users, func(a, b int) bool {
+			la := users[a].DisplayName
+			if la == "" {
+				la = users[a].Stack
+			}
+			if la == "" {
+				la = users[a].Container
+			}
+			lb := users[b].DisplayName
+			if lb == "" {
+				lb = users[b].Stack
+			}
+			if lb == "" {
+				lb = users[b].Container
+			}
+			return strings.ToLower(la) < strings.ToLower(lb)
+		})
+		n.Users = users
+	}
+}
+
+func stackAttachments(st *stack.Stack) []composepkg.Attachment {
+	if st == nil {
+		return nil
+	}
+	if st.Director != "" {
+		return directorAttachments(st.Director)
+	}
+	atts := composepkg.AttachedNetworks(st.Compose)
+	if len(atts) == 0 {
+		for _, list := range composepkg.ServiceAttachments(st.Compose) {
+			atts = append(atts, list...)
+		}
+	}
+	return atts
 }
 
 // networksForEngine returns the decorated network list for engineName (or
@@ -416,47 +590,161 @@ func (s *server) handleNetworkParents(w http.ResponseWriter, r *http.Request) {
 // handleNetworkDelete removes a network: DELETE /api/networks/<name>[?force=true].
 // editNetwork changes a network that already exists, in place.
 //
-// Only the IPv6 segment, deliberately. Everything else about a network is a
-// property its running containers already hold: change the IPv4 subnet and
-// they keep addresses outside it, while the reservations under
-// /var/run/cni/networks/<net>/ still name them -- the state that leaves a
-// container unable to start at all. Adding a family takes nothing away from
-// what is already running, so it is the one edit that is safe before there is
-// a story for recreating stacks.
+// editNetwork handles PUT /api/networks/<name>.
 //
-// Without this the only way to give an existing network IPv6 was to delete it,
-// which detaches every stack on it.
+// While apps or containers are attached, only safe non-breaking edits on CNI
+// conflists are allowed (pool range, gateway, MTU, IPv6 segment, or recorded
+// DHCP segment), and every stack's pinned IPv4/IPv6 addresses are verified
+// against the prospective network before writing. Breaking fields (parent
+// bridge, address mode, IPv4 subnet on pool/static) and non-conflist backends
+// (netavark, Linux macvlan, AppJail) require 0 attached apps.
 func (s *server) editNetwork(w http.ResponseWriter, r *http.Request, name string) {
 	var req struct {
-		Subnet6  *string `json:"subnet6"`
-		Gateway6 *string `json:"gateway6"`
+		Parent        *string `json:"parent"`
+		AddressSource *string `json:"addressSource"`
+		Subnet        *string `json:"subnet"`
+		Gateway       *string `json:"gateway"`
+		RangeStart    *string `json:"rangeStart"`
+		RangeEnd      *string `json:"rangeEnd"`
+		Subnet6       *string `json:"subnet6"`
+		Gateway6      *string `json:"gateway6"`
+		MTU           *int    `json:"mtu"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON payload", 400)
 		return
 	}
-	if req.Subnet6 == nil {
-		http.Error(w, "nothing to change: send subnet6 (empty to remove the IPv6 segment)", 400)
+	if req.Parent == nil && req.AddressSource == nil && req.Subnet == nil && req.Gateway == nil &&
+		req.RangeStart == nil && req.RangeEnd == nil && req.Subnet6 == nil && req.Gateway6 == nil && req.MTU == nil {
+		http.Error(w, "nothing to change", 400)
 		return
 	}
-	gw := ""
-	if req.Gateway6 != nil {
-		gw = strings.TrimSpace(*req.Gateway6)
+
+	cur, ok := hostnet.Get(name)
+	if !ok {
+		http.Error(w, fmt.Sprintf("network %q not found", name), http.StatusNotFound)
+		return
 	}
-	// A network podman's netavark backend made has no definition fjord can
-	// rewrite: podman fixes its ranges when it is made.
-	if _, err := os.Stat(hostnet.ConflistPath(name)); err != nil {
-		if _, ok := hostnet.Get(name); ok {
-			http.Error(w, name+" cannot be given another IPv6 range in place: podman's netavark network backend fixes a network's ranges when the network is made. Stop the stacks on it, delete it and make it again with the range you want", http.StatusConflict)
+	_, conflistErr := os.Stat(hostnet.ConflistPath(name))
+	hasConflist := conflistErr == nil
+
+	// Check BOTH live engine attachments and declared stacks.
+	attachedSet := map[string]bool{}
+	for _, u := range s.networkUsers(r.Context(), name) {
+		attachedSet[u] = true
+	}
+	for _, st := range s.stackNetworkUsers()[name] {
+		attachedSet[st] = true
+	}
+	attachedCount := len(attachedSet)
+
+	curMode := lannet.ModeOf(cur)
+	if attachedCount > 0 {
+		if !hasConflist {
+			http.Error(w, fmt.Sprintf(
+				"%s cannot be edited while %d %s attached: this network backend fixes network settings when created. Move or stop them first.",
+				name, attachedCount, map[bool]string{true: "app is", false: "apps are"}[attachedCount == 1]),
+				http.StatusConflict)
+			return
+		}
+		if req.Parent != nil && strings.TrimSpace(*req.Parent) != cur.Bridge {
+			http.Error(w, fmt.Sprintf(
+				"Cannot change the bridge while %d %s attached.",
+				attachedCount, map[bool]string{true: "app is", false: "apps are"}[attachedCount == 1]),
+				http.StatusConflict)
+			return
+		}
+		if req.AddressSource != nil && strings.TrimSpace(*req.AddressSource) != curMode {
+			http.Error(w, fmt.Sprintf(
+				"Cannot change how addresses are assigned while %d %s attached.",
+				attachedCount, map[bool]string{true: "app is", false: "apps are"}[attachedCount == 1]),
+				http.StatusConflict)
+			return
+		}
+		if curMode != "dhcp" && req.Subnet != nil && strings.TrimSpace(*req.Subnet) != cur.Subnet {
+			http.Error(w, fmt.Sprintf(
+				"Cannot change the IPv4 subnet while %d %s attached: running containers hold addresses in %s.",
+				attachedCount, map[bool]string{true: "app is", false: "apps are"}[attachedCount == 1], cur.Subnet),
+				http.StatusConflict)
 			return
 		}
 	}
-	if err := lannet.SetSegment6(name, strings.TrimSpace(*req.Subnet6), gw); err != nil {
+
+	patch := lannet.EditPatch{
+		Parent:        req.Parent,
+		AddressSource: req.AddressSource,
+		Subnet:        req.Subnet,
+		Gateway:       req.Gateway,
+		RangeStart:    req.RangeStart,
+		RangeEnd:      req.RangeEnd,
+		Subnet6:       req.Subnet6,
+		Gateway6:      req.Gateway6,
+		MTU:           req.MTU,
+	}
+	spec, err := lannet.MergeSpec(cur, patch)
+	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	log.Printf("network %s: ipv6 segment %s", name, map[bool]string{
-		true: "removed", false: strings.TrimSpace(*req.Subnet6)}[strings.TrimSpace(*req.Subnet6) == ""])
+
+	// Verify no stack's pinned IPv4/IPv6 address on this network would be broken.
+	nextNet := hostnet.Network{
+		Name:       name,
+		Bridge:     spec.Parent,
+		DHCP:       spec.AddressSource == "dhcp",
+		Static:     spec.AddressSource == "static",
+		Subnet:     spec.Subnet,
+		Gateway:    spec.Gateway,
+		RangeStart: spec.RangeStart,
+		RangeEnd:   spec.RangeEnd,
+		Subnet6:    spec.Subnet6,
+		Gateway6:   spec.Gateway6,
+		MTU:        spec.MTU,
+	}
+	if conflict := s.pinnedConflictOnEdit(name, nextNet); conflict != "" {
+		http.Error(w, conflict, http.StatusConflict)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if spec.Parent != "" && spec.Subnet != "" && (spec.Parent != cur.Bridge || spec.Subnet != cur.Subnet) {
+		if be := s.backendForRequest(r); be != nil {
+			if parents, perr := be.NetworkParents(ctx); perr == nil {
+				if msg := s.wireMismatch(spec.Parent, spec.Subnet, parents); msg != "" {
+					http.Error(w, msg, 400)
+					return
+				}
+			}
+		}
+	}
+
+	if hasConflist {
+		if err := lannet.Edit(name, patch); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+	} else {
+		// Idle non-conflist network (netavark / Linux macvlan / AppJail):
+		// remove and recreate cleanly, restoring the previous spec on failure.
+		be := s.backendForRequest(r)
+		oldSpec, _ := lannet.MergeSpec(cur, lannet.EditPatch{})
+		if err := be.RemoveNetwork(ctx, name, false); err != nil {
+			if errors.Is(err, engine.ErrInUse) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		if _, err := be.CreateNetwork(ctx, spec); err != nil {
+			_, _ = be.CreateNetwork(ctx, oldSpec)
+			http.Error(w, err.Error(), 400)
+			return
+		}
+	}
+
+	log.Printf("network %s: updated (mode=%s, subnet=%s, subnet6=%s, mtu=%d)", name, spec.AddressSource, spec.Subnet, spec.Subnet6, spec.MTU)
 	n, ok := hostnet.Get(name)
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
@@ -464,6 +752,43 @@ func (s *server) editNetwork(w http.ResponseWriter, r *http.Request, name string
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(n)
+}
+
+// pinnedConflictOnEdit checks whether changing network name to nextNet would
+// invalidate any stack's pinned IPv4 or IPv6 address on that network.
+func (s *server) pinnedConflictOnEdit(name string, nextNet hostnet.Network) string {
+	if s.manager == nil {
+		return ""
+	}
+	list, err := s.manager.List()
+	if err != nil {
+		return ""
+	}
+	for _, entry := range list {
+		st, err := s.manager.Get(entry.Name)
+		if err != nil {
+			continue
+		}
+		for _, a := range stackAttachments(st) {
+			if a.Network != name {
+				continue
+			}
+			if a.IP != "" {
+				if msg := addressUnusable(a.IP, nextNet); msg != "" {
+					return fmt.Sprintf("Cannot save: %s has pinned address %s (%s).", st.Name, a.IP, msg)
+				}
+			}
+			if a.IP6 != "" {
+				if nextNet.Subnet6 == "" && !nextNet.Static {
+					return fmt.Sprintf("Cannot remove IPv6: %s has pinned IPv6 address %s on %s.", st.Name, a.IP6, name)
+				}
+				if msg := address6Unusable(a.IP6, nextNet); msg != "" {
+					return fmt.Sprintf("Cannot save: %s has pinned IPv6 address %s (%s).", st.Name, a.IP6, msg)
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (s *server) handleNetworkDelete(w http.ResponseWriter, r *http.Request) {

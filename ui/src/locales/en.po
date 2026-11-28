@@ -750,11 +750,13 @@ msgstr "Search stacks…"
 
 #: src/Dashboard.svelte
 #: src/JobsBanner.svelte
+#: src/Networks.svelte
 #: src/Sidebar.svelte
 msgid "Running"
 msgstr "Running"
 
 #: src/Dashboard.svelte
+#: src/Networks.svelte
 #: src/Sidebar.svelte
 msgid "Stopped"
 msgstr "Stopped"
@@ -915,6 +917,7 @@ msgstr "Revert"
 msgid "Creating…"
 msgstr "Creating…"
 
+#: src/Networks.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/StackDetail.svelte
@@ -928,7 +931,6 @@ msgstr "Saving…"
 msgid "Create"
 msgstr "Create"
 
-#: src/Networks.svelte
 #: src/OpenMenu.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -1057,6 +1059,7 @@ msgstr "new version"
 msgid "up to date"
 msgstr "up to date"
 
+#: src/Networks.svelte
 #: src/StackDetail.svelte
 msgid "pinned"
 msgstr "pinned"
@@ -1991,17 +1994,14 @@ msgstr "Network {0} created"
 msgid "Create failed"
 msgstr "Create failed"
 
-#: src/Networks.svelte
-msgid "IPv6 segment removed"
-msgstr "IPv6 segment removed"
+#~ msgid "IPv6 segment removed"
+#~ msgstr "IPv6 segment removed"
 
-#: src/Networks.svelte
-msgid "IPv6 segment saved — stacks pick it up when they next start"
-msgstr "IPv6 segment saved — stacks pick it up when they next start"
+#~ msgid "IPv6 segment saved — stacks pick it up when they next start"
+#~ msgstr "IPv6 segment saved — stacks pick it up when they next start"
 
-#: src/Networks.svelte
-msgid "Could not change the IPv6 segment"
-msgstr "Could not change the IPv6 segment"
+#~ msgid "Could not change the IPv6 segment"
+#~ msgstr "Could not change the IPv6 segment"
 
 #: src/Networks.svelte
 #: src/Volumes.svelte
@@ -2049,33 +2049,26 @@ msgstr "This engine cannot create networks on this host."
 msgid "No networks yet — create one to give stacks an address of their own."
 msgstr "No networks yet — create one to give stacks an address of their own."
 
-#. 0: n.bridge
-#: src/Networks.svelte
-msgid "· a pool network on {0} can carry one"
-msgstr "· a pool network on {0} can carry one"
+#~ msgid "· a pool network on {0} can carry one"
+#~ msgstr "· a pool network on {0} can carry one"
 
-#: src/Networks.svelte
-msgid "IPv6 — not on a DHCP network<0/>"
-msgstr "IPv6 — not on a DHCP network<0/>"
+#~ msgid "IPv6 — not on a DHCP network<0/>"
+#~ msgstr "IPv6 — not on a DHCP network<0/>"
 
-#: src/Networks.svelte
-msgid "IPv6 subnet"
-msgstr "IPv6 subnet"
+#~ msgid "IPv6 subnet"
+#~ msgstr "IPv6 subnet"
 
 #: src/Networks.svelte
 #: src/Networks.svelte
 msgid "IPv6 gateway"
 msgstr "IPv6 gateway"
 
-#: src/Networks.svelte
-msgid "Remove IPv6"
-msgstr "Remove IPv6"
+#~ msgid "Remove IPv6"
+#~ msgstr "Remove IPv6"
 
-#: src/Networks.svelte
-msgid "Take the IPv6 segment off this network"
-msgstr "Take the IPv6 segment off this network"
+#~ msgid "Take the IPv6 segment off this network"
+#~ msgstr "Take the IPv6 segment off this network"
 
-#: src/Networks.svelte
 #: src/ServiceResources.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -2083,20 +2076,14 @@ msgstr "Take the IPv6 segment off this network"
 msgid "Remove"
 msgstr "Remove"
 
-#. 0: n.usedBy.length
-#: src/Networks.svelte
-msgid "{0} attached — they keep their current addresses until each is restarted."
-msgstr "{0} attached — they keep their current addresses until each is restarted."
+#~ msgid "{0} attached — they keep their current addresses until each is restarted."
+#~ msgstr "{0} attached — they keep their current addresses until each is restarted."
 
-#. 0: n.subnet6 ? '' \\: '— none'
-#: src/Networks.svelte
-msgid "IPv6 {0} <0/>"
-msgstr "IPv6 {0} <0/>"
+#~ msgid "IPv6 {0} <0/>"
+#~ msgstr "IPv6 {0} <0/>"
 
-#. 0: n.usedBy.join(', ')
-#: src/Networks.svelte
-msgid "Attached: {0}"
-msgstr "Attached: {0}"
+#~ msgid "Attached: {0}"
+#~ msgstr "Attached: {0}"
 
 #: src/Networks.svelte
 msgid "The engine's own default network — it makes this one itself, and the bridge mode needs it"
@@ -2265,6 +2252,7 @@ msgstr "{0} is handed out by podman's IPAM from a range set aside here. appjail 
 msgid "Nothing allocates: every stack is given an address when it attaches, on either engine. Forgetting one is an error rather than a surprise."
 msgstr "Nothing allocates: every stack is given an address when it attaches, on either engine. Forgetting one is an error rather than a surprise."
 
+#: src/Networks.svelte
 #: src/Networks.svelte
 msgid "Addresses"
 msgstr "Addresses"
@@ -3233,7 +3221,9 @@ msgstr "App data location"
 msgid "Leave it empty to use <0/>."
 msgstr "Leave it empty to use <0/>."
 
+#. 0: apps
 #. 0: c.apps
+#: src/Networks.svelte
 #: src/SetupWizard.svelte
 msgid "{0} apps"
 msgstr "{0} apps"
@@ -3780,13 +3770,11 @@ msgstr " · gw {0}"
 msgid " gw {0}"
 msgstr " gw {0}"
 
-#: src/Networks.svelte
-msgid "— none"
-msgstr "— none"
+#~ msgid "— none"
+#~ msgstr "— none"
 
-#: src/Networks.svelte
-msgid "+ add"
-msgstr "+ add"
+#~ msgid "+ add"
+#~ msgstr "+ add"
 
 #. 0: netsOn(p.name); 1: netsOn(p.name) > 1 ? 's' \\: ''
 #: src/Networks.svelte
@@ -7064,3 +7052,128 @@ msgstr "Set aside"
 #: src/HistoryList.svelte
 msgid "Permanently removes the data set aside on fresh install on {0} ({1}). Running data is not affected."
 msgstr "Permanently removes the data set aside on fresh install on {0} ({1}). Running data is not affected."
+
+#. 0: apps; 1: ext
+#: src/Networks.svelte
+msgid "{0} apps, {1} other"
+msgstr "{0} apps, {1} other"
+
+#. 0: ext
+#: src/Networks.svelte
+msgid "{0} containers"
+msgstr "{0} containers"
+
+#: src/Networks.svelte
+msgid "MTU must be a number (576 to 9000, or blank for default)."
+msgstr "MTU must be a number (576 to 9000, or blank for default)."
+
+#. 0: n.name
+#: src/Networks.svelte
+msgid "Network {0} saved. Running apps keep their current settings until restarted."
+msgstr "Network {0} saved. Running apps keep their current settings until restarted."
+
+#. 0: n.name
+#: src/Networks.svelte
+msgid "Network {0} saved"
+msgstr "Network {0} saved"
+
+#: src/Networks.svelte
+msgid "Could not save network changes"
+msgstr "Could not save network changes"
+
+#. 0: n.mtu
+#: src/Networks.svelte
+msgid " · mtu {0}"
+msgstr " · mtu {0}"
+
+#: src/Networks.svelte
+msgid "Show attached apps and containers"
+msgstr "Show attached apps and containers"
+
+#: src/Networks.svelte
+msgid "Edit"
+msgstr "Edit"
+
+#: src/Networks.svelte
+msgid "stopped"
+msgstr "stopped"
+
+#: src/Networks.svelte
+msgid "external"
+msgstr "external"
+
+#. 0: editingNet.name
+#: src/Networks.svelte
+msgid "Edit {0}"
+msgstr "Edit {0}"
+
+#: src/Networks.svelte
+msgid "Edit <0/>"
+msgstr "Edit <0/>"
+
+#. 0: userCountLabel(editingNet)
+#: src/Networks.svelte
+msgid "{0} attached. This network backend fixes network settings when created. Move or stop the attached apps before editing this network."
+msgstr "{0} attached. This network backend fixes network settings when created. Move or stop the attached apps before editing this network."
+
+#. 0: userCountLabel(editingNet)
+#: src/Networks.svelte
+msgid "{0} attached. Bridge and address mode are locked so running apps do not break. Safe changes apply when each app restarts."
+msgstr "{0} attached. Bridge and address mode are locked so running apps do not break. Safe changes apply when each app restarts."
+
+#. 0: userCountLabel(editingNet)
+#: src/Networks.svelte
+msgid "{0} attached. Bridge, address mode, and IPv4 subnet are locked so running apps do not break. Safe changes apply when each app restarts."
+msgstr "{0} attached. Bridge, address mode, and IPv4 subnet are locked so running apps do not break. Safe changes apply when each app restarts."
+
+#: src/Networks.svelte
+msgid "Bridge / Interface"
+msgstr "Bridge / Interface"
+
+#: src/Networks.svelte
+msgid "DHCP"
+msgstr "DHCP"
+
+#: src/Networks.svelte
+msgid "Range (pool)"
+msgstr "Range (pool)"
+
+#: src/Networks.svelte
+msgid "Static only"
+msgstr "Static only"
+
+#: src/Networks.svelte
+msgid "Segment (optional)"
+msgstr "Segment (optional)"
+
+#: src/Networks.svelte
+msgid "IPv4 subnet"
+msgstr "IPv4 subnet"
+
+#: src/Networks.svelte
+msgid "IPv4 gateway"
+msgstr "IPv4 gateway"
+
+#: src/Networks.svelte
+msgid "Pool start"
+msgstr "Pool start"
+
+#: src/Networks.svelte
+msgid "Pool end"
+msgstr "Pool end"
+
+#: src/Networks.svelte
+msgid "IPv6 subnet (optional)"
+msgstr "IPv6 subnet (optional)"
+
+#: src/Networks.svelte
+msgid "IPv6 is not available on a DHCP network. Use a Range or Static network for IPv6."
+msgstr "IPv6 is not available on a DHCP network. Use a Range or Static network for IPv6."
+
+#: src/Networks.svelte
+msgid "MTU (optional)"
+msgstr "MTU (optional)"
+
+#: src/Networks.svelte
+msgid "Save changes"
+msgstr "Save changes"

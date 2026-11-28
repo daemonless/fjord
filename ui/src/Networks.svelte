@@ -7,7 +7,38 @@
   import { toast } from './toast';
   import FixSnippet from './FixSnippet.svelte';
 
-  type Network = { name: string; driver: string; subnet?: string; gateway?: string; subnet6?: string; gateway6?: string; usedBy?: string[]; problem?: string; remake?: boolean; engines?: string[]; addressSource?: string; bridge?: string; private?: boolean; ownedBy?: string; leftover?: boolean; wireWarning?: string };
+  type NetworkUser = {
+    stack?: string;
+    displayName?: string;
+    container?: string;
+    ip?: string;
+    ip6?: string;
+    pinned?: boolean;
+    running?: boolean;
+  };
+  type Network = {
+    name: string;
+    driver: string;
+    subnet?: string;
+    gateway?: string;
+    subnet6?: string;
+    gateway6?: string;
+    rangeStart?: string;
+    rangeEnd?: string;
+    mtu?: number;
+    editable?: 'full' | 'safe' | 'locked' | '';
+    usedBy?: string[];
+    users?: NetworkUser[];
+    problem?: string;
+    remake?: boolean;
+    engines?: string[];
+    addressSource?: string;
+    bridge?: string;
+    private?: boolean;
+    ownedBy?: string;
+    leftover?: boolean;
+    wireWarning?: string;
+  };
   // A kind is the engine's own declaration of what it can create and which
   // fields that shape uses -- the form is built from this rather than from
   // anything the UI knows about a specific runtime.
@@ -614,40 +645,128 @@
   // network out from under running containers strands them on an address
   // nothing can route or clean up. Force remains on the API for stale state.
   let confirmDelete = '';
-  /** The network whose IPv6 panel is open, '' for none. */
-  let editing6 = '';
-  let edit6 = { subnet6: '', gateway6: '' };
-  // Removing the segment rewrites the conflist on the spot, and a stack pinned
-  // to a v6 address on it is refused at its next start (preflight) -- so it
-  // asks first, like every other delete on this page.
-  let confirmRemove6 = false;
-
-  /** Only a pool or static network can carry an IPv6 segment: a DHCP one's
-   *  addresses come from the CNI dhcp plugin, which is IPv4-only. */
-  const canHaveV6 = (n: Network) =>
-    !isPrivateNet(n) && (n.addressSource === 'pool' || n.addressSource === 'static');
-
-  function openEdit6(n: Network) {
-    editing6 = n.name;
-    confirmRemove6 = false;
-    edit6 = { subnet6: n.subnet6 ?? '', gateway6: n.gateway6 ?? '' };
+  let expandedUsers: Record<string, boolean> = {};
+  function toggleUsers(name: string) {
+    expandedUsers = { ...expandedUsers, [name]: !expandedUsers[name] };
+  }
+  function resolvedUsers(n: Network): NetworkUser[] {
+    if (n.users?.length) return n.users;
+    return (n.usedBy ?? []).map((u) => ({ container: u, running: true }));
+  }
+  function userCountLabel(n: Network): string {
+    const list = resolvedUsers(n);
+    const apps = list.filter((u) => u.stack).length;
+    const ext = list.length - apps;
+    if (apps > 0 && ext > 0) {
+      return apps === 1 ? `1 app, ${ext} other` : `${apps} apps, ${ext} other`;
+    }
+    if (apps > 0) {
+      return apps === 1 ? '1 app' : `${apps} apps`;
+    }
+    return ext === 1 ? '1 container' : `${ext} containers`;
   }
 
-  async function saveSegment6(name: string, remove = false) {
+  // ---- edit modal ----
+  let editingNet: Network | null = null;
+  let editSaving = false;
+  let editError = '';
+  let editForm = {
+    parent: '',
+    addressSource: 'pool' as 'dhcp' | 'pool' | 'static',
+    subnet: '',
+    gateway: '',
+    rangeStart: '',
+    rangeEnd: '',
+    subnet6: '',
+    gateway6: '',
+    mtu: '',
+  };
+
+  async function openEdit(n: Network) {
+    editingNet = n;
+    editError = '';
+    editForm = {
+      parent: n.bridge ?? '',
+      addressSource: n.addressSource === 'dhcp' || n.addressSource === 'static' ? n.addressSource : 'pool',
+      subnet: n.subnet ?? '',
+      gateway: n.gateway ?? '',
+      rangeStart: n.rangeStart ?? '',
+      rangeEnd: n.rangeEnd ?? '',
+      subnet6: n.subnet6 ?? '',
+      gateway6: n.gateway6 ?? '',
+      mtu: n.mtu ? String(n.mtu) : '',
+    };
+    if (n.editable === 'full') await refreshHost();
+  }
+
+  $: editLockedAll = editingNet?.editable === 'locked';
+  $: editLockedBreaking = editingNet?.editable === 'safe' || editLockedAll;
+  $: editAllowsV6 = editForm.addressSource === 'pool' || editForm.addressSource === 'static';
+  $: editNeedsSubnet = editForm.addressSource !== 'dhcp';
+  $: editCanSave =
+    !!editingNet &&
+    !editLockedAll &&
+    !editSaving &&
+    (!editNeedsSubnet || !!editForm.subnet.trim()) &&
+    (editForm.addressSource !== 'pool' || !!editForm.gateway.trim());
+
+  async function submitEdit() {
+    if (!editingNet || !editCanSave) return;
+    editSaving = true;
+    editError = '';
+    const n = editingNet;
+    const body: Record<string, any> = {};
+    if (!editLockedBreaking) {
+      if (editForm.parent.trim() !== (n.bridge ?? '')) body.parent = editForm.parent.trim();
+      if (editForm.addressSource !== (n.addressSource || 'pool')) body.addressSource = editForm.addressSource;
+    }
+    if (!editLockedBreaking || editForm.addressSource === 'dhcp') {
+      if (editForm.subnet.trim() !== (n.subnet ?? '')) body.subnet = editForm.subnet.trim();
+    }
+    if (editForm.gateway.trim() !== (n.gateway ?? '')) body.gateway = editForm.gateway.trim();
+    if (editForm.addressSource === 'pool') {
+      if (editForm.rangeStart.trim() !== (n.rangeStart ?? '')) body.rangeStart = editForm.rangeStart.trim();
+      if (editForm.rangeEnd.trim() !== (n.rangeEnd ?? '')) body.rangeEnd = editForm.rangeEnd.trim();
+    }
+    if (editAllowsV6) {
+      if (editForm.subnet6.trim() !== (n.subnet6 ?? '')) body.subnet6 = editForm.subnet6.trim();
+      if (editForm.gateway6.trim() !== (n.gateway6 ?? '')) body.gateway6 = editForm.gateway6.trim();
+    }
+    const nextMTU = editForm.mtu.trim() ? parseInt(editForm.mtu.trim(), 10) : 0;
+    if (Number.isNaN(nextMTU)) {
+      editError = 'MTU must be a number (576 to 9000, or blank for default).';
+      editSaving = false;
+      return;
+    }
+    if (nextMTU !== (n.mtu ?? 0)) body.mtu = nextMTU;
+
+    if (Object.keys(body).length === 0) {
+      editingNet = null;
+      editSaving = false;
+      return;
+    }
+    const owner = engineOf(n.name);
+    const eng = owner ? '?engine=' + encodeURIComponent(owner) : '';
     try {
-      const res = await fetch('/api/networks/' + encodeURIComponent(name), {
+      const res = await fetch('/api/networks/' + encodeURIComponent(n.name) + eng, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          remove ? { subnet6: '' } : { subnet6: edit6.subnet6.trim(), gateway6: edit6.gateway6.trim() },
-        ),
+        body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-      editing6 = '';
-      toast(remove ? 'IPv6 segment removed' : 'IPv6 segment saved — stacks pick it up when they next start', { kind: 'success' });
+      editingNet = null;
+      const attached = resolvedUsers(n).length;
+      toast(
+        attached > 0
+          ? `Network ${n.name} saved. Running apps keep their current settings until restarted.`
+          : `Network ${n.name} saved`,
+        { kind: 'success' },
+      );
       await load();
     } catch (e: any) {
-      toast(e.message || 'Could not change the IPv6 segment', { kind: 'error' });
+      editError = e.message || 'Could not save network changes';
+    } finally {
+      editSaving = false;
     }
   }
   // A network podman no longer loads after its network backend changed:
@@ -678,7 +797,7 @@
   }
 
   const inputCls =
-    'bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body font-mono text-sm focus:outline-none focus:border-fjord-accent';
+    'bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body font-mono text-sm focus:outline-none focus:border-fjord-accent disabled:opacity-50';
 </script>
 
 <div class="h-full flex flex-col">
@@ -780,75 +899,25 @@
           </div>
         {/if}
         {#snippet netRow(n: Network)}
+          {@const users = resolvedUsers(n)}
+          <div>
           <div class="flex items-center gap-3 px-4 py-3">
             <div class="shrink-0 text-fjord-fg-muted"><Icon name="globe" size={18} /></div>
             <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-mono text-sm text-fjord-fg truncate">{n.name}</span>
                 <span class="text-[11px] font-medium bg-fjord-accent/20 text-fjord-accent px-1.5 py-0.5 rounded">{n.driver}</span>
+                {#if n.bridge && !isPrivateNet(n)}
+                  <span class="text-[11px] font-mono text-fjord-fg-faint">{n.bridge}</span>
+                {/if}
               </div>
               <div class="text-xs text-fjord-fg-dim font-mono truncate">
-                {allocLabel(n)}{n.gateway && n.addressSource !== 'dhcp' ? ` · gw ${n.gateway}` : ''}{segment6(n)
+                {allocLabel(n)}{n.gateway && n.addressSource !== 'dhcp' ? ` · gw ${n.gateway}` : ''}{n.rangeStart && n.rangeEnd
+                  ? ` · ${n.rangeStart}-${n.rangeEnd}`
+                  : ''}{segment6(n)
                   ? ` · ${segment6(n)}${n.gateway6 ? ` gw ${n.gateway6}` : ''}`
-                  : ''}
+                  : ''}{n.mtu ? ` · mtu ${n.mtu}` : ''}
               </div>
-              <!-- IPv6 is stated whether or not the network has it. Showing
-                   the line only when a segment exists made the absence
-                   indistinguishable from fjord not doing IPv6 at all, and the
-                   only way to add one was to delete the network every stack
-                   was on. -->
-              {#if !canHaveV6(n) && !isPrivateNet(n) && n.addressSource === 'dhcp'}
-                <!-- Stated, not omitted. A DHCP network showed no IPv6 line at
-                     all, which is the same silent absence this block exists to
-                     end: the answer "it cannot" is information, and without it
-                     the only way to find out is to ask. -->
-                <div class="text-xs text-fjord-fg-faint">
-                  IPv6 — not on a DHCP network{#if n.bridge} · a pool network on {n.bridge} can carry one{/if}
-                </div>
-              {/if}
-              {#if canHaveV6(n)}
-                {#if editing6 === n.name}
-                  <div class="mt-1.5 p-2 rounded-lg bg-fjord-inset/40 border border-fjord-border">
-                    <div class="flex flex-wrap items-end gap-2">
-                      <div class="flex flex-col gap-1">
-                        <label class="text-[10px] font-semibold text-fjord-fg-muted" for="e6-{n.name}">IPv6 subnet</label>
-                        <input id="e6-{n.name}" bind:value={edit6.subnet6} placeholder="fd00:4:103::/64"
-                          class="w-48 bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1 text-xs font-mono text-fjord-fg-body" />
-                      </div>
-                      <div class="flex flex-col gap-1">
-                        <label class="text-[10px] font-semibold text-fjord-fg-muted" for="e6gw-{n.name}">IPv6 gateway</label>
-                        <input id="e6gw-{n.name}" bind:value={edit6.gateway6} placeholder="fd00:4:103::1"
-                          class="w-44 bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1 text-xs font-mono text-fjord-fg-body" />
-                      </div>
-                      <button on:click={() => saveSegment6(n.name)} disabled={!edit6.subnet6.trim()}
-                        class="px-2.5 py-1 rounded-lg text-xs font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white transition-colors disabled:opacity-40">Save</button>
-                      {#if n.subnet6}
-                        {#if confirmRemove6}
-                          <button on:click={() => saveSegment6(n.name, true)}
-                            class="px-2 py-1 rounded-lg text-xs bg-fjord-danger hover:bg-fjord-danger-hover text-white">Remove IPv6</button>
-                        {:else}
-                          <button on:click={() => (confirmRemove6 = true)}
-                            title="Take the IPv6 segment off this network"
-                            class="px-2 py-1 rounded-lg text-xs text-fjord-fg-muted hover:text-fjord-danger">Remove</button>
-                        {/if}
-                      {/if}
-                      <button on:click={() => { editing6 = ''; confirmRemove6 = false; }}
-                        class="px-2 py-1 rounded-lg text-xs text-fjord-fg-muted hover:text-fjord-fg">Cancel</button>
-                    </div>
-                    {#if n.usedBy?.length}
-                      <p class="text-[11px] text-fjord-fg-faint mt-1.5">
-                        {n.usedBy.length} attached — they keep their current addresses until each is restarted.
-                      </p>
-                    {/if}
-                  </div>
-                {:else}
-                  <div class="text-xs text-fjord-fg-faint">
-                    IPv6 {n.subnet6 ? '' : '— none'}
-                    <button on:click={() => openEdit6(n)}
-                      class="ml-1 text-fjord-accent hover:underline">{n.subnet6 ? 'change' : '+ add'}</button>
-                  </div>
-                {/if}
-              {/if}
               {#if isPrivateNet(n)}
                 <!-- Whose it is, on the row itself: the disclosure above can
                      only give a count, and "made by a stack" over all of them
@@ -863,15 +932,18 @@
               {/if}
             </div>
             {#if showEngines}{@render engines(n.engines ?? [])}{/if}
-            {#if n.usedBy?.length}
-              <div class="flex items-center gap-1 shrink-0 max-w-[35%] overflow-hidden" title="Attached: {n.usedBy.join(', ')}">
-                {#each n.usedBy.slice(0, 3) as c}
-                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted">{c}</span>
-                {/each}
-                {#if n.usedBy.length > 3}
-                  <span class="text-[10px] text-fjord-fg-dim">+{n.usedBy.length - 3}</span>
-                {/if}
-              </div>
+            {#if users.length}
+              <button
+                type="button"
+                data-network-users-toggle={n.name}
+                aria-expanded={!!expandedUsers[n.name]}
+                on:click={() => toggleUsers(n.name)}
+                class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-fjord-border bg-fjord-inset/60 text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent/50 transition-colors"
+                title="Show attached apps and containers"
+              >
+                <span>{userCountLabel(n)}</span>
+                <Icon name={expandedUsers[n.name] ? 'chevron-up' : 'chevron-down'} size={12} />
+              </button>
             {/if}
             {#if n.remake}
               <button
@@ -879,6 +951,15 @@
                 disabled={remaking === n.name}
                 class="text-xs px-2 py-1 rounded bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-60 shrink-0"
                 >{remaking === n.name ? 'Making…' : 'Make it again'}</button
+              >
+            {/if}
+            {#if n.editable}
+              <button
+                type="button"
+                data-network-edit={n.name}
+                on:click={() => openEdit(n)}
+                class="text-xs px-2 py-1 rounded text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors shrink-0"
+                >Edit</button
               >
             {/if}
             {#if !canRemove}
@@ -909,6 +990,42 @@
                 >Delete</button
               >
             {/if}
+          </div>
+          {#if users.length && expandedUsers[n.name]}
+            <div data-network-users={n.name} class="bg-fjord-inset/40 border-t border-fjord-border/60 px-4 py-2.5 pl-11">
+              <ul class="divide-y divide-fjord-border/40 text-xs">
+                {#each users as u (u.stack || u.container)}
+                  <li class="py-1.5 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span
+                        class="w-1.5 h-1.5 rounded-full shrink-0 {u.running ? 'bg-fjord-success' : 'bg-fjord-fg-faint'}"
+                        title={u.running ? 'Running' : 'Stopped'}
+                      ></span>
+                      {#if u.stack}
+                        <a
+                          href="#/stacks/{encodeURIComponent(u.stack)}"
+                          class="font-medium text-fjord-fg hover:text-fjord-accent hover:underline truncate"
+                        >{u.displayName || u.stack}</a>
+                        {#if !u.running}
+                          <span class="text-[11px] text-fjord-fg-faint">stopped</span>
+                        {/if}
+                      {:else}
+                        <span class="font-mono text-fjord-fg-muted truncate">{u.container}</span>
+                        <span class="text-[10px] px-1.5 py-0.25 rounded border border-fjord-border text-fjord-fg-faint">external</span>
+                      {/if}
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0 font-mono text-fjord-fg-muted">
+                      {#if u.ip}<span>{u.ip}</span>{/if}
+                      {#if u.ip6}<span>{u.ip6}</span>{/if}
+                      {#if u.pinned}
+                        <span class="font-sans text-[10px] px-1.5 py-0.25 rounded border border-fjord-border text-fjord-fg-dim">pinned</span>
+                      {/if}
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
           </div>
         {/snippet}
         {#each lanNets as n}{@render netRow(n)}{/each}
@@ -1368,6 +1485,147 @@
             class="px-4 py-2 rounded-md text-sm font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-50 disabled:cursor-not-allowed"
             >{submitting ? 'Creating…' : 'Create'}</button
           >
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if editingNet}
+  <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+  <div
+    class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-50 p-4"
+    on:click|self={() => !editSaving && (editingNet = null)}
+    role="dialog"
+    aria-modal="true"
+    aria-label="Edit {editingNet.name}"
+    tabindex="-1"
+  >
+    <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-lg p-6">
+      <div class="flex items-center justify-between gap-2 mb-4">
+        <h3 class="text-lg font-bold text-fjord-fg">Edit <span class="font-mono">{editingNet.name}</span></h3>
+        <span class="text-[11px] font-medium bg-fjord-accent/20 text-fjord-accent px-2 py-0.5 rounded">{editingNet.driver}</span>
+      </div>
+
+      <div class="flex flex-col gap-4">
+        {#if editLockedAll}
+          <div class="rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3 py-2.5 text-xs text-fjord-fg-body">
+            {userCountLabel(editingNet)} attached. This network backend fixes network settings when created. Move or stop the attached apps before editing this network.
+          </div>
+        {:else if editLockedBreaking}
+          <div class="rounded-lg border border-fjord-border bg-fjord-inset px-3 py-2.5 text-xs text-fjord-fg-muted">
+            {#if editForm.addressSource === 'dhcp'}
+              {userCountLabel(editingNet)} attached. Bridge and address mode are locked so running apps do not break. Safe changes apply when each app restarts.
+            {:else}
+              {userCountLabel(editingNet)} attached. Bridge, address mode, and IPv4 subnet are locked so running apps do not break. Safe changes apply when each app restarts.
+            {/if}
+          </div>
+        {/if}
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="flex flex-col gap-1">
+            <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-parent">Bridge / Interface</label>
+            {#if !editLockedBreaking && parents.length > 0}
+              <select id="edit-parent" bind:value={editForm.parent} class={inputCls}>
+                {#if editForm.parent && !parents.some((p) => p.name === editForm.parent)}
+                  <option value={editForm.parent}>{editForm.parent}</option>
+                {/if}
+                {#each parents as p}
+                  <option value={p.name}>{p.name}{p.subnet ? ` (${p.subnet})` : ''}</option>
+                {/each}
+              </select>
+            {:else}
+              <input id="edit-parent" bind:value={editForm.parent} disabled={editLockedBreaking} class={inputCls} />
+            {/if}
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-mode">Addresses</label>
+            <select id="edit-mode" bind:value={editForm.addressSource} disabled={editLockedBreaking} class={inputCls}>
+              <option value="dhcp">DHCP</option>
+              <option value="pool">Range (pool)</option>
+              <option value="static">Static only</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="flex flex-col gap-1">
+            <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-subnet">
+              {editForm.addressSource === 'dhcp' ? 'Segment (optional)' : 'IPv4 subnet'}
+            </label>
+            <input
+              id="edit-subnet"
+              bind:value={editForm.subnet}
+              disabled={editLockedAll || (editLockedBreaking && editForm.addressSource !== 'dhcp')}
+              placeholder="192.168.4.0/24"
+              class={inputCls}
+            />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-gw">IPv4 gateway</label>
+            <input
+              id="edit-gw"
+              bind:value={editForm.gateway}
+              disabled={editLockedAll}
+              placeholder="192.168.4.1"
+              class={inputCls}
+            />
+          </div>
+        </div>
+
+        {#if editForm.addressSource === 'pool'}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="flex flex-col gap-1">
+              <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-rstart">Pool start</label>
+              <input id="edit-rstart" bind:value={editForm.rangeStart} disabled={editLockedAll} placeholder="192.168.4.200" class={inputCls} />
+            </div>
+            <div class="flex flex-col gap-1">
+              <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-rend">Pool end</label>
+              <input id="edit-rend" bind:value={editForm.rangeEnd} disabled={editLockedAll} placeholder="192.168.4.250" class={inputCls} />
+            </div>
+          </div>
+        {/if}
+
+        {#if editAllowsV6}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="flex flex-col gap-1">
+              <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-s6">IPv6 subnet (optional)</label>
+              <input id="edit-s6" bind:value={editForm.subnet6} disabled={editLockedAll} placeholder="fd00:4:103::/64" class={inputCls} />
+            </div>
+            <div class="flex flex-col gap-1">
+              <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-gw6">IPv6 gateway</label>
+              <input id="edit-gw6" bind:value={editForm.gateway6} disabled={editLockedAll || !editForm.subnet6.trim()} placeholder="fd00:4:103::1" class={inputCls} />
+            </div>
+          </div>
+        {:else}
+          <p class="text-xs text-fjord-fg-faint">IPv6 is not available on a DHCP network. Use a Range or Static network for IPv6.</p>
+        {/if}
+
+        <div class="flex flex-col gap-1 max-w-40">
+          <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-mtu">MTU (optional)</label>
+          <input id="edit-mtu" bind:value={editForm.mtu} disabled={editLockedAll} placeholder="1500" class={inputCls} />
+        </div>
+
+        {#if editError}
+          <p class="text-sm text-fjord-danger">{editError}</p>
+        {/if}
+
+        <div class="flex justify-end items-center gap-2 pt-2">
+          <button
+            type="button"
+            disabled={editSaving}
+            on:click={() => (editingNet = null)}
+            class="px-4 py-2 rounded-md text-sm text-fjord-fg-secondary hover:bg-fjord-border"
+          >Cancel</button>
+          {#if !editLockedAll}
+            <button
+              type="button"
+              on:click={submitEdit}
+              disabled={!editCanSave}
+              class="px-4 py-2 rounded-md text-sm font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-50 disabled:cursor-not-allowed"
+            >{editSaving ? 'Saving…' : 'Save changes'}</button>
+          {/if}
         </div>
       </div>
     </div>

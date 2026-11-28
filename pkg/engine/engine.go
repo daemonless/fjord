@@ -90,6 +90,16 @@ type StackStatus struct {
 
 // Network describes a container network a stack can attach to so it gets its
 // own routable IP (avoiding host port collisions on busy hosts).
+type NetworkUser struct {
+	Stack       string `json:"stack,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
+	Container   string `json:"container,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	IP6         string `json:"ip6,omitempty"`
+	Pinned      bool   `json:"pinned,omitempty"`
+	Running     bool   `json:"running,omitempty"`
+}
+
 type Network struct {
 	Name    string `json:"name"`
 	Driver  string `json:"driver"`
@@ -105,6 +115,20 @@ type Network struct {
 	// The second half is the daemon's to fill in: an engine can only answer
 	// for what is running, and a stopped stack is attached to nothing.
 	UsedBy []string `json:"usedBy,omitempty"`
+	// Users is the structured, deduplicated list of stacks and external
+	// containers on this network, for the Networks page's expandable list.
+	Users []NetworkUser `json:"users,omitempty"`
+	// RangeStart/RangeEnd and MTU echo the network's current pool bounds and
+	// MTU so the Edit modal can pre-fill them.
+	RangeStart string `json:"rangeStart,omitempty"`
+	RangeEnd   string `json:"rangeEnd,omitempty"`
+	MTU        int    `json:"mtu,omitempty"`
+	// Editable says how fjord can edit this network right now:
+	//   "full"   — no apps attached, all fields editable
+	//   "safe"   — apps attached on a CNI conflist, non-breaking fields only
+	//   "locked" — apps attached on a backend that cannot edit in place
+	//   ""       — not user-editable (engine default or stack-owned private)
+	Editable string `json:"editable,omitempty"`
 	// Remake: the runtime no longer loads this network (Problem says why)
 	// and its engine can make it again under the same name, so the stacks
 	// that name it start again (NetworkRemaker).

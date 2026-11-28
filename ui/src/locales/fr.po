@@ -748,11 +748,13 @@ msgstr "Rechercher une pile…"
 
 #: src/Dashboard.svelte
 #: src/JobsBanner.svelte
+#: src/Networks.svelte
 #: src/Sidebar.svelte
 msgid "Running"
 msgstr "En marche"
 
 #: src/Dashboard.svelte
+#: src/Networks.svelte
 #: src/Sidebar.svelte
 msgid "Stopped"
 msgstr "Arrêtée"
@@ -913,6 +915,7 @@ msgstr "Rétablir"
 msgid "Creating…"
 msgstr "Création…"
 
+#: src/Networks.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/StackDetail.svelte
@@ -926,7 +929,6 @@ msgstr "Enregistrement…"
 msgid "Create"
 msgstr "Créer"
 
-#: src/Networks.svelte
 #: src/OpenMenu.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -1055,6 +1057,7 @@ msgstr "nouvelle version"
 msgid "up to date"
 msgstr "à jour"
 
+#: src/Networks.svelte
 #: src/StackDetail.svelte
 msgid "pinned"
 msgstr "épinglé"
@@ -1989,17 +1992,14 @@ msgstr "Réseau {0} créé"
 msgid "Create failed"
 msgstr "Création échouée"
 
-#: src/Networks.svelte
-msgid "IPv6 segment removed"
-msgstr "Segment IPv6 retiré"
+#~ msgid "IPv6 segment removed"
+#~ msgstr "Segment IPv6 retiré"
 
-#: src/Networks.svelte
-msgid "IPv6 segment saved — stacks pick it up when they next start"
-msgstr "Segment IPv6 enregistré — les piles le prendront à leur prochain démarrage"
+#~ msgid "IPv6 segment saved — stacks pick it up when they next start"
+#~ msgstr "Segment IPv6 enregistré — les piles le prendront à leur prochain démarrage"
 
-#: src/Networks.svelte
-msgid "Could not change the IPv6 segment"
-msgstr "Impossible de changer le segment IPv6"
+#~ msgid "Could not change the IPv6 segment"
+#~ msgstr "Impossible de changer le segment IPv6"
 
 #: src/Networks.svelte
 #: src/Volumes.svelte
@@ -2047,33 +2047,26 @@ msgstr "Ce moteur ne peut pas créer de réseaux sur cet hôte."
 msgid "No networks yet — create one to give stacks an address of their own."
 msgstr "Aucun réseau pour l'instant — créez-en un pour donner aux piles une adresse à elles."
 
-#. 0: n.bridge
-#: src/Networks.svelte
-msgid "· a pool network on {0} can carry one"
-msgstr "· un réseau à plage sur {0} peut en porter un"
+#~ msgid "· a pool network on {0} can carry one"
+#~ msgstr "· un réseau à plage sur {0} peut en porter un"
 
-#: src/Networks.svelte
-msgid "IPv6 — not on a DHCP network<0/>"
-msgstr "IPv6 — pas sur un réseau DHCP<0/>"
+#~ msgid "IPv6 — not on a DHCP network<0/>"
+#~ msgstr "IPv6 — pas sur un réseau DHCP<0/>"
 
-#: src/Networks.svelte
-msgid "IPv6 subnet"
-msgstr "Sous-réseau IPv6"
+#~ msgid "IPv6 subnet"
+#~ msgstr "Sous-réseau IPv6"
 
 #: src/Networks.svelte
 #: src/Networks.svelte
 msgid "IPv6 gateway"
 msgstr "Passerelle IPv6"
 
-#: src/Networks.svelte
-msgid "Remove IPv6"
-msgstr "Retirer l'IPv6"
+#~ msgid "Remove IPv6"
+#~ msgstr "Retirer l'IPv6"
 
-#: src/Networks.svelte
-msgid "Take the IPv6 segment off this network"
-msgstr "Retirer le segment IPv6 de ce réseau"
+#~ msgid "Take the IPv6 segment off this network"
+#~ msgstr "Retirer le segment IPv6 de ce réseau"
 
-#: src/Networks.svelte
 #: src/ServiceResources.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -2081,20 +2074,14 @@ msgstr "Retirer le segment IPv6 de ce réseau"
 msgid "Remove"
 msgstr "Retirer"
 
-#. 0: n.usedBy.length
-#: src/Networks.svelte
-msgid "{0} attached — they keep their current addresses until each is restarted."
-msgstr "{0} attaché(s) — ils gardent leur adresse actuelle jusqu'au redémarrage de chacun."
+#~ msgid "{0} attached — they keep their current addresses until each is restarted."
+#~ msgstr "{0} attaché(s) — ils gardent leur adresse actuelle jusqu'au redémarrage de chacun."
 
-#. 0: n.subnet6 ? '' \\: '— none'
-#: src/Networks.svelte
-msgid "IPv6 {0} <0/>"
-msgstr "IPv6 {0} <0/>"
+#~ msgid "IPv6 {0} <0/>"
+#~ msgstr "IPv6 {0} <0/>"
 
-#. 0: n.usedBy.join(', ')
-#: src/Networks.svelte
-msgid "Attached: {0}"
-msgstr "Attachés : {0}"
+#~ msgid "Attached: {0}"
+#~ msgstr "Attachés : {0}"
 
 #: src/Networks.svelte
 msgid "The engine's own default network — it makes this one itself, and the bridge mode needs it"
@@ -2263,6 +2250,7 @@ msgstr "{0} est distribué par l'IPAM de podman depuis une plage réservée ici.
 msgid "Nothing allocates: every stack is given an address when it attaches, on either engine. Forgetting one is an error rather than a surprise."
 msgstr "Rien n'attribue : chaque pile reçoit une adresse quand elle s'attache, sur l'un ou l'autre moteur. En oublier une est une erreur plutôt qu'une surprise."
 
+#: src/Networks.svelte
 #: src/Networks.svelte
 msgid "Addresses"
 msgstr "Adresses"
@@ -3224,7 +3212,9 @@ msgstr "Emplacement des données d'application"
 msgid "Leave it empty to use <0/>."
 msgstr "Laissez vide pour utiliser <0/>."
 
+#. 0: apps
 #. 0: c.apps
+#: src/Networks.svelte
 #: src/SetupWizard.svelte
 msgid "{0} apps"
 msgstr "{0} applications"
@@ -3771,13 +3761,11 @@ msgstr " · passerelle {0}"
 msgid " gw {0}"
 msgstr " passerelle {0}"
 
-#: src/Networks.svelte
-msgid "— none"
-msgstr "— aucun"
+#~ msgid "— none"
+#~ msgstr "— aucun"
 
-#: src/Networks.svelte
-msgid "+ add"
-msgstr "+ ajouter"
+#~ msgid "+ add"
+#~ msgstr "+ ajouter"
 
 #. 0: netsOn(p.name); 1: netsOn(p.name) > 1 ? 's' \\: ''
 #: src/Networks.svelte
@@ -7053,3 +7041,128 @@ msgstr "Mises de côté"
 #: src/HistoryList.svelte
 msgid "Permanently removes the data set aside on fresh install on {0} ({1}). Running data is not affected."
 msgstr "Supprime définitivement les données mises de côté lors de la nouvelle installation le {0} ({1}). Les données actives ne sont pas affectées."
+
+#. 0: apps; 1: ext
+#: src/Networks.svelte
+msgid "{0} apps, {1} other"
+msgstr "{0} applications, {1} autre(s)"
+
+#. 0: ext
+#: src/Networks.svelte
+msgid "{0} containers"
+msgstr "{0} conteneurs"
+
+#: src/Networks.svelte
+msgid "MTU must be a number (576 to 9000, or blank for default)."
+msgstr "La valeur MTU doit être un nombre (576 à 9000, ou vide par défaut)."
+
+#. 0: n.name
+#: src/Networks.svelte
+msgid "Network {0} saved. Running apps keep their current settings until restarted."
+msgstr "Réseau {0} enregistré. Les applications en cours conservent leurs réglages actuels jusqu'au redémarrage."
+
+#. 0: n.name
+#: src/Networks.svelte
+msgid "Network {0} saved"
+msgstr "Réseau {0} enregistré"
+
+#: src/Networks.svelte
+msgid "Could not save network changes"
+msgstr "Impossible d'enregistrer les modifications du réseau"
+
+#. 0: n.mtu
+#: src/Networks.svelte
+msgid " · mtu {0}"
+msgstr " · mtu {0}"
+
+#: src/Networks.svelte
+msgid "Show attached apps and containers"
+msgstr "Afficher les applications et conteneurs attachés"
+
+#: src/Networks.svelte
+msgid "Edit"
+msgstr "Modifier"
+
+#: src/Networks.svelte
+msgid "stopped"
+msgstr "arrêtée"
+
+#: src/Networks.svelte
+msgid "external"
+msgstr "externe"
+
+#. 0: editingNet.name
+#: src/Networks.svelte
+msgid "Edit {0}"
+msgstr "Modifier {0}"
+
+#: src/Networks.svelte
+msgid "Edit <0/>"
+msgstr "Modifier <0/>"
+
+#. 0: userCountLabel(editingNet)
+#: src/Networks.svelte
+msgid "{0} attached. This network backend fixes network settings when created. Move or stop the attached apps before editing this network."
+msgstr "{0} attaché(s). Ce moteur réseau fige les réglages à la création. Déplacez ou arrêtez les applications attachées avant de modifier ce réseau."
+
+#. 0: userCountLabel(editingNet)
+#: src/Networks.svelte
+msgid "{0} attached. Bridge and address mode are locked so running apps do not break. Safe changes apply when each app restarts."
+msgstr "{0} attaché(s). Le pont et le mode d'adressage sont verrouillés pour ne pas casser les applications en cours. Les modifications sûres s'appliquent au redémarrage de chaque application."
+
+#. 0: userCountLabel(editingNet)
+#: src/Networks.svelte
+msgid "{0} attached. Bridge, address mode, and IPv4 subnet are locked so running apps do not break. Safe changes apply when each app restarts."
+msgstr "{0} attaché(s). Le pont, le mode d'adressage et le sous-réseau IPv4 sont verrouillés pour ne pas casser les applications en cours. Les modifications sûres s'appliquent au redémarrage de chaque application."
+
+#: src/Networks.svelte
+msgid "Bridge / Interface"
+msgstr "Pont / Interface"
+
+#: src/Networks.svelte
+msgid "DHCP"
+msgstr "DHCP"
+
+#: src/Networks.svelte
+msgid "Range (pool)"
+msgstr "Plage (pool)"
+
+#: src/Networks.svelte
+msgid "Static only"
+msgstr "Statique uniquement"
+
+#: src/Networks.svelte
+msgid "Segment (optional)"
+msgstr "Segment (optionnel)"
+
+#: src/Networks.svelte
+msgid "IPv4 subnet"
+msgstr "Sous-réseau IPv4"
+
+#: src/Networks.svelte
+msgid "IPv4 gateway"
+msgstr "Passerelle IPv4"
+
+#: src/Networks.svelte
+msgid "Pool start"
+msgstr "Début de plage"
+
+#: src/Networks.svelte
+msgid "Pool end"
+msgstr "Fin de plage"
+
+#: src/Networks.svelte
+msgid "IPv6 subnet (optional)"
+msgstr "Sous-réseau IPv6 (optionnel)"
+
+#: src/Networks.svelte
+msgid "IPv6 is not available on a DHCP network. Use a Range or Static network for IPv6."
+msgstr "L'IPv6 n'est pas disponible sur un réseau DHCP. Utilisez un réseau à plage ou statique pour l'IPv6."
+
+#: src/Networks.svelte
+msgid "MTU (optional)"
+msgstr "MTU (optionnel)"
+
+#: src/Networks.svelte
+msgid "Save changes"
+msgstr "Enregistrer les modifications"

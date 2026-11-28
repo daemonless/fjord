@@ -42,6 +42,21 @@ func newLiveStatus() *liveStatus {
 	return &liveStatus{last: map[string]knownStatus{}, inflight: map[string]chan struct{}{}}
 }
 
+// peek returns the last known status for stack name without blocking or
+// triggering an engine call.
+func (l *liveStatus) peek(name string) (engine.StackStatus, bool) {
+	if l == nil {
+		return engine.StackStatus{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	k, ok := l.last[name]
+	if !ok {
+		return engine.StackStatus{}, false
+	}
+	return cloneStackStatus(k.status), true
+}
+
 // get returns the stack's status, waiting at most wait for the engine.
 func (l *liveStatus) get(be engine.Backend, st *stack.Stack, wait time.Duration) engine.StackStatus {
 	l.mu.Lock()
