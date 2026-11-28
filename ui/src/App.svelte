@@ -75,6 +75,28 @@
   // Settings and System sub-tabs, mirrored into the URL like the views.
   let settingsTab: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account' = 'storage';
   let systemTab: 'checks' | 'cleanup' | 'history' = 'checks';
+  // Seed non-stack routes synchronously from location.hash so deep links
+  // (e.g. #/system/checks, #/settings/maintenance) paint their view and tabs
+  // on frame 1 instead of flashing Stacks while loadStacks() finishes.
+  if (typeof location !== 'undefined') {
+    const [, initSection, initName] = location.hash.replace(/^#/, '').split('/');
+    if (initSection === 'store' || initSection === 'volumes' || initSection === 'networks' || initSection === 'adopt') {
+      currentView = initSection;
+    } else if (initSection === 'system') {
+      currentView = 'system';
+      systemTab = initName === 'cleanup' || initName === 'history' ? initName : 'checks';
+    } else if (initSection === 'settings') {
+      currentView = 'settings';
+      settingsTab =
+        initName === 'extensions' || initName === 'plugins'
+          ? 'extensions'
+          : initName === 'maintenance' || initName === 'updates' || initName === 'restore-points'
+            ? 'maintenance'
+            : initName === 'catalogs' || initName === 'names' || initName === 'advanced' || initName === 'account'
+              ? initName
+              : 'storage';
+    }
+  }
 
   // Draft for the "+" button: an image that comes Up as-is, so a blank stack
   // is immediately a box you can open a shell in -- FreeBSD's base image, or
@@ -700,16 +722,17 @@
       })
       .catch(() => {});
     loadAppIcons();
-    try {
-      const r = await fetch('/api/setup/state');
-      if (r.ok && !(await r.json()).done) setupOpen = true;
-    } catch {}
+    fetch('/api/setup/state')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d && !d.done) setupOpen = true; })
+      .catch(() => {});
     // Tab title names the host so several fjords stay tellable apart.
     fetch('/api/about')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d?.hostname) document.title = `fjord - ${d.hostname}`; })
       .catch(() => {});
-    await loadStacks();
+    const isStackDeepLink = typeof location !== 'undefined' && /^#\/stacks\/.+/.test(location.hash);
+    const stacksPromise = loadStacks();
     loadNames();
     loadEngines();
     loadConditions();
@@ -719,6 +742,7 @@
     unwatchTheme = watchSystem((t) => (theme = t));
     loadFleetUpdates();
     if (!document.hidden) subscribeEvents(); // opened in a background tab: on first view
+    if (isStackDeepLink) await stacksPromise;
     await restoreFromHash();
     routeReady = true;
     window.addEventListener('hashchange', restoreFromHash);
