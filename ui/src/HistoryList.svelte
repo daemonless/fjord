@@ -677,8 +677,8 @@
             <li class="px-4 py-3 flex items-center justify-between gap-4">
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2 text-fjord-fg font-medium">
-                  <span>{c.version ? `${c.version} saved before restore` : 'Saved before restore'}</span>
-                  <span class="rounded-full border border-fjord-border px-2 py-0.5 text-[11px] font-medium text-fjord-fg-muted">Before restore</span>
+                  <span>{c.kind === 'fresh' ? (c.version ? `${c.version} set aside on fresh install` : 'Set aside on fresh install') : (c.version ? `${c.version} saved before restore` : 'Saved before restore')}</span>
+                  <span class="rounded-full border border-fjord-border px-2 py-0.5 text-[11px] font-medium text-fjord-fg-muted">{c.kind === 'fresh' ? 'Set aside' : 'Before restore'}</span>
                 </div>
                 <div class="text-xs text-fjord-fg-muted mt-0.5 tabular-nums">
                   <span title={isoDateTime(c.createdAt, true)}>{whenLabel(c.createdAt)}</span>
@@ -1177,7 +1177,11 @@
     <div class="w-full max-w-md rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
       <h2 class="text-base font-semibold text-fjord-fg">Delete restore point?</h2>
       <p class="text-xs text-fjord-fg-muted">
-        Permanently removes the data saved before restore on {whenLabel(deleteCopyTarget.createdAt)} ({fmtBytes(deleteCopyTarget.usedBytes)}). Running data is not affected.
+        {#if deleteCopyTarget.kind === 'fresh'}
+          Permanently removes the data set aside on fresh install on {whenLabel(deleteCopyTarget.createdAt)} ({fmtBytes(deleteCopyTarget.usedBytes)}). Running data is not affected.
+        {:else}
+          Permanently removes the data saved before restore on {whenLabel(deleteCopyTarget.createdAt)} ({fmtBytes(deleteCopyTarget.usedBytes)}). Running data is not affected.
+        {/if}
       </p>
       {#if actionError}
         <p class="text-xs text-fjord-danger">{actionError}</p>

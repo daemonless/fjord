@@ -1049,8 +1049,11 @@
           for (const v of variables) {
             if (v.type === 'public_url' && formData[v.name]) suggestedUrl[v.name] = formData[v.name];
           }
-          seededSlug = folderOf(stackName, appId || 'app');
+          // The plan seeded the folders for its own name. Under another
+          // ("Install again" opens under the kept data's name) they follow.
+          seededSlug = folderOf(planData.name || stackName, appId || 'app');
           seededBase = appDataChoice || appDataLocations[0] || '/containers';
+          reseedPaths(folderOf(stackName, appId || 'app'), seededBase);
         } else {
           variables.forEach((v) => {
             // Path vars get this stack's own <App data>/<stack>/... folder: a
@@ -1190,7 +1193,7 @@
             >
               <div class="flex flex-col gap-0.5 min-w-0">
                 <span class="text-sm text-fjord-fg-body">
-                  Data from an earlier install was found ({keptData.more ? 'more than ' : ''}{humanBytes(keptData.bytes)}{#if keptData.deletedAt}, last used {isoDate(keptData.deletedAt)}{#if keptData.version} by {keptData.version}{/if}{/if}).
+                  Data from an earlier install was found ({keptData.more ? 'more than ' : ''}{humanBytes(keptData.bytes)}{keptData.deletedAt ? (keptData.version ? `, last used ${isoDate(keptData.deletedAt)} by ${keptData.version}` : `, last used ${isoDate(keptData.deletedAt)}`) : ''}).
                   {#if freshData}It will be set aside.{:else}It will be used.{/if}
                 </span>
                 {#if keptOlder}

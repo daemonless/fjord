@@ -6825,15 +6825,11 @@ msgstr "Automatic update failed on {0}"
 msgid "Hide this while the same failure continues"
 msgstr "Hide this while the same failure continues"
 
-#. 0: keptData.version
-#: src/InstallWizard.svelte
-msgid "by {0}"
-msgstr "by {0}"
+#~ msgid "by {0}"
+#~ msgstr "by {0}"
 
-#. 0: isoDate(keptData.deletedAt)
-#: src/InstallWizard.svelte
-msgid ", last used {0}<0/>"
-msgstr ", last used {0}<0/>"
+#~ msgid ", last used {0}<0/>"
+#~ msgstr ", last used {0}<0/>"
 
 #: src/InstallWizard.svelte
 msgid "It will be set aside."
@@ -6851,10 +6847,8 @@ msgstr "It was last used by a newer version than the one being installed, which 
 msgid "Set aside, not deleted: fjord removes it after 30 days."
 msgstr "Set aside, not deleted: fjord removes it after 30 days."
 
-#. 0: keptData.more ? 'more than ' \\: ''; 1: humanBytes(keptData.bytes)
-#: src/InstallWizard.svelte
-msgid "Data from an earlier install was found ({0}{1}<0/>). <1/>"
-msgstr "Data from an earlier install was found ({0}{1}<0/>). <1/>"
+#~ msgid "Data from an earlier install was found ({0}{1}<0/>). <1/>"
+#~ msgstr "Data from an earlier install was found ({0}{1}<0/>). <1/>"
 
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
@@ -7033,3 +7027,40 @@ msgstr "Move all {0} apps to ZFS datasets?"
 #: src/Settings.svelte
 msgid "Moves apps one at a time<0/>: stops each app, copies its data to its own dataset, and restarts it before starting the next. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page."
 msgstr "Moves apps one at a time<0/>: stops each app, copies its data to its own dataset, and restarts it before starting the next. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page."
+
+#: src/Networks.svelte
+msgid "Pick an interface"
+msgstr "Pick an interface"
+
+#. 0: isoDate(keptData.deletedAt); 1: keptData.version
+#: src/InstallWizard.svelte
+msgid ", last used {0} by {1}"
+msgstr ", last used {0} by {1}"
+
+#. 0: isoDate(keptData.deletedAt)
+#: src/InstallWizard.svelte
+msgid ", last used {0}"
+msgstr ", last used {0}"
+
+#. 0: keptData.more ? 'more than ' \\: ''; 1: humanBytes(keptData.bytes); 2: keptData.deletedAt ? (keptData.version ? `, last used ${isoDate(keptData.deletedAt)} by ${keptData.version}` \\: `, last used ${isoDate(keptData.deletedAt)}`) \\: ''
+#: src/InstallWizard.svelte
+msgid "Data from an earlier install was found ({0}{1}{2}). <0/>"
+msgstr "Data from an earlier install was found ({0}{1}{2}). <0/>"
+
+#. 0: c.version
+#: src/HistoryList.svelte
+msgid "{0} set aside on fresh install"
+msgstr "{0} set aside on fresh install"
+
+#: src/HistoryList.svelte
+msgid "Set aside on fresh install"
+msgstr "Set aside on fresh install"
+
+#: src/HistoryList.svelte
+msgid "Set aside"
+msgstr "Set aside"
+
+#. 0: whenLabel(deleteCopyTarget.createdAt); 1: fmtBytes(deleteCopyTarget.usedBytes)
+#: src/HistoryList.svelte
+msgid "Permanently removes the data set aside on fresh install on {0} ({1}). Running data is not affected."
+msgstr "Permanently removes the data set aside on fresh install on {0} ({1}). Running data is not affected."
