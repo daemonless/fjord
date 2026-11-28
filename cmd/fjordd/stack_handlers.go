@@ -390,32 +390,58 @@ func (s *server) removeStackNow(name string, data bool) (int, string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		be = s.backendFor(st)
+		// A stack whose state.json is missing or corrupt has no bound engine.
+		// Infer the matching engine from the stack's files on disk (director ->
+		// appjail, compose -> podman, else host default) rather than trapping
+		// Delete behind "no container engine is available", while still
+		// refusing to delete a stack whose bound engine is genuinely missing.
+		var backendsToCheck []engine.Backend
+		if st.EngineName() == "" {
+			guess := s.defaultEngine()
+			if st.Director != "" && st.Compose == "" {
+				guess = "appjail"
+			} else if st.Compose != "" {
+				if _, ok := s.backend("podman"); ok {
+					guess = "podman"
+				}
+			}
+			if b, ok := s.backend(guess); ok {
+				be = b
+				backendsToCheck = []engine.Backend{b}
+			}
+		} else {
+			be = s.backendFor(st)
+			backendsToCheck = []engine.Backend{be}
+		}
 		if !data {
 			// Before the teardown: the version is read from the image it runs.
 			left = s.keptDataOf(ctx, st)
 		}
-		if stream, err := be.Down(ctx, st); err == nil {
-			io.Copy(io.Discard, stream) // block until teardown finishes
-			stream.Close()
+		for _, b := range backendsToCheck {
+			if stream, err := b.Down(ctx, st); err == nil {
+				io.Copy(io.Discard, stream) // block until teardown finishes
+				stream.Close()
+			}
 		}
 		checkCtx, checkCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer checkCancel()
-		status, err := be.Status(checkCtx, st)
-		if err != nil || checkCtx.Err() != nil || status.State == "unknown" {
-			keep()
-			why := "engine status is unknown"
-			if err != nil {
-				why = err.Error()
-			} else if checkCtx.Err() != nil {
-				why = checkCtx.Err().Error()
-			}
-			return http.StatusConflict, "not deleted: could not verify that containers are stopped (" + why + "). Check Output/Logs, stop them, then delete again."
-		}
 		var alive []string
-		for _, c := range status.Containers {
-			if c.State != "stopped" && c.State != "" {
-				alive = append(alive, c.Name+" ("+c.State+")")
+		for _, b := range backendsToCheck {
+			status, err := b.Status(checkCtx, st)
+			if err != nil || checkCtx.Err() != nil || status.State == "unknown" {
+				keep()
+				why := "engine status is unknown"
+				if err != nil {
+					why = err.Error()
+				} else if checkCtx.Err() != nil {
+					why = checkCtx.Err().Error()
+				}
+				return http.StatusConflict, "not deleted: could not verify that containers are stopped (" + why + "). Check Output/Logs, stop them, then delete again."
+			}
+			for _, c := range status.Containers {
+				if c.State != "stopped" && c.State != "" {
+					alive = append(alive, c.Name+" ("+c.State+")")
+				}
 			}
 		}
 		if len(alive) > 0 {

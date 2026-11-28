@@ -62,15 +62,21 @@ func (s *server) writeHistory(name string, n *histNote, failed bool, msg string)
 	if failed && n.skipFailedIfSame != "" && s.failureNoticeMessage(name, n.skipFailedIfSame) == history.FirstLine(msg) {
 		return
 	}
+	stackEnv := ""
+	if s.manager != nil {
+		if st, err := s.manager.Get(name); err == nil && st != nil {
+			stackEnv = st.Env
+		}
+	}
 	e := history.Entry{Stack: name, Action: n.action, Trigger: n.trigger, Result: history.OK, Services: n.services}
 	if failed {
 		e.Result = history.Failed
-		e.Message = history.FirstLine(msg)
+		e.Message = redactTextSecrets(history.FirstLine(msg), stackEnv)
 		if n.excerpt != "" {
-			e.Excerpt = n.excerpt
+			e.Excerpt = redactTextSecrets(n.excerpt, stackEnv)
 		}
 	} else if n.detail != "" {
-		e.Message = history.FirstLine(n.detail)
+		e.Message = redactTextSecrets(history.FirstLine(n.detail), stackEnv)
 	}
 	if n.action == history.Update || n.action == history.Rollback {
 		e.Changes = s.imageChanges(name, n)

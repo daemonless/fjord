@@ -235,7 +235,9 @@ var (
 	secretAssignRe = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:PASS|PASSWORD|PASSWD|PWD|SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY|CREDENTIAL|AUTH)[A-Z0-9_]*)=("[^"]*"|'[^']*'|\S+)`)
 )
 
-func redactExcerptLine(line string) string {
+// RedactLine scrubs inline URL credentials, Authorization headers, and
+// secret KEY=value assignments from a single history line or message.
+func RedactLine(line string) string {
 	line = urlCredRe.ReplaceAllString(line, "${1}:[redacted]@")
 	line = authHeaderRe.ReplaceAllString(line, "${1}[redacted]")
 	line = secretAssignRe.ReplaceAllString(line, "${1}=[redacted]")
@@ -245,7 +247,7 @@ func redactExcerptLine(line string) string {
 func cleanExcerptLine(line string) string {
 	line = ansiSeqRe.ReplaceAllString(line, "")
 	line = strings.TrimRight(line, " \t\r")
-	line = redactExcerptLine(line)
+	line = RedactLine(line)
 	if len(line) > excerptLineCap {
 		line = line[:excerptLineCap] + "..."
 	}

@@ -6288,14 +6288,11 @@ msgstr "Turns automatic updates off for all {0} existing apps, overriding your p
 msgid "Installs rebuilds and minor updates overnight, with automatic rollback if one fails."
 msgstr "Installs rebuilds and minor updates overnight, with automatic rollback if one fails."
 
-#. 0: label
-#: src/HistoryList.svelte
-msgid "Restore {0}"
-msgstr "Restore {0}"
+#~ msgid "Restore {0}"
+#~ msgstr "Restore {0}"
 
-#: src/HistoryList.svelte
-msgid "Restore prior"
-msgstr "Restore prior"
+#~ msgid "Restore prior"
+#~ msgstr "Restore prior"
 
 #: src/HistoryList.svelte
 msgid "Manual restore point"

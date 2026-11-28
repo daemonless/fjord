@@ -8,7 +8,7 @@
     zfsHintMountpoint,
   } from './restorePoints';
   import { toast } from './toast';
-  import { changeLines, hasLogExcerpt, historyTitle, imageLabel, whenLabel, type HistoryEntry } from './history';
+  import { changeLines, hasLogExcerpt, historyTitle, whenLabel, type HistoryEntry } from './history';
 
   export let stack = '';
   export let limit = 100;
@@ -53,13 +53,6 @@
     notCovered?: string[];
     snapshots: RestoreSnapshot[];
     keptCopies: KeptCopy[];
-  }
-
-  function restoreButtonLabel(e: HistoryEntry): string {
-    if (e.action !== 'update') return 'Restore';
-    const label = imageLabel(e.changes?.[0]?.from);
-    if (label && !label.startsWith('sha256:') && label.length <= 20) return `Restore ${label}`;
-    return 'Restore prior';
   }
 
   function snapTitle(s: RestoreSnapshot): string {
@@ -859,7 +852,7 @@
                 class="rounded-md border border-fjord-border px-2.5 py-1 text-xs font-medium hover:bg-fjord-border"
                 disabled={busy}
                 on:click={() => openRestoreSnapshot(matchedSnap)}
-              >{restoreButtonLabel(e)}</button>
+              >Restore</button>
             </div>
           {:else if matchedCopy}
             <div class="flex items-center gap-1.5 shrink-0 relative">
