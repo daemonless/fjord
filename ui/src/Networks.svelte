@@ -544,7 +544,9 @@
     : nameTaken
       ? `A network named ${form.name.trim()} already exists`
       : needsParent && !form.parent
-        ? 'Pick a bridge'
+        ? kind.parentLabel?.toLowerCase() === 'interface'
+          ? 'Pick an interface'
+          : 'Pick a bridge'
         : needsSubnet && !form.subnet.trim()
           ? 'This network allocates its own addresses -- give it a subnet'
           : knownWire && form.subnet.trim() && offWire(form.subnet, knownWire.subnet)
