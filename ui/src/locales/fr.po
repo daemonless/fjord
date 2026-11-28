@@ -6277,14 +6277,11 @@ msgstr "Désactive les mises à jour automatiques pour les {0} applications exis
 msgid "Installs rebuilds and minor updates overnight, with automatic rollback if one fails."
 msgstr "Installe les reconstructions et les mises à jour mineures pendant la nuit, avec retour automatique à la version précédente si l'une échoue."
 
-#. 0: label
-#: src/HistoryList.svelte
-msgid "Restore {0}"
-msgstr "Restaurer {0}"
+#~ msgid "Restore {0}"
+#~ msgstr "Restaurer {0}"
 
-#: src/HistoryList.svelte
-msgid "Restore prior"
-msgstr "Restaurer la précédente"
+#~ msgid "Restore prior"
+#~ msgstr "Restaurer la précédente"
 
 #: src/HistoryList.svelte
 msgid "Manual restore point"

@@ -75,19 +75,22 @@ export function imageLabel(img?: HistoryImage): string {
   const slash = ref.lastIndexOf('/');
   const colon = ref.lastIndexOf(':');
   if (colon > slash && colon >= 0) return ref.slice(colon + 1);
-  const digest = img.digest || (at >= 0 ? raw.slice(at + 1) : '');
+  const digest = (at >= 0 ? raw.slice(at + 1) : '') || img.digest || '';
   return digest ? digest.slice(0, 15) : ref;
 }
 
-/** "server 1.132.3 → 1.133.0" for each service whose image changed; a rebuild keeps its tag, so its digest shows. */
+/** "server 1.132.3 → 1.133.0" for each service whose image or ref changed; a rebuild keeps its tag, so its digest shows. */
 export function changeLines(e: HistoryEntry): string[] {
   const out: string[] = [];
   for (const c of e.changes ?? []) {
     if (!c.from || !c.to) continue;
-    if (c.from.digest && c.from.digest === c.to.digest) continue;
+    const sameDigest = Boolean(c.from.digest && c.from.digest === c.to.digest);
+    const sameRef = Boolean(c.from.ref && c.from.ref === c.to.ref);
+    if (sameDigest && sameRef) continue;
     let from = imageLabel(c.from);
     let to = imageLabel(c.to);
     if (from === to) {
+      if (sameDigest) continue;
       from = (c.from.digest ?? '').slice(7, 15);
       to = (c.to.digest ?? '').slice(7, 15);
     }

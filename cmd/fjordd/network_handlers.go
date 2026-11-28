@@ -797,12 +797,20 @@ func (s *server) handleNetworkDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name required", 400)
 		return
 	}
-	if r.Method == http.MethodPut {
-		s.editNetwork(w, r, name)
+	if base, ok := strings.CutSuffix(name, "/remake"); ok && r.Method == http.MethodPost {
+		if !hostnet.NameRe.MatchString(base) {
+			http.Error(w, fmt.Sprintf("invalid network name %q", base), http.StatusBadRequest)
+			return
+		}
+		s.remakeNetwork(w, r, base)
 		return
 	}
-	if base, ok := strings.CutSuffix(name, "/remake"); ok && r.Method == http.MethodPost {
-		s.remakeNetwork(w, r, base)
+	if !hostnet.NameRe.MatchString(name) {
+		http.Error(w, fmt.Sprintf("invalid network name %q", name), http.StatusBadRequest)
+		return
+	}
+	if r.Method == http.MethodPut {
+		s.editNetwork(w, r, name)
 		return
 	}
 	if r.Method != http.MethodDelete {

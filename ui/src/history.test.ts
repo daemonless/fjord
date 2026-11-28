@@ -31,6 +31,21 @@ describe('changeLines', () => {
     const c = [{ service: 'web', from: { ref: 'ghcr.io/daemonless/nginx:latest', digest: 'sha256:1111aaaa2222' }, to: { ref: 'ghcr.io/daemonless/nginx:latest', digest: 'sha256:3333bbbb4444' } }];
     expect(changeLines(e({ changes: c }))).toEqual(['web 1111aaaa → 3333bbbb']);
   });
+  it('shows pin and unpin ref switches even when the running digest is unchanged', () => {
+    const digest = 'sha256:3faf6fc7c17e';
+    const pin = [{
+      service: 'pkg-cache',
+      from: { ref: 'ghcr.io/daemonless/pkg-cache:1.6-amd64', digest },
+      to: { ref: 'ghcr.io/daemonless/pkg-cache@sha256:8186fb5648d5', digest },
+    }];
+    const unpin = [{
+      service: 'pkg-cache',
+      from: { ref: 'ghcr.io/daemonless/pkg-cache@sha256:8186fb5648d5', digest },
+      to: { ref: 'ghcr.io/daemonless/pkg-cache:latest', digest },
+    }];
+    expect(changeLines(e({ changes: pin }))).toEqual(['pkg-cache 1.6-amd64 → sha256:8186fb56']);
+    expect(changeLines(e({ changes: unpin }))).toEqual(['pkg-cache sha256:8186fb56 → latest']);
+  });
   it('leaves out a service that did not change or has only one side', () => {
     const same = { ref: 'x:1', digest: 'sha256:aa' };
     expect(changeLines(e({ changes: [{ service: 'db', from: same, to: same }, { service: 'new', to: same }] }))).toEqual([]);
