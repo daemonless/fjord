@@ -130,15 +130,16 @@ func (s *server) decorateNetworks(ctx context.Context, be engine.Backend, nets [
 // networkEditMode reports what edits the UI should offer for n:
 // "full" when idle, "safe" when apps are attached to a CNI conflist,
 // "locked" when apps are attached to a non-conflist backend, or "" when not
-// user-editable (engine defaults or stack-owned private segments).
+// user-editable (engine defaults, stack-owned private segments, or non-LAN
+// networks with no parent bridge/interface).
 func networkEditMode(n engine.Network) string {
-	if n.Private || n.OwnedBy != "" || n.Leftover || n.AddressSource == "engine" {
+	if n.Private || n.OwnedBy != "" || n.Leftover || n.AddressSource == "engine" || n.Bridge == "" {
 		return ""
 	}
 	if len(n.UsedBy) == 0 {
 		return "full"
 	}
-	if _, err := os.Stat(hostnet.ConflistPath(n.Name)); err == nil {
+	if hostnet.HasLiveConflist(n.Name) {
 		return "safe"
 	}
 	return "locked"
@@ -625,8 +626,7 @@ func (s *server) editNetwork(w http.ResponseWriter, r *http.Request, name string
 		http.Error(w, fmt.Sprintf("network %q not found", name), http.StatusNotFound)
 		return
 	}
-	_, conflistErr := os.Stat(hostnet.ConflistPath(name))
-	hasConflist := conflistErr == nil
+	hasConflist := hostnet.HasLiveConflist(name)
 
 	// Check BOTH live engine attachments and declared stacks.
 	attachedSet := map[string]bool{}

@@ -88,3 +88,18 @@ func UseConflists(dir string) (restore func()) {
 		mu.Unlock()
 	}
 }
+
+// UseNetavark points hostnet at dir, read as netavark JSON files whatever the
+// OS, and returns what puts it back: for tests covering Linux and FreeBSD
+// netavark network handling.
+func UseNetavark(dir string) (restore func()) {
+	mu.Lock()
+	old, was := cur, pinned
+	cur, pinned = layout{primary: source{dir, ".json", parseNetavark}}, true
+	mu.Unlock()
+	return func() {
+		mu.Lock()
+		cur, pinned = old, was
+		mu.Unlock()
+	}
+}

@@ -108,6 +108,17 @@ func ConflistPath(name string) string {
 	return filepath.Join(cniDir, name+".conflist")
 }
 
+// HasLiveConflist reports whether name is backed by an active CNI conflist in
+// the primary network directory (as opposed to a netavark JSON network).
+func HasLiveConflist(name string) bool {
+	l := current()
+	if l.primary.ext != ".conflist" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(l.primary.dir, name+".conflist"))
+	return err == nil
+}
+
 // NameRe bounds a network name: it becomes a filename and an interface name
 // component, so neither path separators nor exotic characters are allowed.
 var NameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
