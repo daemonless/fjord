@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -343,12 +344,13 @@ func attachOptions(ctx context.Context, stackID, service string, svcIdx int, att
 				kvs = append(kvs, [2]string{"defaultrouter", net.Gateway})
 			}
 		}
-		// The v6 half is a SECOND ifconfig on the same epair, not a
-		// replacement: a dual-stack jail holds both, and appjail splits
-		// `ifconfig=` on the first colon, so the colons in a v6 address are
-		// safely in the options half.
+		// The v6 half uses `ifconfig6` (which writes `ifconfig_<iface>_ipv6`),
+		// not a second `ifconfig`: multiple `ifconfig` entries concatenate onto
+		// `ifconfig_<iface>`, producing an invalid mix of IPv4 and `inet6` that
+		// leaves neither family configured. appjail splits `ifconfig6=` on the
+		// first colon, so the colons in a v6 address stay safely in options.
 		if a.IP6 != "" {
-			kvs = append(kvs, [2]string{"ifconfig", fmt.Sprintf("sb_%s:inet6 %s/%s", iface, a.IP6, prefix6)})
+			kvs = append(kvs, [2]string{"ifconfig6", fmt.Sprintf("sb_%s:inet6 %s/%s", iface, a.IP6, prefix6)})
 			if i == 0 && net.Gateway6 != "" {
 				kvs = append(kvs, [2]string{"defaultrouter6", net.Gateway6})
 			}
@@ -404,7 +406,7 @@ func pushDownProjectTemplate(root *yaml.Node, names []string) {
 	setDirectorOptions(root, kept)
 	for _, name := range names {
 		svc := directorService(root, name)
-		if svc == nil {
+		if svc == nil || hasResetOptions(svc) {
 			continue
 		}
 		has := false
@@ -709,9 +711,9 @@ func setMapKey(n *yaml.Node, key string, val *yaml.Node) {
 // they turned attaching a network into an appjail exclusivity error rather
 // than a jail on that network.
 var directorNetOptions = map[string]bool{
-	"bridge": true, "dhcp": true, "ifconfig": true, "defaultrouter": true,
-	"defaultrouter6": true,
-	"macaddr":        true, "virtualnet": true, "nat": true,
+	"bridge": true, "dhcp": true, "ifconfig": true, "ifconfig6": true,
+	"defaultrouter": true, "defaultrouter6": true,
+	"macaddr": true, "virtualnet": true, "nat": true,
 	"alias": true, "ip4_inherit": true, "ip6_inherit": true,
 }
 
@@ -792,7 +794,9 @@ func clearDirectorNetworks(directorYML string) (string, error) {
 		}
 		setServiceOptions(svc, mergeServiceOptions(svc, &yaml.Node{Kind: yaml.SequenceNode}))
 	}
-	retargetTemplates(root, false)
+	// AppJail's default virtualnet is still a VNET jail, so templates must
+	// point at the .net variant that omits ip4/ip6 parameters.
+	retargetTemplates(root, true)
 
 	var sb strings.Builder
 	enc := yaml.NewEncoder(&sb)
@@ -930,11 +934,17 @@ func parseNetOptions(opts *yaml.Node, byBridge map[string]string, service string
 				}
 			}
 			out = append(out, att)
-		case "ifconfig":
-			// `sb_<iface>:<ip>/<prefix>`
+		case "ifconfig", "ifconfig6":
+			// `sb_<iface>:[inet |inet6 ]<ip>/<prefix>`
 			if name, rest, ok := strings.Cut(strings.TrimPrefix(val, "sb_"), ":"); ok {
 				if i, found := byIface[name]; found {
-					out[i].IP, _, _ = strings.Cut(rest, "/")
+					if addr, ok := parseIfconfigAddr(rest); ok {
+						if addr.Is6() {
+							out[i].IP6 = addr.String()
+						} else if addr.Is4() {
+							out[i].IP = addr.String()
+						}
+					}
 				}
 			}
 		case "macaddr":
@@ -947,6 +957,23 @@ func parseNetOptions(opts *yaml.Node, byBridge map[string]string, service string
 		}
 	}
 	return out
+}
+
+func parseIfconfigAddr(rest string) (netip.Addr, bool) {
+	fields := strings.Fields(rest)
+	if len(fields) > 0 && (fields[0] == "inet" || fields[0] == "inet6") {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 {
+		return netip.Addr{}, false
+	}
+	if p, err := netip.ParsePrefix(fields[0]); err == nil {
+		return p.Addr().Unmap(), true
+	}
+	if a, err := netip.ParseAddr(fields[0]); err == nil {
+		return a.Unmap(), true
+	}
+	return netip.Addr{}, false
 }
 
 // setDirectorOptions writes the option list, removing the key when the list is
@@ -988,6 +1015,9 @@ func disableDirectorNetworks(directorYML string) (string, error) {
 		setServiceOptions(svc, mergeServiceOptions(svc, &yaml.Node{Kind: yaml.SequenceNode}))
 	}
 	dropServiceExpose(root)
+	// A jail with no network must not keep base template ip4/ip6: inherit lines
+	// that place it back onto the host's network stack.
+	retargetTemplates(root, true)
 
 	var sb strings.Builder
 	enc := yaml.NewEncoder(&sb)

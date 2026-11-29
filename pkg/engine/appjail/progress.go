@@ -19,18 +19,36 @@ import (
 func directorUpStep(ctx context.Context, s *stack.Stack) func(io.Writer) error {
 	return func(w io.Writer) error {
 		var build, start int
+		var toBuild []string
 		for _, sj := range directorServices(directorFile(s), s) {
-			switch {
-			case exec.CommandContext(ctx, "appjail", "jail", "get", "--", sj.jail, "name").Run() != nil:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if exec.CommandContext(ctx, "appjail", "jail", "get", "--", sj.jail, "name").Run() != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				build++
-			case exec.CommandContext(ctx, "appjail", "status", "-q", sj.jail).Run() != nil:
+				if sj.explicitName && sj.jail != "" {
+					toBuild = append(toBuild, sj.jail)
+				}
+			} else if exec.CommandContext(ctx, "appjail", "status", "-q", sj.jail).Run() != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				start++
 			}
+		}
+		if len(toBuild) > 0 {
+			_ = recordCreatedJails(s.Dir, toBuild)
 		}
 		if build > 0 {
 			fmt.Fprintf(w, "[fjord] %s\n", upSummary(build, start))
 		}
 		err := runDirector(ctx, newProgressWriter(w, build+start), s.Dir, false, "up")
+		if len(toBuild) > 0 && ctx.Err() == nil {
+			pruneAbsentCreatedJails(ctx, s.Dir, toBuild)
+		}
 		if err == nil {
 			followNewBridges(ctx)
 		}

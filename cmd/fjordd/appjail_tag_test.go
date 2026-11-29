@@ -140,6 +140,23 @@ func TestSetDirectorModesRestoresTemplate(t *testing.T) {
 	}
 }
 
+func TestSetDirectorModesBridgeUsesNetTemplate(t *testing.T) {
+	bridged, err := setDirectorModes(templateDirector, map[string]string{"database": "bridge"})
+	if err != nil {
+		t.Fatalf("setDirectorModes(bridge): %v", err)
+	}
+	if !strings.Contains(bridged, "immich-postgres-template.net.conf") {
+		t.Errorf("bridge mode should select .net.conf for database:\n%s", bridged)
+	}
+	restored, err := setDirectorModes(bridged, map[string]string{"database": "host"})
+	if err != nil {
+		t.Fatalf("setDirectorModes(host): %v", err)
+	}
+	if strings.Contains(restored, ".net.conf") {
+		t.Errorf("host mode should restore base template:\n%s", restored)
+	}
+}
+
 // A whole stack on host: every jail shares the host's stack, and nothing of
 // the NAT network is left to clash with ip4_inherit -- not the project's
 // virtualnet, and not the service's expose, which redirects from a NAT that

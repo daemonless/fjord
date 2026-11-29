@@ -70,7 +70,11 @@ func reconcilePendingDatasetOp(srv *server, name string) {
 	if op.Kind == "migrate_dataset" {
 		if op.KeptDataset == "" && op.SourceDir != "" && op.TargetDir != "" {
 			if _, serr := os.Stat(op.SourceDir); serr == nil {
-				reverted := revertMigratedStackPaths(srv.manager, name, op.SourceDir, op.TargetDir)
+				reverted, rerr := revertMigratedStackPaths(srv.manager, name, op.SourceDir, op.TargetDir)
+				if rerr != nil {
+					log.Printf("start-on-boot: %s: could not restore stack paths to %s (%v); leaving dataset %s untouched", name, op.SourceDir, rerr, op.LiveDataset)
+					return
+				}
 				note = reconcileMigrateDataset(ctx, name, op.LiveDataset, op.KeptDataset)
 				if reverted && note == "" {
 					note = "A restart interrupted moving data to a dataset; restored the stack paths to the original folder"

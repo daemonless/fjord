@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/manifest"
+	"github.com/daemonless/fjord/pkg/stack"
 )
 
 // immich's shape: four services, one of which needs a jail template for
@@ -115,8 +120,285 @@ func TestSetDirectorNetworksRetargetsTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clearDirectorNetworks: %v", err)
 	}
-	if want := "- template: !ENV '${PWD}/immich-postgres-template.conf'"; !strings.Contains(back, want) {
-		t.Errorf("detach did not restore the template:\n%s", back)
+	// Detach goes back to AppJail's default virtualnet (still VNET), so the
+	// .net template variant stays selected.
+	if !strings.Contains(back, want) {
+		t.Errorf("detach did not keep the .net template for default virtualnet:\n%s", back)
+	}
+}
+
+func TestRetargetVnetTemplatesDefaultVirtualnet(t *testing.T) {
+	const vnetDirector = `options:
+  - virtualnet: ':<random> default'
+  - nat:
+services:
+  gitea:
+    name: gitea_gitea
+    options:
+      - container: 'args:--pull'
+  postgres:
+    name: gitea_postgres
+    options:
+      - from: ghcr.io/daemonless/postgres:17
+      - template: !ENV '${PWD}/postgres-template.conf'
+  abs:
+    name: gitea_abs
+    options:
+      - template: '/etc/custom.conf'
+`
+	out, err := retargetVnetTemplates(vnetDirector)
+	if err != nil {
+		t.Fatalf("retargetVnetTemplates: %v", err)
+	}
+	if !strings.Contains(out, "- template: !ENV '${PWD}/postgres-template.net.conf'") {
+		t.Errorf("virtualnet service did not retarget to .net.conf:\n%s", out)
+	}
+	if !strings.Contains(out, "- template: '/etc/custom.conf'") && !strings.Contains(out, "- template: /etc/custom.conf") {
+		t.Errorf("absolute host template should remain untouched:\n%s", out)
+	}
+
+	hostOut, err := retargetVnetTemplates(templateDirector)
+	if err != nil {
+		t.Fatalf("retargetVnetTemplates(host): %v", err)
+	}
+	if strings.Contains(hostOut, ".net.conf") {
+		t.Errorf("host-networked director must not retarget to .net.conf:\n%s", hostOut)
+	}
+}
+
+func TestWriteAppjailBundleVirtualnetPostgresTemplate(t *testing.T) {
+	dir := t.TempDir()
+	const giteaDirector = `options:
+  - virtualnet: ':<random> default'
+  - nat:
+services:
+  gitea:
+    name: gitea_gitea
+    options:
+      - container: 'args:--pull'
+  postgres:
+    name: gitea_postgres
+    options:
+      - from: ghcr.io/daemonless/postgres:17
+      - template: !ENV '${PWD}/postgres-template.conf'
+`
+	b := &manifest.AppjailBundle{
+		Director: giteaDirector,
+		Extras: map[string]string{
+			"postgres-template.conf": postgresTemplate,
+		},
+	}
+	compose := "services:\n  gitea:\n    image: ghcr.io/daemonless/gitea:latest\n  postgres:\n    image: ghcr.io/daemonless/postgres:17\n"
+	if _, err := writeAppjailBundle(dir, "sr2-aj-gitea", b, map[string]string{}, nil, compose, nil, nil, ""); err != nil {
+		t.Fatalf("writeAppjailBundle: %v", err)
+	}
+	dirBytes, err := os.ReadFile(filepath.Join(dir, "appjail-director.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dirBytes), "postgres-template.net.conf") {
+		t.Errorf("appjail-director.yml did not retarget postgres-template to .net.conf:\n%s", dirBytes)
+	}
+	netTpl, err := os.ReadFile(filepath.Join(dir, "postgres-template.net.conf"))
+	if err != nil {
+		t.Fatalf("postgres-template.net.conf not written: %v", err)
+	}
+	if !strings.Contains(string(netTpl), "sysvshm: new") {
+		t.Errorf("postgres-template.net.conf lost sysvshm:\n%s", netTpl)
+	}
+	for _, gone := range []string{"ip4: inherit", "ip6: inherit"} {
+		if strings.Contains(string(netTpl), gone) {
+			t.Errorf("%q survived in postgres-template.net.conf:\n%s", gone, netTpl)
+		}
+	}
+}
+
+func TestRetargetVnetTemplatesProjectTemplateAfterSetDirectorModes(t *testing.T) {
+	const projTmpl = `options:
+  - virtualnet: ':<random> default'
+  - nat:
+  - template: !ENV '${PWD}/tpl.conf'
+services:
+  web:
+    name: app_web
+    options:
+      - container: 'args:--pull'
+  db:
+    name: app_db
+    options:
+      - from: ghcr.io/daemonless/postgres:17
+`
+	moded, err := setDirectorModes(projTmpl, map[string]string{"web": "host"})
+	if err != nil {
+		t.Fatalf("setDirectorModes: %v", err)
+	}
+	out, err := retargetVnetTemplates(moded)
+	if err != nil {
+		t.Fatalf("retargetVnetTemplates: %v", err)
+	}
+	webSec := strings.SplitN(strings.SplitN(out, "  db:", 2)[0], "  web:", 2)[1]
+	dbSec := strings.SplitN(out, "  db:", 2)[1]
+	if strings.Contains(webSec, ".net.conf") || !strings.Contains(webSec, "${PWD}/tpl.conf") {
+		t.Errorf("host service should keep base template:\n%s", out)
+	}
+	if !strings.Contains(dbSec, "${PWD}/tpl.net.conf") {
+		t.Errorf("VNET service missing retargeted project template:\n%s", out)
+	}
+	again, err := retargetVnetTemplates(out)
+	if err != nil || again != out {
+		t.Errorf("second retargetVnetTemplates not byte-identical: err=%v diff=%v", err, again != out)
+	}
+
+	// All-VNET services with a project-level template retarget in place without
+	// pushing the template into every service.
+	allVnetOut, err := retargetVnetTemplates(projTmpl)
+	if err != nil {
+		t.Fatalf("retargetVnetTemplates(allVnet): %v", err)
+	}
+	head := strings.SplitN(allVnetOut, "services:", 2)[0]
+	if !strings.Contains(head, "${PWD}/tpl.net.conf") {
+		t.Errorf("all-VNET project template should retarget in place:\n%s", allVnetOut)
+	}
+
+	// Second save switching one service from an already-.net project template
+	// back to host restores base template for that service and keeps .net on db.
+	mixedSecond, err := setDirectorModes(allVnetOut, map[string]string{"web": "host"})
+	if err != nil {
+		t.Fatalf("setDirectorModes(mixedSecond): %v", err)
+	}
+	mixedSecondOut, err := retargetVnetTemplates(mixedSecond)
+	if err != nil {
+		t.Fatalf("retargetVnetTemplates(mixedSecond): %v", err)
+	}
+	web2 := strings.SplitN(strings.SplitN(mixedSecondOut, "  db:", 2)[0], "  web:", 2)[1]
+	db2 := strings.SplitN(mixedSecondOut, "  db:", 2)[1]
+	if strings.Contains(web2, ".net.conf") || !strings.Contains(web2, "${PWD}/tpl.conf") {
+		t.Errorf("second-save host service kept .net.conf:\n%s", mixedSecondOut)
+	}
+	if !strings.Contains(db2, "${PWD}/tpl.net.conf") {
+		t.Errorf("second-save VNET service lost .net.conf:\n%s", mixedSecondOut)
+	}
+
+	// Second save switching all services from an already-.net project template
+	// back to host restores the project template to base.
+	hostModes, err := allHost(allVnetOut)
+	if err != nil {
+		t.Fatalf("allHost: %v", err)
+	}
+	allHostModed, err := setDirectorModes(allVnetOut, hostModes)
+	if err != nil {
+		t.Fatalf("setDirectorModes(allHost): %v", err)
+	}
+	allHostOut, err := retargetVnetTemplates(allHostModed)
+	if err != nil {
+		t.Fatalf("retargetVnetTemplates(allHost): %v", err)
+	}
+	if strings.Contains(allHostOut, ".net.conf") || !strings.Contains(allHostOut, "${PWD}/tpl.conf") {
+		t.Errorf("all-host second save should restore base project template:\n%s", allHostOut)
+	}
+
+	// Stack-wide disableDirectorNetworks puts templates on .net, and a
+	// subsequent retargetVnetTemplates keeps them on .net.
+	disabled, err := disableDirectorNetworks(templateDirector)
+	if err != nil {
+		t.Fatalf("disableDirectorNetworks: %v", err)
+	}
+	if !strings.Contains(disabled, "immich-postgres-template.net.conf") {
+		t.Errorf("disableDirectorNetworks should use .net template:\n%s", disabled)
+	}
+	disabledAfter, err := retargetVnetTemplates(disabled)
+	if err != nil || !strings.Contains(disabledAfter, "immich-postgres-template.net.conf") {
+		t.Errorf("retargetVnetTemplates should preserve none-mode .net template: err=%v\n%s", err, disabledAfter)
+	}
+
+	// Non-VNET service options (nat/macaddr) must not mask project virtualnet,
+	// reset_options: yes opts out of project VNET and project template pushdown,
+	// and non-local template paths stay untouched.
+	const edgeCases = `options:
+  - virtualnet: ':<random> default'
+  - template: !ENV '${PWD}/base.conf'
+services:
+  natonly:
+    name: app_natonly
+    options:
+      - nat:
+      - macaddr: 'sb_x:02:00:00:00:00:01'
+  reset:
+    name: app_reset
+    reset_options: yes
+    options:
+      - template: !ENV '${PWD}/reset.conf'
+  nonlocal:
+    name: app_nonlocal
+    options:
+      - template: 'conf/pg.conf'
+      - template: !ENV '${OTHER_DIR}/x.conf'
+`
+	edgeOut, err := retargetVnetTemplates(edgeCases)
+	if err != nil {
+		t.Fatalf("retargetVnetTemplates(edge): %v", err)
+	}
+	if !strings.Contains(edgeOut, "${PWD}/base.net.conf") {
+		t.Errorf("natonly service should remain VNET and get base.net.conf:\n%s", edgeOut)
+	}
+	if strings.Contains(edgeOut, "reset.net.conf") {
+		t.Errorf("reset_options: yes service must not retarget:\n%s", edgeOut)
+	}
+	for _, keep := range []string{"conf/pg.conf", "${OTHER_DIR}/x.conf"} {
+		if !strings.Contains(edgeOut, keep) {
+			t.Errorf("non-local template %q changed:\n%s", keep, edgeOut)
+		}
+	}
+}
+
+func TestStackSaveRetargetsPreFixVirtualnetDirector(t *testing.T) {
+	s := &server{
+		manager:  stack.NewManager(t.TempDir()),
+		backends: map[string]engine.Backend{"appjail": engine.Unavailable("appjail")},
+	}
+	preFixDirector := `options:
+  - virtualnet: ':<random> default'
+  - nat:
+services:
+  gitea:
+    name: gitea_gitea
+  postgres:
+    name: gitea_postgres
+    options:
+      - from: ghcr.io/daemonless/postgres:17
+      - template: !ENV '${PWD}/postgres-template.conf'
+`
+	compose := "services:\n  gitea:\n    image: ghcr.io/daemonless/gitea:latest\n  postgres:\n    image: ghcr.io/daemonless/postgres:17\n"
+	if err := s.manager.Save(&stack.Stack{Name: "app", Compose: compose, Director: preFixDirector}); err != nil {
+		t.Fatal(err)
+	}
+	cur, err := s.manager.Get("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cur.Dir, "postgres-template.conf"), []byte(postgresTemplate), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reqBody := `{"compose":"services:\n  gitea:\n    image: ghcr.io/daemonless/gitea:latest\n  postgres:\n    image: ghcr.io/daemonless/postgres:17\n","env":""}`
+	rec := httptest.NewRecorder()
+	s.stackSave(rec, httptest.NewRequest(http.MethodPost, "/api/stacks/app/save", strings.NewReader(reqBody)), "app")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stackSave: %d %s", rec.Code, rec.Body)
+	}
+	saved, err := s.manager.Get("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(saved.Director, "postgres-template.net.conf") {
+		t.Errorf("stackSave did not retarget pre-fix director:\n%s", saved.Director)
+	}
+	netTpl, err := os.ReadFile(filepath.Join(saved.Dir, "postgres-template.net.conf"))
+	if err != nil {
+		t.Fatalf("postgres-template.net.conf not written: %v", err)
+	}
+	if strings.Contains(string(netTpl), "ip4: inherit") {
+		t.Errorf("ip4: inherit survived:\n%s", netTpl)
 	}
 }
 
