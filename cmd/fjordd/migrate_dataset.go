@@ -460,6 +460,42 @@ func statOwnerMode(path string) (uid, gid int, mode os.FileMode, ok bool) {
 	return int(st.Uid), int(st.Gid), fi.Mode().Perm(), true
 }
 
+// revertMigratedStackPaths rewrites stack config files back from targetDir to
+// sourceDir when a cross-location dataset migration crashed after rewriting
+// compose/.env/director but before clearing PendingDatasetOp.
+func revertMigratedStackPaths(mgr *stack.Manager, stackName, sourceDir, targetDir string) bool {
+	if mgr == nil || sourceDir == "" || targetDir == "" || sourceDir == targetDir {
+		return false
+	}
+	st, err := mgr.Get(stackName)
+	if err != nil {
+		return false
+	}
+	reverted := false
+	newCompose, cChanged := rewritePathPrefix(st.Compose, targetDir, sourceDir)
+	newEnv, eChanged := rewritePathPrefix(st.Env, targetDir, sourceDir)
+	if cChanged || eChanged {
+		if _, err := mgr.Update(stackName, func(cur *stack.Stack) error {
+			cur.Compose = newCompose
+			cur.Env = newEnv
+			return nil
+		}); err == nil {
+			reverted = true
+		}
+	}
+	if st.Dir != "" {
+		dirPath := filepath.Join(st.Dir, "appjail-director.yml")
+		if raw, rerr := os.ReadFile(dirPath); rerr == nil {
+			if newDir, dChanged := rewritePathPrefix(string(raw), targetDir, sourceDir); dChanged {
+				if stack.WriteFileAtomic(dirPath, []byte(newDir), 0o644) == nil {
+					reverted = true
+				}
+			}
+		}
+	}
+	return reverted
+}
+
 // reconcileMigrateDataset recovers an interrupted Move to dataset on boot:
 // destroys any half-created target dataset and, for same-location migrations
 // that renamed the original folder first, renames the original folder back.
@@ -605,8 +641,12 @@ func (s *server) migrateStackToDataset(ctx context.Context, name string, keepOld
 	}
 
 	pendingKept := backupDir
+	pendingSrc := ""
+	pendingDst := ""
 	if plan.CrossLocation {
 		pendingKept = "" // original folder stays untouched until the stack is running on the new dataset
+		pendingSrc = plan.SourceDir
+		pendingDst = dstDir
 	}
 	_ = s.manager.UpdateState(name, func(state *stack.State) *stack.State {
 		if state != nil {
@@ -614,6 +654,8 @@ func (s *server) migrateStackToDataset(ctx context.Context, name string, keepOld
 				Kind:        "migrate_dataset",
 				LiveDataset: plan.TargetDataset,
 				KeptDataset: pendingKept,
+				SourceDir:   pendingSrc,
+				TargetDir:   pendingDst,
 				StartedAt:   now,
 			}
 		}

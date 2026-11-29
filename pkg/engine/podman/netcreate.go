@@ -141,6 +141,15 @@ func (b *Backend) createNAT(ctx context.Context, spec engine.NetworkSpec) (engin
 		}
 		args = append(args, "--gateway", spec.Gateway)
 	}
+	if spec.RangeStart != "" && spec.RangeEnd != "" {
+		args = append(args, "--ip-range", spec.RangeStart+"-"+spec.RangeEnd)
+	}
+	if spec.Subnet6 != "" {
+		args = append(args, "--ipv6", "--subnet", spec.Subnet6)
+		if spec.Gateway6 != "" {
+			args = append(args, "--gateway", spec.Gateway6)
+		}
+	}
 	if spec.MTU > 0 {
 		args = append(args, "--opt", "mtu="+strconv.Itoa(spec.MTU))
 	}

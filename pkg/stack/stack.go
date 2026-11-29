@@ -266,6 +266,8 @@ type PendingDatasetOp struct {
 	DropDataset    string    `json:"drop_dataset,omitempty"`
 	Snapshot       string    `json:"snapshot,omitempty"`
 	LocalMP        string    `json:"local_mp,omitempty"`
+	SourceDir      string    `json:"source_dir,omitempty"`
+	TargetDir      string    `json:"target_dir,omitempty"`
 	StartedAt      time.Time `json:"started_at"`
 }
 

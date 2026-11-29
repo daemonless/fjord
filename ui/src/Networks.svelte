@@ -699,6 +699,7 @@
     if (n.editable === 'full') await refreshHost();
   }
 
+  $: editIsNAT = editingNet?.driver === 'bridge';
   $: editLockedAll = editingNet?.editable === 'locked';
   $: editLockedBreaking = editingNet?.editable === 'safe' || editLockedAll;
   $: editAllowsV6 = editForm.addressSource === 'pool' || editForm.addressSource === 'static';
@@ -716,7 +717,7 @@
     editError = '';
     const n = editingNet;
     const body: Record<string, any> = {};
-    if (!editLockedBreaking) {
+    if (!editLockedBreaking && !editIsNAT) {
       if (editForm.parent.trim() !== (n.bridge ?? '')) body.parent = editForm.parent.trim();
       if (editForm.addressSource !== (n.addressSource || 'pool')) body.addressSource = editForm.addressSource;
     }
@@ -1522,6 +1523,7 @@
           </div>
         {/if}
 
+        {#if !editIsNAT}
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="flex flex-col gap-1">
             <label class="text-xs font-semibold text-fjord-fg-muted" for="edit-parent">Bridge / Interface</label>
@@ -1550,6 +1552,7 @@
             </select>
           </div>
         </div>
+        {/if}
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="flex flex-col gap-1">

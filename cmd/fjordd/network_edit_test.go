@@ -270,3 +270,79 @@ func TestEditNetworkNetavarkJSON(t *testing.T) {
 		t.Fatalf("expected remove+create on backend, got removed=%v created=%+v", be.removed, be.created)
 	}
 }
+
+func TestEditNetworkNATBridgeNetavarkAndCNI(t *testing.T) {
+	// 1. Netavark NAT bridge network must edit and recreate as Kind="nat" with empty Parent.
+	nvDir := t.TempDir()
+	restoreNV := hostnet.UseNetavark(nvDir)
+	nvRaw := `{
+  "name": "privnet",
+  "driver": "bridge",
+  "network_interface": "podman1",
+  "subnets": [{"subnet": "10.98.77.0/24", "gateway": "10.98.77.1"}],
+  "ipam_options": {"driver": "host-local"}
+}`
+	if err := os.WriteFile(filepath.Join(nvDir, "privnet.json"), []byte(nvRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	be := &fakeNetBackend{}
+	s := &server{
+		manager:   stack.NewManager(t.TempDir()),
+		live:      newLiveStatus(),
+		defEngine: "podman",
+		backends:  map[string]engine.Backend{"podman": be},
+	}
+	b, _ := json.Marshal(map[string]any{"mtu": 1440})
+	req := httptest.NewRequest(http.MethodPut, "/api/networks/privnet", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	s.handleNetworkDelete(rec, req)
+	restoreNV()
+	if rec.Code != http.StatusOK && rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 200/204 for idle Netavark NAT edit, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(be.created) != 1 || be.created[0].Kind != "nat" || be.created[0].Parent != "" || be.created[0].MTU != 1440 {
+		t.Fatalf("expected CreateNetwork with Kind=nat, Parent='', MTU=1440; got %+v", be.created)
+	}
+
+	// 2. CNI NAT bridge conflist must NOT be overwritten as epair by lannet.Edit,
+	//    and must report "locked" when attached.
+	cniDir := t.TempDir()
+	restoreCNI := hostnet.UseConflists(cniDir)
+	defer restoreCNI()
+	cniRaw := `{
+  "cniVersion": "0.4.0",
+  "name": "cninat",
+  "plugins": [{
+    "type": "bridge",
+    "bridge": "cni-podman1",
+    "isGateway": true,
+    "ipMasq": true,
+    "ipam": {"type": "host-local", "ranges": [[{"subnet": "10.99.44.0/24", "gateway": "10.99.44.1"}]]}
+  }]
+}`
+	if err := os.WriteFile(filepath.Join(cniDir, "cninat.conflist"), []byte(cniRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	be2 := &fakeNetBackend{}
+	s2 := &server{
+		manager:   stack.NewManager(t.TempDir()),
+		live:      newLiveStatus(),
+		defEngine: "podman",
+		backends:  map[string]engine.Backend{"podman": be2},
+	}
+	decorated := s2.decorateNetworks(context.Background(), be2, []engine.Network{
+		{Name: "cninat", Driver: "bridge", Bridge: "cni-podman1", UsedBy: []string{"demo"}},
+	})
+	if decorated[0].Editable != "locked" {
+		t.Fatalf("expected locked for attached CNI NAT bridge, got %q", decorated[0].Editable)
+	}
+	req2 := httptest.NewRequest(http.MethodPut, "/api/networks/cninat", bytes.NewReader(b))
+	rec2 := httptest.NewRecorder()
+	s2.handleNetworkDelete(rec2, req2)
+	if rec2.Code != http.StatusOK && rec2.Code != http.StatusNoContent {
+		t.Fatalf("expected 200/204 for idle CNI NAT edit, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	if len(be2.removed) != 1 || len(be2.created) != 1 || be2.created[0].Kind != "nat" || be2.created[0].Parent != "" {
+		t.Fatalf("expected CNI NAT edit to recreate via backend as Kind=nat, got removed=%v created=%+v", be2.removed, be2.created)
+	}
+}

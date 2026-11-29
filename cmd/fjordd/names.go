@@ -316,7 +316,7 @@ func (p *provider) client() *http.Client {
 			cfg.RootCAs = p.publicRoots
 		}
 	}
-	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}}
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true}}
 }
 
 // errUntrusted: the provider's certificate is not the one fjord pinned.

@@ -3,9 +3,11 @@ package podman
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -33,27 +35,58 @@ func Ping(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := newSocketClient().Do(req)
+	resp, err := sharedSocketClient().Do(req)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status %s", resp.Status)
 	}
 	return nil
 }
 
+var (
+	sharedClientMu   sync.Mutex
+	sharedClientPath string
+	sharedClient     *http.Client
+)
+
+// sharedSocketClient reuses one pooled client per socket path so one-shot
+// libpod probes (Ping, NetworkBackendInfo, DNSContainers) do not leak an
+// idle http.Transport and Unix domain socket FD on every call.
+func sharedSocketClient() *http.Client {
+	sockPath := socketPath()
+	sharedClientMu.Lock()
+	defer sharedClientMu.Unlock()
+	if sharedClient != nil && sharedClientPath == sockPath {
+		return sharedClient
+	}
+	if sharedClient != nil {
+		sharedClient.CloseIdleConnections()
+	}
+	sharedClientPath = sockPath
+	sharedClient = newSocketClientFor(sockPath)
+	return sharedClient
+}
+
 // newSocketClient returns an http.Client that talks to the libpod REST API
 // over the podman unix socket.
 func newSocketClient() *http.Client {
-	sockPath := socketPath()
+	return newSocketClientFor(socketPath())
+}
+
+func newSocketClientFor(sockPath string) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
 				return d.DialContext(ctx, "unix", sockPath)
 			},
+			MaxIdleConns:        8,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     30 * time.Second,
 		},
 		Timeout: 10 * time.Second,
 	}
