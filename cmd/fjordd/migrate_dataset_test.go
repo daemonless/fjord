@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/daemonless/fjord/pkg/dataset"
+	"github.com/daemonless/fjord/pkg/stack"
 )
 
 func TestCopyTreePreserving(t *testing.T) {
@@ -60,6 +62,71 @@ func TestReconcileMigrateDatasetRestoresBackupFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(orig, "marker")); err != nil {
 		t.Fatalf("original folder not restored: %v", err)
+	}
+}
+
+func TestReconcilePendingCrossLocationRevertsStackPaths(t *testing.T) {
+	fjordRoot := t.TempDir()
+	mgr := stack.NewManager(fjordRoot)
+	srcDir := filepath.Join(t.TempDir(), "old-loc", "demo")
+	dstDir := filepath.Join(t.TempDir(), "new-loc", "demo")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "payload.bin"), []byte("intact-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate crash right after compose.yaml, .env, and appjail-director.yml were
+	// rewritten to dstDir, while PendingDatasetOp is still set and srcDir is intact.
+	st := &stack.Stack{
+		Name:    "demo",
+		Compose: "services:\n  app:\n    image: nginx\n    volumes:\n      - " + dstDir + ":/config\n",
+		Env:     "DATA_DIR=" + dstDir + "\n",
+	}
+	if err := mgr.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := mgr.Get("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirPath := filepath.Join(saved.Dir, "appjail-director.yml")
+	if err := os.WriteFile(dirPath, []byte("volumes:\n  - "+dstDir+":/config\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("demo", &stack.State{
+		Engine: "podman",
+		PendingDatasetOp: &stack.PendingDatasetOp{
+			Kind:        "migrate_dataset",
+			LiveDataset: "",
+			SourceDir:   srcDir,
+			TargetDir:   dstDir,
+			StartedAt:   time.Now(),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &server{manager: mgr, fjordRoot: fjordRoot}
+	reconcilePendingDatasetOp(srv, "demo")
+
+	after, err := mgr.Get("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(after.Compose, srcDir+":/config") || strings.Contains(after.Compose, dstDir) {
+		t.Fatalf("compose.yaml not reverted to source dir:\n%s", after.Compose)
+	}
+	if !strings.Contains(after.Env, "DATA_DIR="+srcDir) || strings.Contains(after.Env, dstDir) {
+		t.Fatalf(".env not reverted to source dir:\n%s", after.Env)
+	}
+	dirAfter, err := os.ReadFile(dirPath)
+	if err != nil || !strings.Contains(string(dirAfter), srcDir+":/config") || strings.Contains(string(dirAfter), dstDir) {
+		t.Fatalf("appjail-director.yml not reverted:\n%s (err=%v)", string(dirAfter), err)
+	}
+	if after.State != nil && after.State.PendingDatasetOp != nil {
+		t.Fatalf("expected PendingDatasetOp cleared, got %+v", after.State.PendingDatasetOp)
 	}
 }
 

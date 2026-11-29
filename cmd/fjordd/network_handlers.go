@@ -139,7 +139,7 @@ func networkEditMode(n engine.Network) string {
 	if len(n.UsedBy) == 0 {
 		return "full"
 	}
-	if hostnet.HasLiveConflist(n.Name) {
+	if hostnet.HasLiveConflist(n.Name) && n.Driver == hostnet.LANType {
 		return "safe"
 	}
 	return "locked"
@@ -626,7 +626,9 @@ func (s *server) editNetwork(w http.ResponseWriter, r *http.Request, name string
 		http.Error(w, fmt.Sprintf("network %q not found", name), http.StatusNotFound)
 		return
 	}
-	hasConflist := hostnet.HasLiveConflist(name)
+	// Only active CNI LAN conflists (epair) can be rewritten in place; NAT
+	// bridge networks and netavark/macvlan networks are recreated when idle.
+	inPlaceConflist := hostnet.HasLiveConflist(name) && cur.Type == hostnet.LANType
 
 	// Check BOTH live engine attachments and declared stacks.
 	attachedSet := map[string]bool{}
@@ -640,7 +642,7 @@ func (s *server) editNetwork(w http.ResponseWriter, r *http.Request, name string
 
 	curMode := lannet.ModeOf(cur)
 	if attachedCount > 0 {
-		if !hasConflist {
+		if !inPlaceConflist {
 			http.Error(w, fmt.Sprintf(
 				"%s cannot be edited while %d %s attached: this network backend fixes network settings when created. Move or stop them first.",
 				name, attachedCount, map[bool]string{true: "app is", false: "apps are"}[attachedCount == 1]),
@@ -708,7 +710,7 @@ func (s *server) editNetwork(w http.ResponseWriter, r *http.Request, name string
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if spec.Parent != "" && spec.Subnet != "" && (spec.Parent != cur.Bridge || spec.Subnet != cur.Subnet) {
+	if spec.Kind != "nat" && spec.Parent != "" && spec.Subnet != "" && (spec.Parent != cur.Bridge || spec.Subnet != cur.Subnet) {
 		if be := s.backendForRequest(r); be != nil {
 			if parents, perr := be.NetworkParents(ctx); perr == nil {
 				if msg := s.wireMismatch(spec.Parent, spec.Subnet, parents); msg != "" {
@@ -719,15 +721,19 @@ func (s *server) editNetwork(w http.ResponseWriter, r *http.Request, name string
 		}
 	}
 
-	if hasConflist {
+	if inPlaceConflist {
 		if err := lannet.Edit(name, patch); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 	} else {
-		// Idle non-conflist network (netavark / Linux macvlan / AppJail):
-		// remove and recreate cleanly, restoring the previous spec on failure.
+		// Idle non-conflist or NAT bridge network: remove and recreate cleanly,
+		// restoring the previous spec on failure.
 		be := s.backendForRequest(r)
+		if be == nil {
+			http.Error(w, "no container engine available", 503)
+			return
+		}
 		oldSpec, _ := lannet.MergeSpec(cur, lannet.EditPatch{})
 		if err := be.RemoveNetwork(ctx, name, false); err != nil {
 			if errors.Is(err, engine.ErrInUse) {

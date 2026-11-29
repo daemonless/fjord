@@ -165,8 +165,9 @@ func NetworkBackendInfo(ctx context.Context) (backend, dnsPath string) {
 
 	var info hostInfo
 	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/info", nil); err == nil {
-		if resp, err := newSocketClient().Do(req); err == nil {
+		if resp, err := sharedSocketClient().Do(req); err == nil {
 			ok := resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&info) == nil
+			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 			if ok && info.Host.NetworkBackend != "" {
 				netBackendInfoCache.mu.Lock()
@@ -206,10 +207,11 @@ func NetworkBackendInfo(ctx context.Context) (backend, dnsPath string) {
 func NetworkBackends(ctx context.Context) (service, cli string) {
 	var info hostInfo
 	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/info", nil); err == nil {
-		if resp, err := newSocketClient().Do(req); err == nil {
+		if resp, err := sharedSocketClient().Do(req); err == nil {
 			if resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&info) == nil {
 				service = info.Host.NetworkBackend
 			}
+			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 		}
 	}
@@ -224,7 +226,7 @@ func NetworkBackends(ctx context.Context) (service, cli string) {
 // answers names on, for diagnostics (pkg/doctor): the ones a change of its
 // DNS server's port has to restart. nil when podman cannot say.
 func DNSContainers(ctx context.Context) []string {
-	client := newSocketClient()
+	client := sharedSocketClient()
 	get := func(path string, v any) bool {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/"+path, nil)
 		if err != nil {
@@ -234,8 +236,10 @@ func DNSContainers(ctx context.Context) []string {
 		if err != nil {
 			return false
 		}
-		defer resp.Body.Close()
-		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(v) == nil
+		ok := resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(v) == nil
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return ok
 	}
 	var nets []struct {
 		Name string `json:"name"`

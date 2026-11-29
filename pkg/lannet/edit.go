@@ -42,6 +42,7 @@ func ModeOf(n hostnet.Network) string {
 // MergeSpec builds the prospective NetworkSpec produced by applying patch onto
 // cur, validating all field constraints (range ordering, MTU bounds, CIDRs).
 func MergeSpec(cur hostnet.Network, patch EditPatch) (engine.NetworkSpec, error) {
+	isNAT := cur.Type == "bridge"
 	spec := engine.NetworkSpec{
 		Name:          cur.Name,
 		Kind:          "lan",
@@ -56,24 +57,42 @@ func MergeSpec(cur hostnet.Network, patch EditPatch) (engine.NetworkSpec, error)
 		MTU:           cur.MTU,
 		For:           cur.For,
 	}
+	if isNAT {
+		spec.Kind = "nat"
+		spec.Parent = ""
+		spec.AddressSource = "pool"
+	}
 	if patch.Parent != nil {
-		spec.Parent = strings.TrimSpace(*patch.Parent)
+		p := strings.TrimSpace(*patch.Parent)
+		if isNAT {
+			if p != "" && p != cur.Bridge {
+				return engine.NetworkSpec{}, fmt.Errorf("cannot change the parent bridge on a NAT bridge network")
+			}
+		} else {
+			spec.Parent = p
+		}
 	}
 	if patch.AddressSource != nil {
 		mode := strings.TrimSpace(*patch.AddressSource)
-		if mode != "dhcp" && mode != "pool" && mode != "static" {
-			return engine.NetworkSpec{}, fmt.Errorf("unknown address source %q: want dhcp, pool, or static", mode)
-		}
-		spec.AddressSource = mode
-		if mode == "dhcp" {
-			// DHCP cannot carry an IPv6 segment or pool range.
-			spec.RangeStart = ""
-			spec.RangeEnd = ""
-			spec.Subnet6 = ""
-			spec.Gateway6 = ""
-		} else if mode == "static" {
-			spec.RangeStart = ""
-			spec.RangeEnd = ""
+		if isNAT {
+			if mode != "" && mode != "pool" {
+				return engine.NetworkSpec{}, fmt.Errorf("NAT bridge networks only support pool addressing")
+			}
+		} else {
+			if mode != "dhcp" && mode != "pool" && mode != "static" {
+				return engine.NetworkSpec{}, fmt.Errorf("unknown address source %q: want dhcp, pool, or static", mode)
+			}
+			spec.AddressSource = mode
+			if mode == "dhcp" {
+				// DHCP cannot carry an IPv6 segment or pool range.
+				spec.RangeStart = ""
+				spec.RangeEnd = ""
+				spec.Subnet6 = ""
+				spec.Gateway6 = ""
+			} else if mode == "static" {
+				spec.RangeStart = ""
+				spec.RangeEnd = ""
+			}
 		}
 	}
 	if patch.Subnet != nil {
@@ -119,11 +138,57 @@ func MergeSpec(cur hostnet.Network, patch EditPatch) (engine.NetworkSpec, error)
 			return engine.NetworkSpec{}, fmt.Errorf("rangeStart %s must not be after rangeEnd %s", spec.RangeStart, spec.RangeEnd)
 		}
 	}
+	if isNAT {
+		if err := validateNATSpec(spec); err != nil {
+			return engine.NetworkSpec{}, err
+		}
+		return spec, nil
+	}
 	// Validate via Conflist rendering so every create-time rule applies equally.
 	if _, err := Conflist(spec); err != nil {
 		return engine.NetworkSpec{}, err
 	}
 	return spec, nil
+}
+
+func validateNATSpec(spec engine.NetworkSpec) error {
+	if !hostnet.NameRe.MatchString(spec.Name) {
+		return fmt.Errorf("invalid network name %q: letters, digits, dot, dash and underscore only", spec.Name)
+	}
+	var ipnet *net.IPNet
+	if spec.Subnet != "" {
+		ip, cidr, err := net.ParseCIDR(spec.Subnet)
+		if err != nil || ip.To4() == nil {
+			return fmt.Errorf("invalid subnet %q: want an IPv4 CIDR like 10.100.0.0/24", spec.Subnet)
+		}
+		if !ip.IsPrivate() {
+			return fmt.Errorf("%s is not a private range: a network the engine creates must be one it owns (10.x, 172.16-31.x, 192.168.x)", spec.Subnet)
+		}
+		ipnet = cidr
+	}
+	if spec.Gateway != "" {
+		gw := net.ParseIP(spec.Gateway)
+		if gw == nil || gw.To4() == nil {
+			return fmt.Errorf("invalid gateway %q: want an IPv4 address like 10.100.0.1", spec.Gateway)
+		}
+		if ipnet != nil && !ipnet.Contains(gw) {
+			return fmt.Errorf("gateway %s is not inside %s", spec.Gateway, spec.Subnet)
+		}
+	}
+	if (spec.RangeStart != "") != (spec.RangeEnd != "") {
+		return fmt.Errorf("give both ends of the range, or neither")
+	}
+	if spec.RangeStart != "" && ipnet != nil {
+		for _, v := range []string{spec.RangeStart, spec.RangeEnd} {
+			if ip := net.ParseIP(v); ip == nil || !ipnet.Contains(ip) {
+				return fmt.Errorf("%s is not inside %s", v, spec.Subnet)
+			}
+		}
+	}
+	if _, err := checkSegment6(spec); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Edit updates an existing CNI conflist in place, preserving any extra plugins
