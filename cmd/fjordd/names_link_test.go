@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -51,5 +52,16 @@ func TestEnsureInstanceIsStable(t *testing.T) {
 	b := ensureInstance(root)
 	if a.ID == "" || a.ID != b.ID || a.Name == "" || a.Label() != "fjord on "+a.Name {
 		t.Fatalf("instance: %+v %+v", a, b)
+	}
+}
+
+func TestProviderClientDisablesKeepAlives(t *testing.T) {
+	cl := (&provider{}).client()
+	tr, ok := cl.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("expected *http.Transport, got %T", cl.Transport)
+	}
+	if !tr.DisableKeepAlives {
+		t.Fatal("expected DisableKeepAlives=true on per-call provider transport")
 	}
 }

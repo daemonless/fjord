@@ -218,7 +218,7 @@ func (s *server) linkProvider(ctx context.Context, base, code, origin string) er
 	body, _ := json.Marshal(map[string]any{"code": code, "client": map[string]string{"id": self.ID, "name": self.Label(), "url": origin}})
 	req, _ := http.NewRequestWithContext(ctx, "POST", base+"/api/v1/pair", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	cl := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}}
+	cl := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, DisableKeepAlives: true}}
 	resp, err := cl.Do(req)
 	if err != nil {
 		return fmt.Errorf("cannot reach %s: %v", base, err)
