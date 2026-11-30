@@ -3,7 +3,7 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
-## 0.5.0 — 2026-11-28
+## 0.5.0 — 2026-11-30
 
 Per-app ZFS datasets and restore points, automatic updates with snapshot
 rollback, safe network editing, a tabbed System page with full action
@@ -104,7 +104,16 @@ history, and two-way Podman netavark switching on FreeBSD.
 ### Fixes & hardening
 
 - Validate ZFS dataset names and snapshot notes strictly and redact secret
-  values before storing failed log excerpts. (#352)
+  values before storing History messages and failed log excerpts. (#352,
+  #364)
+- Allow deleting corrupt stacks cleanly, validate network names and NAT
+  bridge creation and edit specs server-side, gate hidden IPv6 and DHCP
+  range fields on private bridges, and pool the Podman socket HTTP client
+  while disabling keep-alives on per-call proxy clients. (#364, #365, #366)
+- Require positive ownership before destroying leftover AppJail jails
+  during Director teardown, harden AppJail template, network, and tag
+  handling alongside Director lock unwedging, and keep pending migration
+  state intact if reverting migrated stack paths fails. (#365, #366)
 - Update `gorilla/websocket` for `GO-2026-6278`. (#310)
 - Ignore synthetic Debian source-only SPDX packages in image SBOM diffs.
   (#344)
