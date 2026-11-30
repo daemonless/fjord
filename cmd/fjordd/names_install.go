@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
@@ -23,13 +24,101 @@ import (
 // after the stay-up check, and the install's Output says what came of it,
 // where it stays for any page opened later.
 
-// nameAfter streams out, then gives the stack the name asked for and
-// appends the outcome. Without a name it is the stream unchanged.
+// nameAfter streams out and gives the stack the name asked for as soon as
+// the stay-up check begins (containers are already up and keepAfter has
+// pinned their addresses), or at EOF when there is no stay-up check. Running
+// alongside the watch rather than after it means Open gets the requested name
+// in seconds instead of waiting a full minute while the stack already reads
+// as Running, and a watch failure or take-over cancels any pending retry.
 func (s *server) nameAfter(ctx context.Context, st *stack.Stack, label, origin string, out io.ReadCloser) io.ReadCloser {
 	if strings.TrimSpace(label) == "" {
 		return out
 	}
-	return &thenReader{r: out, c: out, after: func() string { return s.giveNameNow(ctx, st, label, origin) }}
+	return s.nameStream(ctx, out, func(nctx context.Context) string {
+		return s.giveNameNow(nctx, st, label, origin)
+	})
+}
+
+func (s *server) nameStream(ctx context.Context, out io.ReadCloser, give func(context.Context) string) io.ReadCloser {
+	pr, pw := io.Pipe()
+	nameCtx, cancelName := context.WithCancel(ctx)
+	go func() {
+		defer cancelName()
+		var (
+			wmu      sync.Mutex
+			wg       sync.WaitGroup
+			started  bool
+			errWatch errorWatch
+			ended    bool
+		)
+		write := func(b []byte) {
+			if len(b) == 0 {
+				return
+			}
+			wmu.Lock()
+			_, _ = pw.Write(b)
+			wmu.Unlock()
+		}
+		startNaming := func() {
+			started = true
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				write([]byte(give(nameCtx)))
+			}()
+		}
+		check := &lineWatch{prefix: engine.WatchStartPrefix, seen: startNaming}
+		endedWatch := &lineWatch{prefix: engine.WatchEndedLine, seen: func() { ended = true }}
+		buf := make([]byte, 4096)
+		for {
+			n, err := out.Read(buf)
+			if n > 0 {
+				chunk := buf[:n]
+				write(chunk)
+				_, _ = errWatch.Write(chunk)
+				_, _ = endedWatch.Write(chunk)
+				_, _ = check.Write(chunk)
+				if started && (errWatch.seen || ended) {
+					cancelName()
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		if started {
+			if errWatch.seen || ended {
+				cancelName()
+			}
+			wg.Wait()
+		} else if !errWatch.seen {
+			write([]byte(give(ctx)))
+		}
+		_ = pw.Close()
+	}()
+	return &cancelReadCloser{r: pr, close: func() error {
+		cancelName()
+		err1 := pr.Close()
+		err2 := out.Close()
+		if err1 != nil {
+			return err1
+		}
+		return err2
+	}}
+}
+
+type cancelReadCloser struct {
+	r     io.Reader
+	close func() error
+}
+
+func (c *cancelReadCloser) Read(p []byte) (int, error) { return c.r.Read(p) }
+func (c *cancelReadCloser) Close() error               { return c.close() }
+
+func (s *server) publishNames() {
+	if s.events != nil {
+		s.events.publish([]byte(`{"type":"names"}`))
+	}
 }
 
 // namedFrom is the stack a name is given for: cur, read back for an address
@@ -73,10 +162,21 @@ func (s *server) giveNameNow(ctx context.Context, st *stack.Stack, label, origin
 	if ps, _, err := p.status(ctx); err == nil {
 		domain = ps.Domain
 	}
-	res := giveName(ctx, p, n, time.Sleep)
+	res := giveName(ctx, p, n, func(d time.Duration) {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+		case <-t.C:
+		}
+	})
 	if res.Host == nil {
+		if ctx.Err() != nil {
+			return ""
+		}
 		return noNameLine(st, cmpErr(nil, res.Error))
 	}
+	s.publishNames()
 	s.applyNameEnvLater(st.Name)
 	if domain != "" {
 		return fmt.Sprintf("[fjord] %s is at https://%s.%s\n", displayName(st), res.Host.Name, domain)
@@ -84,19 +184,28 @@ func (s *server) giveNameNow(ctx context.Context, st *stack.Stack, label, origin
 	return fmt.Sprintf("[fjord] %s is at %s\n", displayName(st), res.Host.Name)
 }
 
-// giveName asks the provider, again while it cannot reach the app yet: the
-// stay-up check saw the process, and a page can take longer than that.
-// Any other refusal (a taken name, a provider that is not set up) is final.
+var giveNameRetryDelays = []time.Duration{
+	2 * time.Second,
+	3 * time.Second,
+	5 * time.Second,
+	10 * time.Second,
+	10 * time.Second,
+}
+
+// giveName asks the provider, again while it cannot reach the app yet: a page
+// can take a few seconds after the container starts to bind its port. Any
+// other refusal (a taken name, a provider that is not set up) is final.
 func giveName(ctx context.Context, p *provider, n nameRequest, sleep func(time.Duration)) nameResult {
 	var res nameResult
-	for try := 0; try < 6; try++ {
+	for try := 0; try <= len(giveNameRetryDelays); try++ {
 		if try > 0 {
-			select {
-			case <-ctx.Done():
+			if ctx.Err() != nil {
 				return res
-			default:
 			}
-			sleep(10 * time.Second)
+			sleep(giveNameRetryDelays[try-1])
+			if ctx.Err() != nil {
+				return res
+			}
 		}
 		res = p.name(ctx, n)
 		if res.Host != nil || !strings.Contains(res.Error, "cannot reach") {

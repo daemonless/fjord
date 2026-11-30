@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/hostnet"
 	"github.com/daemonless/fjord/pkg/stack"
 )
@@ -159,11 +160,70 @@ func keptNote(kept, skipped []string) string {
 }
 
 // keepAfter streams out, then pins the addresses the stack came up with and
-// appends what it pinned. At the end, not before: a service that was not
-// running has no address until the stream has started it.
+// appends what it pinned. Runs as soon as the stay-up check starts (the
+// containers are already up and hold their addresses), or at EOF when there
+// is no stay-up check, so downstream naming sees the pinned compose right
+// away instead of waiting out the full check window.
 func (s *server) keepAfter(ctx context.Context, st *stack.Stack, out io.ReadCloser) io.ReadCloser {
-	return &thenReader{r: out, c: out, after: func() string { return keptNote(s.keepAddresses(ctx, st)) }}
+	r := &watchThenReader{
+		r:    out,
+		c:    out,
+		once: func() string { return keptNote(s.keepAddresses(ctx, st)) },
+	}
+	r.check = &lineWatch{prefix: engine.WatchStartPrefix, seen: r.trigger}
+	return r
 }
+
+// watchThenReader runs once when WatchStartPrefix appears in r (or at EOF if
+// no watch starts) and injects its non-empty output right after that chunk.
+type watchThenReader struct {
+	r       io.Reader
+	c       io.Closer
+	once    func() string
+	check   *lineWatch
+	done    bool
+	pending io.Reader
+}
+
+func (w *watchThenReader) trigger() {
+	if w.done {
+		return
+	}
+	w.done = true
+	if note := w.once(); note != "" {
+		w.pending = strings.NewReader(note)
+	}
+}
+
+func (w *watchThenReader) Read(p []byte) (int, error) {
+	if w.pending != nil {
+		n, err := w.pending.Read(p)
+		if err == io.EOF {
+			w.pending = nil
+			if n > 0 {
+				return n, nil
+			}
+		} else {
+			return n, err
+		}
+	}
+	n, err := w.r.Read(p)
+	if n > 0 {
+		_, _ = w.check.Write(p[:n])
+	}
+	if err == io.EOF {
+		w.trigger()
+		if w.pending != nil {
+			if n > 0 {
+				return n, nil
+			}
+			return w.Read(p)
+		}
+	}
+	return n, err
+}
+
+func (w *watchThenReader) Close() error { return w.c.Close() }
 
 // thenReader reads r, then whatever after returns, once.
 type thenReader struct {
