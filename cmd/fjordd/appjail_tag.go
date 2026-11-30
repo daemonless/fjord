@@ -210,9 +210,9 @@ func setDirectorModes(directorYML string, modes map[string]string) (string, erro
 		if mode == composepkg.Host || mode == composepkg.None {
 			dropExpose(node)
 		}
-		// Back to the template that carries ip4: a host-stack jail needs it,
-		// and the .net variant is exactly the copy with it removed.
-		retargetTemplates(node, false)
+		// Host mode needs the base template's ip4/ip6 parameters; bridge (virtualnet)
+		// and none modes use the .net variant without host IP inheritance.
+		retargetTemplates(node, mode == composepkg.Bridge || mode == composepkg.None)
 	}
 	// The project's networking options apply to every jail on top of what
 	// its service says, so a service put on the bridge here met the bundle's
@@ -222,6 +222,7 @@ func setDirectorModes(directorYML string, modes map[string]string) (string, erro
 	// network of its own is handed the project's, so it stays where the
 	// bundle put it.
 	if projectNet := projectNetOptions(root); len(projectNet.Content) > 0 {
+		projVnet := isVnetOptions(projectNet)
 		for _, name := range names {
 			if _, ok := modes[name]; ok {
 				continue
@@ -231,6 +232,9 @@ func setDirectorModes(directorYML string, modes map[string]string) (string, erro
 				continue
 			}
 			setServiceOptions(node, mergeServiceOptions(node, cloneSeq(projectNet)))
+			if projVnet {
+				retargetTemplates(node, true)
+			}
 		}
 		setDirectorOptions(root, mergeDirectorOptions(root, &yaml.Node{Kind: yaml.SequenceNode}))
 	}

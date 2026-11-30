@@ -139,7 +139,7 @@ func MergeSpec(cur hostnet.Network, patch EditPatch) (engine.NetworkSpec, error)
 		}
 	}
 	if isNAT {
-		if err := validateNATSpec(spec); err != nil {
+		if err := ValidateNATSpec(spec); err != nil {
 			return engine.NetworkSpec{}, err
 		}
 		return spec, nil
@@ -151,7 +151,8 @@ func MergeSpec(cur hostnet.Network, patch EditPatch) (engine.NetworkSpec, error)
 	return spec, nil
 }
 
-func validateNATSpec(spec engine.NetworkSpec) error {
+// ValidateNATSpec checks all create and edit constraints on a NAT bridge spec.
+func ValidateNATSpec(spec engine.NetworkSpec) error {
 	if !hostnet.NameRe.MatchString(spec.Name) {
 		return fmt.Errorf("invalid network name %q: letters, digits, dot, dash and underscore only", spec.Name)
 	}
@@ -161,6 +162,8 @@ func validateNATSpec(spec engine.NetworkSpec) error {
 		if err != nil || ip.To4() == nil {
 			return fmt.Errorf("invalid subnet %q: want an IPv4 CIDR like 10.100.0.0/24", spec.Subnet)
 		}
+		// The runtime claims the first address as the gateway. On a segment
+		// that already exists that address is the router's.
 		if !ip.IsPrivate() {
 			return fmt.Errorf("%s is not a private range: a network the engine creates must be one it owns (10.x, 172.16-31.x, 192.168.x)", spec.Subnet)
 		}
@@ -171,22 +174,46 @@ func validateNATSpec(spec engine.NetworkSpec) error {
 		if gw == nil || gw.To4() == nil {
 			return fmt.Errorf("invalid gateway %q: want an IPv4 address like 10.100.0.1", spec.Gateway)
 		}
-		if ipnet != nil && !ipnet.Contains(gw) {
+		if ipnet == nil {
+			return fmt.Errorf("gateway %s requires a subnet", spec.Gateway)
+		}
+		if !ipnet.Contains(gw) {
 			return fmt.Errorf("gateway %s is not inside %s", spec.Gateway, spec.Subnet)
 		}
 	}
 	if (spec.RangeStart != "") != (spec.RangeEnd != "") {
 		return fmt.Errorf("give both ends of the range, or neither")
 	}
-	if spec.RangeStart != "" && ipnet != nil {
-		for _, v := range []string{spec.RangeStart, spec.RangeEnd} {
-			if ip := net.ParseIP(v); ip == nil || !ipnet.Contains(ip) {
-				return fmt.Errorf("%s is not inside %s", v, spec.Subnet)
-			}
+	if spec.RangeStart != "" {
+		if ipnet == nil {
+			return fmt.Errorf("give a subnet when setting a range")
 		}
+		s := net.ParseIP(spec.RangeStart).To4()
+		if s == nil {
+			return fmt.Errorf("invalid rangeStart %q", spec.RangeStart)
+		}
+		e := net.ParseIP(spec.RangeEnd).To4()
+		if e == nil {
+			return fmt.Errorf("invalid rangeEnd %q", spec.RangeEnd)
+		}
+		if bytes.Compare(s, e) > 0 {
+			return fmt.Errorf("rangeStart %s must not be after rangeEnd %s", spec.RangeStart, spec.RangeEnd)
+		}
+		if !ipnet.Contains(s) {
+			return fmt.Errorf("%s is not inside %s", spec.RangeStart, spec.Subnet)
+		}
+		if !ipnet.Contains(e) {
+			return fmt.Errorf("%s is not inside %s", spec.RangeEnd, spec.Subnet)
+		}
+	}
+	if spec.Gateway6 != "" && spec.Subnet6 == "" {
+		return fmt.Errorf("IPv6 gateway %s requires an IPv6 subnet", spec.Gateway6)
 	}
 	if _, err := checkSegment6(spec); err != nil {
 		return err
+	}
+	if spec.MTU != 0 && (spec.MTU < 576 || spec.MTU > 9000) {
+		return fmt.Errorf("invalid MTU %d: want 0 (default) or 576-9000", spec.MTU)
 	}
 	return nil
 }

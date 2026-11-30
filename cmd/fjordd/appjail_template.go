@@ -94,20 +94,200 @@ func directorTemplateRefs(root *yaml.Node) []string {
 	return out
 }
 
+// isLocalTemplateRef reports whether val names a template inside the stack dir
+// (either a bare filename or `${PWD}/<name>`), matching what writeNetTemplates
+// can materialize next to appjail-director.yml.
+func isLocalTemplateRef(val string) bool {
+	if val == "" {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(val, "${PWD}/"); ok {
+		return rest != "" && !strings.Contains(rest, "/") && !strings.HasPrefix(rest, ".")
+	}
+	return !strings.Contains(val, "/") && !strings.HasPrefix(val, ".")
+}
+
+func retargetTemplateNode(val *yaml.Node, toNet bool) bool {
+	if val == nil || !isLocalTemplateRef(val.Value) {
+		return false
+	}
+	dir, file := filepath.Split(val.Value)
+	if toNet {
+		file = netTemplateName(file)
+	} else {
+		file = baseTemplateName(file)
+	}
+	next := dir + file
+	if next == val.Value {
+		return false
+	}
+	val.Value = next
+	return true
+}
+
 // retargetTemplates points every template reference under n at the networked
 // variant, or back at the base one. Only the file name changes: the !ENV tag
 // and the ${PWD} that makes the path relative to the stack dir are the node's
 // and are left alone.
 func retargetTemplates(n *yaml.Node, toNet bool) {
 	forEachTemplateOption(n, func(val *yaml.Node) {
-		dir, file := filepath.Split(val.Value)
-		if toNet {
-			file = netTemplateName(file)
-		} else {
-			file = baseTemplateName(file)
-		}
-		val.Value = dir + file
+		retargetTemplateNode(val, toNet)
 	})
+}
+
+// isVnetOptions reports whether a director options sequence configures a VNET
+// network interface (virtualnet, bridge, vnet, or jng).
+func isVnetOptions(opts *yaml.Node) bool {
+	return optionsContainAny(opts, "virtualnet", "bridge", "vnet", "jng")
+}
+
+func hasHostNetOptions(opts *yaml.Node) bool {
+	return optionsContainAny(opts, "alias", "ip4_inherit", "ip6_inherit")
+}
+
+func optionsContainAny(opts *yaml.Node, keys ...string) bool {
+	if opts == nil || opts.Kind != yaml.SequenceNode {
+		return false
+	}
+	for _, item := range opts.Content {
+		if item.Kind != yaml.MappingNode || len(item.Content) < 1 {
+			continue
+		}
+		for _, k := range keys {
+			if item.Content[0].Value == k {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasResetOptions(svc *yaml.Node) bool {
+	v := mapKey(svc, "reset_options")
+	if v == nil || v.Kind != yaml.ScalarNode {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(v.Value)) {
+	case "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+func retargetOwnTemplates(owner *yaml.Node, toNet bool) bool {
+	changed := false
+	forEachOwnTemplateOption(owner, func(val *yaml.Node) {
+		if retargetTemplateNode(val, toNet) {
+			changed = true
+		}
+	})
+	return changed
+}
+
+// retargetVnetTemplates points every VNET jail's template reference at its
+// .net variant, and restores a previously retargeted project template to base
+// before pushdown or when all services return to host networking.
+func retargetVnetTemplates(directorYML string) (string, error) {
+	if strings.TrimSpace(directorYML) == "" {
+		return directorYML, nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(directorYML), &doc); err != nil {
+		return "", fmt.Errorf("parse director: %w", err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return directorYML, nil
+	}
+	root := doc.Content[0]
+	projOpts := mapKey(root, "options")
+	projVnet := isVnetOptions(projOpts)
+	projHost := hasHostNetOptions(projOpts)
+	names := directorServiceNames(root)
+
+	svcVnet := make(map[string]bool, len(names))
+	anyVnet := false
+	allVnet := true
+	anyHost := false
+	for _, name := range names {
+		svc := directorService(root, name)
+		svcOpts := mapKey(svc, "options")
+		var vnet, host bool
+		switch {
+		case isVnetOptions(svcOpts):
+			vnet = true
+		case hasHostNetOptions(svcOpts):
+			host = true
+		case hasResetOptions(svc):
+		default:
+			vnet, host = projVnet, projHost
+		}
+		svcVnet[name] = vnet
+		if vnet {
+			anyVnet = true
+		} else {
+			allVnet = false
+		}
+		if host {
+			anyHost = true
+		}
+	}
+	if len(names) == 0 {
+		anyVnet, allVnet = projVnet, projVnet
+		anyHost = projHost
+	}
+
+	changed := false
+	hasProjTmpl := false
+	forEachOwnTemplateOption(root, func(*yaml.Node) { hasProjTmpl = true })
+	if hasProjTmpl {
+		switch {
+		case anyVnet && allVnet:
+			if retargetOwnTemplates(root, true) {
+				changed = true
+			}
+		case anyVnet:
+			retargetOwnTemplates(root, false)
+			pushDownProjectTemplate(root, names)
+			changed = true
+		case anyHost:
+			if retargetOwnTemplates(root, false) {
+				changed = true
+			}
+		}
+	}
+	for _, name := range names {
+		if svcVnet[name] && retargetOwnTemplates(directorService(root, name), true) {
+			changed = true
+		}
+	}
+	if !changed {
+		return directorYML, nil
+	}
+
+	var sb strings.Builder
+	enc := yaml.NewEncoder(&sb)
+	enc.SetIndent(2)
+	if err := enc.Encode(root); err != nil {
+		return "", err
+	}
+	enc.Close()
+	return sb.String(), nil
+}
+
+// forEachOwnTemplateOption visits the value node of every `- template: <path>`
+// option directly under owner's `options:` list.
+func forEachOwnTemplateOption(owner *yaml.Node, fn func(val *yaml.Node)) {
+	opts := mapKey(owner, "options")
+	if opts == nil || opts.Kind != yaml.SequenceNode {
+		return
+	}
+	for _, item := range opts.Content {
+		if item.Kind == yaml.MappingNode && len(item.Content) >= 2 &&
+			item.Content[0].Value == "template" &&
+			item.Content[1].Kind == yaml.ScalarNode && item.Content[1].Value != "" {
+			fn(item.Content[1])
+		}
+	}
 }
 
 // forEachTemplateOption visits the value node of every `- template: <path>`
@@ -116,23 +296,10 @@ func forEachTemplateOption(n *yaml.Node, fn func(val *yaml.Node)) {
 	if n == nil {
 		return
 	}
-	visit := func(owner *yaml.Node) {
-		opts := mapKey(owner, "options")
-		if opts == nil || opts.Kind != yaml.SequenceNode {
-			return
-		}
-		for _, item := range opts.Content {
-			if item.Kind == yaml.MappingNode && len(item.Content) >= 2 &&
-				item.Content[0].Value == "template" &&
-				item.Content[1].Kind == yaml.ScalarNode && item.Content[1].Value != "" {
-				fn(item.Content[1])
-			}
-		}
-	}
-	visit(n)
+	forEachOwnTemplateOption(n, fn)
 	if services := mapKey(n, "services"); services != nil && services.Kind == yaml.MappingNode {
 		for i := 1; i < len(services.Content); i += 2 {
-			visit(services.Content[i])
+			forEachOwnTemplateOption(services.Content[i], fn)
 		}
 	}
 }

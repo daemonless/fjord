@@ -3,6 +3,7 @@ package appjail
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,28 +59,45 @@ func directorLock(dir string) *sync.Mutex {
 // tearing down an already-stopped stack is a normal delete, not an error, so
 // it is reported as "nothing to tear down" rather than a raw non-zero exit.
 func runDirector(ctx context.Context, w io.Writer, dir string, tolerateMissing bool, args ...string) error {
+	_, err := runDirectorResult(ctx, w, dir, tolerateMissing, false, args...)
+	return err
+}
+
+var removeStaleLock = os.Remove
+
+func runDirectorResult(ctx context.Context, w io.Writer, dir string, tolerateMissing, quietFail bool, args ...string) ([]byte, error) {
 	fmt.Fprintf(w, "$ appjail-director %s\n", strings.Join(args, " "))
 	start := time.Now()
 	out, err := directorOnce(ctx, w, dir, args)
 	if err != nil {
 		if lock := staleDirectorLock(out, dir); lock != "" {
 			fmt.Fprintf(w, "[fjord] %s was left by a run that was stopped; removing it and running again\n", lock)
-			if rmErr := os.Remove(lock); rmErr == nil {
+			if rmErr := removeStaleLock(lock); rmErr == nil {
+				// Replace out so error classification below reflects only the rerun.
 				out, err = directorOnce(ctx, w, dir, args)
 			}
 		}
 	}
 	if err != nil && tolerateMissing && bytes.Contains(out, []byte("Project not found")) {
 		fmt.Fprintln(w, "[fjord] nothing to tear down (already stopped)")
-		return nil
+		return out, nil
 	}
 	if err != nil {
-		// [error], not [fjord]: the UI reads an action as failed only from an
-		// [error] line, so this used to report a failed `up` as a success.
-		fmt.Fprintf(w, "[error] appjail-director %s failed: %v\n", args[0], err)
-		showDirectorLog(ctx, w, dir, start)
+		if bytes.Contains(out, []byte("ProjectLocked")) {
+			err = fmt.Errorf("%w: %w", errProjectLocked, err)
+		}
+		if !quietFail {
+			reportDirectorFailure(ctx, w, dir, args[0], start, err)
+		}
 	}
-	return err
+	return out, err
+}
+
+func reportDirectorFailure(ctx context.Context, w io.Writer, dir, action string, start time.Time, err error) {
+	// [error], not [fjord]: the UI reads an action as failed only from an
+	// [error] line, so this used to report a failed `up` as a success.
+	fmt.Fprintf(w, "[error] appjail-director %s failed: %v\n", action, err)
+	showDirectorLog(ctx, w, dir, start)
 }
 
 // directorOnce runs appjail-director once, streaming live -- `up` can pull
@@ -197,6 +216,18 @@ func showDirectorLog(ctx context.Context, w io.Writer, dir string, since time.Ti
 // stack written in the editor has no .env, and director then makes up a new
 // project name on every run: each `up` rebuilt every jail as a new project,
 // and `down` found no project, so deleting the stack left its jails running.
+func envDirectorProject(dir string) string {
+	raw, _ := os.ReadFile(filepath.Join(dir, ".env"))
+	return (&stack.Stack{Env: string(raw)}).EnvMap()["DIRECTOR_PROJECT"]
+}
+
+func directorProjectName(dir string) string {
+	if p := envDirectorProject(dir); p != "" {
+		return p
+	}
+	return filepath.Base(dir)
+}
+
 func directorEnv(dir string) []string {
 	out := make([]string, 0, len(os.Environ())+2)
 	for _, kv := range os.Environ() {
@@ -207,7 +238,7 @@ func directorEnv(dir string) []string {
 	if u, err := user.Current(); err == nil && u.HomeDir != "" {
 		out = append(out, "HOME="+u.HomeDir)
 	}
-	if raw, _ := os.ReadFile(filepath.Join(dir, ".env")); (&stack.Stack{Env: string(raw)}).EnvMap()["DIRECTOR_PROJECT"] == "" {
+	if envDirectorProject(dir) == "" {
 		out = append(out, "DIRECTOR_PROJECT="+filepath.Base(dir))
 	}
 	return append(out, "PWD="+dir)
@@ -246,14 +277,137 @@ func directorUp(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
 func directorDown(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
 	jails := (&Backend{}).serviceJails(s)
 	return directorOp(ctx, s, func(w io.Writer) error {
-		if err := downDestroy(ctx, stackDir(s.Dir), w); err != nil {
-			return err
-		}
-		for _, sj := range jails {
-			removeJailLogs(sj.jail)
-		}
-		return nil
+		return downDestroyAll(ctx, stackDir(s.Dir), w, jails)
 	})
+}
+
+const directorCreatedJailsFile = ".director-jails"
+
+func readCreatedJails(dir string) map[string]bool {
+	out := make(map[string]bool)
+	if dir == "" {
+		return out
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, directorCreatedJailsFile))
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if j := strings.TrimSpace(line); j != "" {
+			out[j] = true
+		}
+	}
+	return out
+}
+
+func writeCreatedJails(dir string, jails map[string]bool) error {
+	if dir == "" {
+		return nil
+	}
+	if len(jails) == 0 {
+		clearCreatedJails(dir)
+		return nil
+	}
+	keys := make([]string, 0, len(jails))
+	for j := range jails {
+		if j != "" {
+			keys = append(keys, j)
+		}
+	}
+	if len(keys) == 0 {
+		clearCreatedJails(dir)
+		return nil
+	}
+	sort.Strings(keys)
+	data := []byte(strings.Join(keys, "\n") + "\n")
+	return stack.WriteFileAtomic(filepath.Join(dir, directorCreatedJailsFile), data, 0o644)
+}
+
+func recordCreatedJails(dir string, jails []string) error {
+	if dir == "" || len(jails) == 0 {
+		return nil
+	}
+	created := readCreatedJails(dir)
+	for _, j := range jails {
+		if j != "" {
+			created[j] = true
+		}
+	}
+	return writeCreatedJails(dir, created)
+}
+
+func pruneAbsentCreatedJails(ctx context.Context, dir string, candidates []string) {
+	created := readCreatedJails(dir)
+	if len(created) == 0 {
+		return
+	}
+	changed := false
+	for _, j := range candidates {
+		if !created[j] {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		err := exec.CommandContext(ctx, "appjail", "jail", "get", "--", j, "name").Run()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			delete(created, j)
+			changed = true
+		}
+	}
+	if changed {
+		_ = writeCreatedJails(dir, created)
+	}
+}
+
+func clearCreatedJails(dir string) {
+	if dir == "" {
+		return
+	}
+	_ = os.Remove(filepath.Join(dir, directorCreatedJailsFile))
+}
+
+var lookupDirectorProjects = directorProjects
+
+func downDestroyAll(ctx context.Context, s stackDirs, w io.Writer, jails []svcJail) error {
+	if ctx.Err() != nil {
+		fmt.Fprintf(w, "[error] teardown stopped: %v\n", ctx.Err())
+		return ctx.Err()
+	}
+	project := directorProjectName(s.Dir())
+	owners := lookupDirectorProjects()
+	created := readCreatedJails(s.Dir())
+	var ownedFromState []string
+	for jail, owner := range owners {
+		if owner == project {
+			ownedFromState = append(ownedFromState, jail)
+		}
+	}
+	sort.Strings(ownedFromState)
+
+	downErr := downDestroy(ctx, s, w)
+	if ctx.Err() != nil {
+		fmt.Fprintf(w, "[error] teardown stopped: %v\n", ctx.Err())
+		return ctx.Err()
+	}
+	if errors.Is(downErr, errProjectLocked) {
+		return downErr
+	}
+	remErr := destroyRemainingJails(ctx, w, project, owners, jails, ownedFromState, created)
+	if ctx.Err() != nil {
+		fmt.Fprintf(w, "[error] teardown stopped: %v\n", ctx.Err())
+		return ctx.Err()
+	}
+	if downErr == nil && remErr == nil {
+		clearCreatedJails(s.Dir())
+	}
+	if remErr != nil {
+		return remErr
+	}
+	return downErr
 }
 
 // directorRestart stops then starts in place. Plain `down` (no --destroy) keeps
@@ -272,13 +426,7 @@ func directorUpdate(ctx context.Context, s *stack.Stack, jails []svcJail) (io.Re
 	return directorOp(ctx, s,
 		func(w io.Writer) error { return pullNamedImages(ctx, w, jails) },
 		func(w io.Writer) error {
-			if err := downDestroy(ctx, stackDir(s.Dir), w); err != nil {
-				return err
-			}
-			for _, sj := range jails {
-				removeJailLogs(sj.jail)
-			}
-			return nil
+			return downDestroyAll(ctx, stackDir(s.Dir), w, jails)
 		},
 		directorUpStep(ctx, s),
 		func(w io.Writer) error { return checkJailsUp(ctx, w, jails) },
@@ -388,10 +536,96 @@ func jailsOf(all []svcJail, services []string) ([]svcJail, error) {
 	return out, nil
 }
 
+// destroyRemainingJails removes any jail positively owned by this stack —
+// recorded under its director project state OR recorded in `.director-jails`
+// when this stack's `up` created missing jails — that still exists after
+// `down --destroy`, and clears its log directory. Jails attributed to another
+// director project, services without an explicit `name:`, and unmanaged or
+// `adopt replace: false` jails with no ownership evidence are skipped.
+func destroyRemainingJails(ctx context.Context, w io.Writer, project string, owners map[string]string, jails []svcJail, ownedFromState []string, created map[string]bool) error {
+	type cleanupTarget struct {
+		svcName string
+		jail    string
+	}
+	seen := make(map[string]bool, len(jails)+len(ownedFromState)+len(created))
+	var targets []cleanupTarget
+	for _, sj := range jails {
+		if !sj.explicitName || sj.jail == "" || seen[sj.jail] {
+			continue
+		}
+		seen[sj.jail] = true
+		if owner, ok := owners[sj.jail]; ok && owner != project {
+			fmt.Fprintf(w, "[fjord] skipping jail %s (owned by director project %s)\n", sj.jail, owner)
+			continue
+		}
+		if owners[sj.jail] != project && !created[sj.jail] {
+			continue
+		}
+		targets = append(targets, cleanupTarget{svcName: sj.svc.Name, jail: sj.jail})
+	}
+	for _, jail := range ownedFromState {
+		if jail == "" || seen[jail] {
+			continue
+		}
+		seen[jail] = true
+		targets = append(targets, cleanupTarget{svcName: jail, jail: jail})
+	}
+	createdNames := make([]string, 0, len(created))
+	for jail := range created {
+		createdNames = append(createdNames, jail)
+	}
+	sort.Strings(createdNames)
+	for _, jail := range createdNames {
+		if jail == "" || seen[jail] {
+			continue
+		}
+		seen[jail] = true
+		if owner, ok := owners[jail]; ok && owner != project {
+			fmt.Fprintf(w, "[fjord] skipping jail %s (owned by director project %s)\n", jail, owner)
+			continue
+		}
+		targets = append(targets, cleanupTarget{svcName: jail, jail: jail})
+	}
+
+	var firstErr error
+	for _, t := range targets {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if owner, ok := owners[t.jail]; ok && owner != project {
+			fmt.Fprintf(w, "[fjord] skipping jail %s (owned by director project %s)\n", t.jail, owner)
+			continue
+		}
+		if err := destroyJail(ctx, w, t.jail); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			fmt.Fprintf(w, "[error] %s: could not remove leftover jail %s: %v\n", t.svcName, t.jail, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if ctx.Err() == nil {
+			removeJailLogs(t.jail)
+		}
+	}
+	return firstErr
+}
+
 // destroyJail stops and removes one jail, as director's own destroy does. A
 // jail that does not exist is fine: `up` creates it either way.
 func destroyJail(ctx context.Context, w io.Writer, jail string) error {
+	if jail == "" {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if exec.CommandContext(ctx, "appjail", "jail", "get", "--", jail, "name").Run() != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return nil
 	}
 	// Stopped before it is destroyed: destroying an OCI jail that is up
@@ -439,8 +673,9 @@ func runAppjail(ctx context.Context, w io.Writer, args ...string) error {
 // svcJail pairs a service (name + published ports, all Status/Logs need) with
 // the jail that runs it.
 type svcJail struct {
-	svc  composepkg.Service
-	jail string
+	svc          composepkg.Service
+	jail         string
+	explicitName bool
 	// from is the image the service is built from: its own `from:`, else its
 	// Makejail's `OPTION from=` at the tag it is given. "" when that cannot be
 	// read here (a remote makejail, a reference with other variables).
@@ -488,8 +723,10 @@ func directorServices(path string, s *stack.Stack) []svcJail {
 			continue
 		}
 		jail := key
+		explicitName := false
 		if n := yamlMapValue(body, "name"); n != nil && n.Value != "" {
 			jail = n.Value
+			explicitName = true
 		}
 		svc := composepkg.Service{Name: key}
 		from := ""
@@ -525,7 +762,7 @@ func directorServices(path string, s *stack.Stack) []svcJail {
 			}
 			from = makejailImage(s, makejail, serviceTagArg(body, env))
 		}
-		out = append(out, svcJail{svc: svc, jail: jail, from: from})
+		out = append(out, svcJail{svc: svc, jail: jail, explicitName: explicitName, from: from})
 	}
 	return out
 }

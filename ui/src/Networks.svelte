@@ -613,13 +613,15 @@
     // plugin, which is IPv4-only, so its v6 would have to be SLAAC and the
     // epair plugin does not do that. The daemon refuses it; the form does not
     // offer it.
-    if (addressSource === 'pool' || addressSource === 'static') {
+    if ((addressSource === 'pool' || addressSource === 'static') && !isPrivate) {
       if (form.subnet6.trim()) body.subnet6 = form.subnet6.trim();
-      if (form.gateway6.trim()) body.gateway6 = form.gateway6.trim();
+      if (kind?.needsGateway && form.gateway6.trim()) body.gateway6 = form.gateway6.trim();
     }
     if (kind?.supportsMtu && form.mtu.trim()) body.mtu = parseInt(form.mtu, 10);
-    if (addressSource === 'pool' && form.rangeStart.trim()) body.rangeStart = form.rangeStart.trim();
-    if (addressSource === 'pool' && form.rangeEnd.trim()) body.rangeEnd = form.rangeEnd.trim();
+    if (kind?.supportsRange && addressSource === 'pool' && !isPrivate) {
+      if (form.rangeStart.trim()) body.rangeStart = form.rangeStart.trim();
+      if (form.rangeEnd.trim()) body.rangeEnd = form.rangeEnd.trim();
+    }
     if (kind?.supportsDescription && form.description.trim()) body.description = form.description.trim();
     try {
       const res = await fetch('/api/networks' + eng, {

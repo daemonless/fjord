@@ -3,11 +3,15 @@ package appjail
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+var errProjectLocked = errors.New("project locked")
 
 // A jail's volumes are nullfs mounts into its root, and appjail unmounts them
 // as the first step of destroying it. When one of those refuses with "Device
@@ -62,28 +66,55 @@ func forceUnmountJail(ctx context.Context, jail string) ([]string, error) {
 	return cleared, nil
 }
 
-// downDestroy runs `down --destroy`, and retries once with the project's
-// leftover mounts forced off when that is what stopped it.
+// downDestroy runs `down --destroy`, retrying once with forced unmounts if a
+// volume stayed busy, or with `--ignore-failed` if a partial `up` left an
+// uncreated service in director's state. Retriable attempts suppress `[error]`
+// so a recovered teardown reports cleanly.
 func downDestroy(ctx context.Context, s stackDirs, w io.Writer) error {
-	var buf strings.Builder
-	err := runDirector(ctx, io.MultiWriter(w, &buf), s.Dir(), true, "down", "--destroy")
-	if err == nil || !containsBusyMount(buf.String()) {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	start := time.Now()
+	out, err := runDirectorResult(ctx, w, s.Dir(), true, true, "down", "--destroy")
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, errProjectLocked) {
+		reportDirectorFailure(ctx, w, s.Dir(), "down", start, err)
 		return err
 	}
-	var cleared []string
-	for _, jail := range jailsInOutput(buf.String()) {
-		got, ferr := forceUnmountJail(ctx, jail)
-		cleared = append(cleared, got...)
-		if ferr != nil {
-			fmt.Fprintf(w, "[fjord] %v\n", ferr)
+	if containsBusyMount(string(out)) {
+		var cleared []string
+		for _, jail := range jailsInOutput(string(out)) {
+			got, ferr := forceUnmountJail(ctx, jail)
+			cleared = append(cleared, got...)
+			if ferr != nil {
+				fmt.Fprintf(w, "[fjord] %v\n", ferr)
+			}
+		}
+		if len(cleared) == 0 {
+			reportDirectorFailure(ctx, w, s.Dir(), "down", start, err)
+			return err
+		}
+		fmt.Fprintf(w, "[fjord] a volume was still mounted and would not come off; forced it and retrying: %s\n",
+			strings.Join(cleared, ", "))
+		_, err = runDirectorResult(ctx, w, s.Dir(), true, true, "down", "--destroy")
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, errProjectLocked) {
+			reportDirectorFailure(ctx, w, s.Dir(), "down", start, err)
+			return err
 		}
 	}
-	if len(cleared) == 0 {
-		return err
-	}
-	fmt.Fprintf(w, "[fjord] a volume was still mounted and would not come off; forced it and retrying: %s\n",
-		strings.Join(cleared, ", "))
-	return runDirector(ctx, w, s.Dir(), true, "down", "--destroy")
+	fmt.Fprintf(w, "[fjord] appjail-director down failed (%v); retrying with --ignore-failed to clean up a partial project\n", err)
+	return runDirector(ctx, w, s.Dir(), true, "down", "--destroy", "--ignore-failed")
 }
 
 // jailsInOutput pulls the jail names appjail named in its own warnings, which

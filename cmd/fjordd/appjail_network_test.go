@@ -361,9 +361,9 @@ func seedDualStackNetwork(t *testing.T) {
 	t.Cleanup(hostnet.UseConflists(dir))
 }
 
-// The v6 half is a SECOND ifconfig on the same epair, not a replacement: a
-// dual-stack jail holds both. appjail splits ifconfig= on the first colon, so
-// the colons in the address itself are safely in the options half.
+// The v6 half uses `ifconfig6` so AppJail writes `ifconfig_<iface>_ipv6` rather
+// than appending `inet6` onto `ifconfig_<iface>`. appjail splits `ifconfig6=` on
+// the first colon, so colons in the IPv6 address stay safely in options.
 func TestSetDirectorNetworksDualStack(t *testing.T) {
 	seedDualStackNetwork(t)
 	out, err := setDirectorNetworks(context.Background(), natDirector, "zensical",
@@ -373,13 +373,93 @@ func TestSetDirectorNetworksDualStack(t *testing.T) {
 	}
 	for _, want := range []string{
 		"ifconfig: 'sb_zensical:192.168.5.222/24'",
-		"ifconfig: 'sb_zensical:inet6 fd00:4:105::222/64'",
+		"ifconfig6: 'sb_zensical:inet6 fd00:4:105::222/64'",
 		"defaultrouter: '192.168.5.1'",
 		"defaultrouter6: 'fd00:4:105::1'",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "ifconfig: 'sb_zensical:inet6") {
+		t.Errorf("IPv6 option must use ifconfig6, not ifconfig:\n%s", out)
+	}
+	atts := directorAttachments(out)
+	if len(atts) != 1 || atts[0].IP != "192.168.5.222" || atts[0].IP6 != "fd00:4:105::222" {
+		t.Fatalf("directorAttachments round-trip = %+v", atts)
+	}
+	cleared, err := clearDirectorNetworks(out)
+	if err != nil {
+		t.Fatalf("clearDirectorNetworks: %v", err)
+	}
+	for _, gone := range []string{"ifconfig:", "ifconfig6:", "defaultrouter:", "defaultrouter6:"} {
+		if strings.Contains(cleared, gone) {
+			t.Errorf("%q survived clearDirectorNetworks:\n%s", gone, cleared)
+		}
+	}
+	disabled, err := disableDirectorNetworks(out)
+	if err != nil {
+		t.Fatalf("disableDirectorNetworks: %v", err)
+	}
+	for _, gone := range []string{"ifconfig:", "ifconfig6:", "defaultrouter:", "defaultrouter6:"} {
+		if strings.Contains(disabled, gone) {
+			t.Errorf("%q survived disableDirectorNetworks:\n%s", gone, disabled)
+		}
+	}
+}
+
+func TestParseNetOptionsDualStackAndLegacyInet6(t *testing.T) {
+	seedDualStackNetwork(t)
+	const dualNew = `services:
+  app:
+    name: app_app
+    options:
+      - bridge: 'epair:app bridge:vlan5bridge'
+      - ifconfig: 'sb_app:192.168.5.20/24'
+      - ifconfig6: 'sb_app:inet6 fd00:4:105::20/64'
+`
+	atts := directorAttachments(dualNew)
+	if len(atts) != 1 || atts[0].IP != "192.168.5.20" || atts[0].IP6 != "fd00:4:105::20" {
+		t.Fatalf("new ifconfig6 parse = %+v", atts)
+	}
+
+	const dualLegacy = `services:
+  app:
+    name: app_app
+    options:
+      - bridge: 'epair:app bridge:vlan5bridge'
+      - ifconfig: 'sb_app:192.168.5.21/24'
+      - ifconfig: 'sb_app:inet6 fd00:4:105::21/64'
+`
+	legacyAtts := directorAttachments(dualLegacy)
+	if len(legacyAtts) != 1 || legacyAtts[0].IP != "192.168.5.21" || legacyAtts[0].IP6 != "fd00:4:105::21" {
+		t.Fatalf("legacy ifconfig inet6 parse = %+v", legacyAtts)
+	}
+
+	const edgeCases = `services:
+  app:
+    name: app_app
+    options:
+      - bridge: 'epair:app bridge:vlan5bridge'
+      - ifconfig: 'sb_app:inet 192.168.5.22/24'
+      - ifconfig: 'sb_app:fd00:4:105::22/64'
+      - ifconfig6: 'sb_app:inet6 accept_rtadv'
+`
+	edgeAtts := directorAttachments(edgeCases)
+	if len(edgeAtts) != 1 || edgeAtts[0].IP != "192.168.5.22" || edgeAtts[0].IP6 != "fd00:4:105::22" {
+		t.Fatalf("edge ifconfig parse = %+v", edgeAtts)
+	}
+
+	const nonAddrOnly = `services:
+  app:
+    name: app_app
+    options:
+      - bridge: 'epair:app bridge:vlan5bridge'
+      - ifconfig6: 'sb_app:inet6 accept_rtadv'
+`
+	nonAddrAtts := directorAttachments(nonAddrOnly)
+	if len(nonAddrAtts) != 1 || nonAddrAtts[0].IP != "" || nonAddrAtts[0].IP6 != "" {
+		t.Fatalf("non-address token must not populate IP/IP6, got %+v", nonAddrAtts)
 	}
 }
 

@@ -463,13 +463,13 @@ func statOwnerMode(path string) (uid, gid int, mode os.FileMode, ok bool) {
 // revertMigratedStackPaths rewrites stack config files back from targetDir to
 // sourceDir when a cross-location dataset migration crashed after rewriting
 // compose/.env/director but before clearing PendingDatasetOp.
-func revertMigratedStackPaths(mgr *stack.Manager, stackName, sourceDir, targetDir string) bool {
+func revertMigratedStackPaths(mgr *stack.Manager, stackName, sourceDir, targetDir string) (bool, error) {
 	if mgr == nil || sourceDir == "" || targetDir == "" || sourceDir == targetDir {
-		return false
+		return false, nil
 	}
 	st, err := mgr.Get(stackName)
 	if err != nil {
-		return false
+		return false, err
 	}
 	reverted := false
 	newCompose, cChanged := rewritePathPrefix(st.Compose, targetDir, sourceDir)
@@ -479,21 +479,23 @@ func revertMigratedStackPaths(mgr *stack.Manager, stackName, sourceDir, targetDi
 			cur.Compose = newCompose
 			cur.Env = newEnv
 			return nil
-		}); err == nil {
-			reverted = true
+		}); err != nil {
+			return false, err
 		}
+		reverted = true
 	}
 	if st.Dir != "" {
 		dirPath := filepath.Join(st.Dir, "appjail-director.yml")
 		if raw, rerr := os.ReadFile(dirPath); rerr == nil {
 			if newDir, dChanged := rewritePathPrefix(string(raw), targetDir, sourceDir); dChanged {
-				if stack.WriteFileAtomic(dirPath, []byte(newDir), 0o644) == nil {
-					reverted = true
+				if werr := stack.WriteFileAtomic(dirPath, []byte(newDir), 0o644); werr != nil {
+					return reverted, werr
 				}
+				reverted = true
 			}
 		}
 	}
-	return reverted
+	return reverted, nil
 }
 
 // reconcileMigrateDataset recovers an interrupted Move to dataset on boot:

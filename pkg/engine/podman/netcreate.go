@@ -114,31 +114,15 @@ func (b *Backend) CreateNetwork(ctx context.Context, spec engine.NetworkSpec) (e
 // including picking a free range when none is given -- the same shape appjail
 // offers, so the choice on the form is what kind of network it is rather than
 // which engine is making it.
-func (b *Backend) createNAT(ctx context.Context, spec engine.NetworkSpec) (engine.Network, error) {
-	b.networkBackend(ctx) // so the definition is read back from where podman writes it
-	if !hostnet.NameRe.MatchString(spec.Name) {
-		return engine.Network{}, fmt.Errorf("invalid network name %q: letters, digits, dot, dash and underscore only", spec.Name)
+func natCreateArgs(spec engine.NetworkSpec) ([]string, error) {
+	if err := lannet.ValidateNATSpec(spec); err != nil {
+		return nil, err
 	}
 	args := []string{"network", "create"}
 	if spec.Subnet != "" {
-		ip, _, err := net.ParseCIDR(spec.Subnet)
-		if err != nil {
-			return engine.Network{}, fmt.Errorf("invalid subnet %q: want a CIDR like 10.100.0.0/24", spec.Subnet)
-		}
-		// The runtime claims the first address as the gateway. On a segment
-		// that already exists that address is the router's.
-		if !ip.IsPrivate() {
-			return engine.Network{}, fmt.Errorf("%s is not a private range: a network the engine creates must be one it owns (10.x, 172.16-31.x, 192.168.x)", spec.Subnet)
-		}
 		args = append(args, "--subnet", spec.Subnet)
 	}
 	if spec.Gateway != "" {
-		// Checked here, not just at the UI: podman's own error for a malformed
-		// gateway is a bare parse dump, and the subnet right above it is
-		// validated -- an unvalidated gateway next to it reads as an oversight.
-		if net.ParseIP(spec.Gateway) == nil {
-			return engine.Network{}, fmt.Errorf("invalid gateway %q: want an IP address like 10.100.0.1", spec.Gateway)
-		}
 		args = append(args, "--gateway", spec.Gateway)
 	}
 	if spec.RangeStart != "" && spec.RangeEnd != "" {
@@ -154,6 +138,15 @@ func (b *Backend) createNAT(ctx context.Context, spec engine.NetworkSpec) (engin
 		args = append(args, "--opt", "mtu="+strconv.Itoa(spec.MTU))
 	}
 	args = append(args, spec.Name)
+	return args, nil
+}
+
+func (b *Backend) createNAT(ctx context.Context, spec engine.NetworkSpec) (engine.Network, error) {
+	b.networkBackend(ctx) // so the definition is read back from where podman writes it
+	args, err := natCreateArgs(spec)
+	if err != nil {
+		return engine.Network{}, err
+	}
 	if out, err := exec.CommandContext(ctx, "podman", args...).CombinedOutput(); err != nil {
 		return engine.Network{}, fmt.Errorf("podman network create: %s", strings.TrimSpace(string(out)))
 	}

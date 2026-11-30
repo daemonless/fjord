@@ -116,3 +116,119 @@ func TestEditDHCPSegment(t *testing.T) {
 		t.Fatalf("unexpected DHCP network after edit: %+v", got)
 	}
 }
+
+func TestValidateNATSpec(t *testing.T) {
+	valid := []struct {
+		name string
+		spec engine.NetworkSpec
+	}{
+		{
+			name: "bare-name",
+			spec: engine.NetworkSpec{Name: "priv1"},
+		},
+		{
+			name: "v4-gateway-range-mtu",
+			spec: engine.NetworkSpec{
+				Name:       "priv2",
+				Subnet:     "10.100.0.0/24",
+				Gateway:    "10.100.0.1",
+				RangeStart: "10.100.0.50",
+				RangeEnd:   "10.100.0.100",
+				MTU:        1500,
+			},
+		},
+		{
+			name: "dual-stack",
+			spec: engine.NetworkSpec{
+				Name:     "priv3",
+				Subnet:   "172.20.0.0/24",
+				Gateway:  "172.20.0.1",
+				Subnet6:  "fd00:20::/64",
+				Gateway6: "fd00:20::1",
+			},
+		},
+	}
+	for _, tc := range valid {
+		if err := ValidateNATSpec(tc.spec); err != nil {
+			t.Errorf("%s: unexpected error: %v", tc.name, err)
+		}
+	}
+
+	invalid := []struct {
+		name string
+		spec engine.NetworkSpec
+		want string
+	}{
+		{
+			name: "bad-name",
+			spec: engine.NetworkSpec{Name: "bad name"},
+			want: "invalid network name",
+		},
+		{
+			name: "non-private-subnet",
+			spec: engine.NetworkSpec{Name: "priv", Subnet: "8.8.8.0/24"},
+			want: "not a private range",
+		},
+		{
+			name: "v6-in-v4-subnet",
+			spec: engine.NetworkSpec{Name: "priv", Subnet: "fd00:10::/64"},
+			want: "invalid subnet",
+		},
+		{
+			name: "gateway-without-subnet",
+			spec: engine.NetworkSpec{Name: "priv", Gateway: "10.100.0.1"},
+			want: "requires a subnet",
+		},
+		{
+			name: "gateway-outside-subnet",
+			spec: engine.NetworkSpec{Name: "priv", Subnet: "10.100.0.0/24", Gateway: "10.100.1.1"},
+			want: "not inside",
+		},
+		{
+			name: "half-range",
+			spec: engine.NetworkSpec{Name: "priv", Subnet: "10.100.0.0/24", RangeStart: "10.100.0.10"},
+			want: "both ends",
+		},
+		{
+			name: "range-without-subnet",
+			spec: engine.NetworkSpec{Name: "priv", RangeStart: "10.100.0.10", RangeEnd: "10.100.0.20"},
+			want: "give a subnet",
+		},
+		{
+			name: "reversed-range",
+			spec: engine.NetworkSpec{Name: "priv", Subnet: "10.100.0.0/24", RangeStart: "10.100.0.50", RangeEnd: "10.100.0.10"},
+			want: "must not be after",
+		},
+		{
+			name: "range-outside-subnet",
+			spec: engine.NetworkSpec{Name: "priv", Subnet: "10.100.0.0/24", RangeStart: "10.100.1.10", RangeEnd: "10.100.1.20"},
+			want: "not inside",
+		},
+		{
+			name: "gateway6-without-subnet6",
+			spec: engine.NetworkSpec{Name: "priv", Gateway6: "fd00:20::1"},
+			want: "requires an IPv6 subnet",
+		},
+		{
+			name: "bad-subnet6",
+			spec: engine.NetworkSpec{Name: "priv", Subnet6: "10.100.0.0/24"},
+			want: "invalid IPv6 subnet",
+		},
+		{
+			name: "mtu-too-low",
+			spec: engine.NetworkSpec{Name: "priv", MTU: 100},
+			want: "invalid MTU",
+		},
+		{
+			name: "mtu-too-high",
+			spec: engine.NetworkSpec{Name: "priv", MTU: 12000},
+			want: "invalid MTU",
+		},
+	}
+	for _, tc := range invalid {
+		err := ValidateNATSpec(tc.spec)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got err=%v, want substring %q", tc.name, err, tc.want)
+		}
+	}
+}

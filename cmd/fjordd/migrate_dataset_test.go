@@ -204,3 +204,95 @@ func TestMigrateAllTrackerLifecycleAndCancel(t *testing.T) {
 		t.Fatal("expected cancel when idle to return false")
 	}
 }
+
+func TestRevertMigratedStackPathsErrorAndSuccess(t *testing.T) {
+	fjordRoot := t.TempDir()
+	mgr := stack.NewManager(fjordRoot)
+	srcDir := filepath.Join(t.TempDir(), "old-loc", "demo")
+	dstDir := filepath.Join(t.TempDir(), "new-loc", "demo")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if reverted, err := revertMigratedStackPaths(mgr, "missing", srcDir, dstDir); err == nil || reverted {
+		t.Fatalf("missing stack: got reverted=%v err=%v, want false + error", reverted, err)
+	}
+
+	st := &stack.Stack{
+		Name:    "demo",
+		Compose: "services:\n  app:\n    image: nginx\n    volumes:\n      - " + dstDir + ":/config\n",
+		Env:     "DATA_DIR=" + dstDir + "\n",
+	}
+	if err := mgr.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := mgr.Get("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("demo", &stack.State{
+		Engine: "podman",
+		PendingDatasetOp: &stack.PendingDatasetOp{
+			Kind:        "migrate_dataset",
+			LiveDataset: "zroot/apps/demo",
+			SourceDir:   srcDir,
+			TargetDir:   dstDir,
+			StartedAt:   time.Now(),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if os.Geteuid() != 0 {
+		// Fail stack config rewrite via read-only stack dir; reconcilePendingDatasetOp
+		// must abort before destroying LiveDataset or clearing PendingDatasetOp.
+		zfsLog := filepath.Join(t.TempDir(), "zfs.log")
+		binDir := t.TempDir()
+		zfsScript := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + zfsLog + "\"\nexit 0\n"
+		if err := os.WriteFile(filepath.Join(binDir, "zfs"), []byte(zfsScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+		if err := os.Chmod(saved.Dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(saved.Dir, 0o755) })
+
+		reverted, rerr := revertMigratedStackPaths(mgr, "demo", srcDir, dstDir)
+		if rerr == nil || reverted {
+			t.Fatalf("read-only stack dir: got reverted=%v err=%v, want false + error", reverted, rerr)
+		}
+		srv := &server{manager: mgr, fjordRoot: fjordRoot}
+		reconcilePendingDatasetOp(srv, "demo")
+		if _, err := os.Stat(zfsLog); !os.IsNotExist(err) {
+			t.Errorf("zfs should not be invoked when config revert fails, stat err=%v", err)
+		}
+		afterFail, err := mgr.Get("demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterFail.State == nil || afterFail.State.PendingDatasetOp == nil {
+			t.Fatalf("PendingDatasetOp must remain set when config revert fails, got %+v", afterFail.State)
+		}
+
+		if err := os.Chmod(saved.Dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reverted, err := revertMigratedStackPaths(mgr, "demo", srcDir, dstDir)
+	if err != nil || !reverted {
+		t.Fatalf("writable revert: got reverted=%v err=%v, want true + nil", reverted, err)
+	}
+	after, err := mgr.Get("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(after.Compose, srcDir+":/config") || strings.Contains(after.Compose, dstDir) {
+		t.Fatalf("compose.yaml not reverted:\n%s", after.Compose)
+	}
+	if !strings.Contains(after.Env, "DATA_DIR="+srcDir) || strings.Contains(after.Env, dstDir) {
+		t.Fatalf(".env not reverted:\n%s", after.Env)
+	}
+}
