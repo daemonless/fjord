@@ -1117,6 +1117,12 @@
       loadNetworks(selectedStack?.name);
       return;
     }
+    // A name registered or changed in the background (e.g. during an install's
+    // stay-up check): update Open right away instead of waiting for the stream.
+    if (ev?.type === 'names') {
+      loadNames();
+      return;
+    }
     const res = reduceStackEvent(stacks, selectedStack, ev);
     if (res.stacks !== stacks) stacks = res.stacks;
     if (res.clearSelection) {

@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,8 +88,8 @@ func TestGiveNameRetriesWhileUnreachable(t *testing.T) {
 	if res.Host == nil || res.Host.Name != "app" || posts.Load() != 1 {
 		t.Fatalf("named after retries: %+v posts=%d", res, posts.Load())
 	}
-	if len(slept) != 2 || slept[0] != 10*time.Second {
-		t.Fatalf("slept %v, want two ten-second waits", slept)
+	if len(slept) != 2 || slept[0] != giveNameRetryDelays[0] || slept[1] != giveNameRetryDelays[1] {
+		t.Fatalf("slept %v, want %v", slept, giveNameRetryDelays[:2])
 	}
 	// Reachable at once: no wait at all.
 	probes.Store(10)
@@ -133,5 +135,111 @@ func TestHostWebPort(t *testing.T) {
 		if got := hostWebPort(st); got != c.want {
 			t.Errorf("%s: hostWebPort = %d, want %d", c.name, got, c.want)
 		}
+	}
+}
+
+// Naming starts as soon as the stay-up check begins, not sixty seconds later
+// when the check ends: Open gets the requested name right away while the watch
+// is still running.
+func TestNameStreamRunsWhenWatchStarts(t *testing.T) {
+	pr, pw := io.Pipe()
+	s := &server{}
+	named := make(chan struct{})
+	out := s.nameStream(context.Background(), pr, func(ctx context.Context) string {
+		close(named)
+		return "[fjord] iptvnator is at https://tv.example.test\n"
+	})
+	defer out.Close()
+
+	// Write bring-up + watch start, then keep the watch pipe open.
+	go func() {
+		_, _ = pw.Write([]byte("Starting iptvnator_1\n" + engine.WatchStartPrefix + "iptvnator stays up for 1m0s\n"))
+	}()
+
+	got := make(chan string, 1)
+	go func() {
+		buf := make([]byte, 4096)
+		var acc strings.Builder
+		for {
+			n, err := out.Read(buf)
+			if n > 0 {
+				acc.Write(buf[:n])
+				if strings.Contains(acc.String(), "https://tv.example.test") {
+					got <- acc.String()
+					return
+				}
+			}
+			if err != nil {
+				got <- acc.String()
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-named:
+	case <-time.After(2 * time.Second):
+		t.Fatal("naming did not start when WatchStartPrefix arrived")
+	}
+	select {
+	case text := <-got:
+		if !strings.Contains(text, "[fjord] iptvnator is at https://tv.example.test\n") {
+			t.Fatalf("output missing name line while watch still open: %q", text)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("name line was not streamed before watch ended")
+	}
+	_ = pw.Close()
+}
+
+// A watch failure or take-over cancels any in-progress naming retry right away
+// instead of hanging until the retry budget runs out.
+func TestNameStreamCancelsOnWatchErrorOrTakeover(t *testing.T) {
+	for _, endLine := range []string{"[error] app stopped after install\n", engine.WatchEndedLine + "\n"} {
+		pr, pw := io.Pipe()
+		s := &server{}
+		cancelled := make(chan struct{})
+		out := s.nameStream(context.Background(), pr, func(ctx context.Context) string {
+			<-ctx.Done()
+			close(cancelled)
+			return ""
+		})
+		go func() {
+			_, _ = pw.Write([]byte(engine.WatchStartPrefix + "app stays up for 1m0s\n"))
+			_, _ = pw.Write([]byte(endLine))
+			_ = pw.Close()
+		}()
+		_, _ = io.ReadAll(out)
+		_ = out.Close()
+		select {
+		case <-cancelled:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("endLine %q: naming context was not cancelled", endLine)
+		}
+	}
+}
+
+// Engines without a stay-up watch still run naming at EOF, unless an [error]
+// line appeared.
+func TestNameStreamFallbackOnNoWatch(t *testing.T) {
+	s := &server{}
+	var calls int
+	out := s.nameStream(context.Background(), io.NopCloser(strings.NewReader("started\n")), func(ctx context.Context) string {
+		calls++
+		return "[fjord] app is at https://app.example.test\n"
+	})
+	b, _ := io.ReadAll(out)
+	if calls != 1 || !strings.Contains(string(b), "https://app.example.test") {
+		t.Fatalf("no-watch success: calls=%d out=%q", calls, string(b))
+	}
+
+	calls = 0
+	out = s.nameStream(context.Background(), io.NopCloser(strings.NewReader("[error] boom\n")), func(ctx context.Context) string {
+		calls++
+		return "[fjord] app is at https://app.example.test\n"
+	})
+	_, _ = io.ReadAll(out)
+	if calls != 0 {
+		t.Fatalf("no-watch error: calls=%d, want 0", calls)
 	}
 }
