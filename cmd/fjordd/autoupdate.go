@@ -211,8 +211,9 @@ type autoAction struct {
 }
 
 func formatSoakUntil(until, now time.Time) string {
-	u := until.Local()
-	n := now.Local()
+	loc := now.Location()
+	u := until.In(loc)
+	n := now.In(loc)
 	if u.Year() == n.Year() && u.YearDay() == n.YearDay() {
 		return u.Format("15:04")
 	}
@@ -296,7 +297,7 @@ func planAuto(st autoStack, now time.Time) autoAction {
 func runAutoUpdateScheduler(s *server) {
 	for {
 		start, end := autoWindowOf(loadSettings(s.fjordRoot))
-		inside, opened := windowAt(time.Now(), start, end)
+		inside, opened := windowAt(s.now(), start, end)
 		s.auto.mu.Lock()
 		due := inside && !s.auto.running && s.auto.f.Last.Window.Before(opened)
 		s.auto.mu.Unlock()
@@ -328,10 +329,10 @@ func (s *server) autoUpdate(trigger string, window time.Time, end string) bool {
 		s.auto.mu.Unlock()
 	}()
 
-	run := autoRun{At: time.Now(), Trigger: trigger, Window: window}
+	run := autoRun{At: s.now(), Trigger: trigger, Window: window}
 	// Soak is judged as of when the window closes: a version first seen at
 	// 03:10 is due the next night, not the one after (23h50m at 03:00).
-	decideAt := time.Now()
+	decideAt := s.now()
 	if e, ok := parseHM(end); ok {
 		closes := time.Date(window.Year(), window.Month(), window.Day(), 0, 0, 0, 0, window.Location()).Add(time.Duration(e) * time.Minute)
 		if !closes.After(window) {
@@ -380,7 +381,7 @@ func (s *server) autoUpdate(trigger string, window time.Time, end string) bool {
 	for _, act := range planned {
 		name := act.Stack
 		if trigger == history.ByAutomatic && end != "" {
-			if inside, _ := windowAt(time.Now(), window.Format("15:04"), end); !inside {
+			if inside, _ := windowAt(s.now(), window.Format("15:04"), end); !inside {
 				run.Results = append(run.Results, autoResult{Stack: name, Result: "waiting", Reason: "the window closed"})
 				s.jobs.recordItem(jobID, name, "skipped", "The update window closed")
 				continue
@@ -474,7 +475,7 @@ func (s *server) planStack(name string, status updates.Status, at time.Time) (au
 	if state != nil {
 		held = state.AutoHold
 		if state.AutoRollback != nil {
-			since = state.AutoRollback.At.Local().Format("2006-01-02")
+			since = state.AutoRollback.At.In(s.timezoneLocation()).Format("2006-01-02")
 		}
 	}
 	for _, sv := range status.Services {
@@ -770,7 +771,7 @@ func (s *server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		trigger := triggerOf(r)
-		go s.autoUpdate(trigger, time.Now(), "")
+		go s.autoUpdate(trigger, s.now(), "")
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -778,7 +779,7 @@ func (s *server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		saved := loadSettings(s.fjordRoot)
 		start, end := autoWindowOf(saved)
-		_, opened := windowAt(time.Now(), start, end)
+		_, opened := windowAt(s.now(), start, end)
 		s.auto.mu.Lock()
 		last, running, pausedAt := s.auto.f.Last, s.auto.running, s.auto.f.PausedAt
 		s.auto.mu.Unlock()

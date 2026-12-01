@@ -7174,3 +7174,34 @@ msgstr "MTU (optional)"
 #: src/Networks.svelte
 msgid "Save changes"
 msgstr "Save changes"
+
+#. 0: tzEffective
+#: src/Settings.svelte
+msgid "Timezone set to {0}"
+msgstr "Timezone set to {0}"
+
+#. 0: tzEffective
+#: src/Settings.svelte
+msgid "Timezone set to automatic ({0})"
+msgstr "Timezone set to automatic ({0})"
+
+#: src/Settings.svelte
+msgid "Could not save timezone"
+msgstr "Could not save timezone"
+
+#: src/Settings.svelte
+msgid "Timezone"
+msgstr "Timezone"
+
+#. 0: hostZone
+#: src/TimezoneField.svelte
+msgid "Automatic ({0})"
+msgstr "Automatic ({0})"
+
+#: src/TimezoneField.svelte
+msgid "Automatic (UTC)"
+msgstr "Automatic (UTC)"
+
+#: src/TimezoneField.svelte
+msgid "No matching timezone"
+msgstr "No matching timezone"

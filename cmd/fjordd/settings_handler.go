@@ -74,6 +74,9 @@ type savedSettings struct {
 	RestorePointDefault       string `json:"restorePointDefault,omitempty"`
 	RestorePointRetentionDays *int   `json:"restorePointRetentionDays,omitempty"`
 	RestorePointDailyTime     string `json:"restorePointDailyTime,omitempty"`
+	// Timezone is an optional IANA timezone override (e.g. "America/New_York").
+	// Empty means follow the host timezone, falling back to UTC.
+	Timezone string `json:"timezone,omitempty"`
 }
 
 func settingsPath(fjordRoot string) string {

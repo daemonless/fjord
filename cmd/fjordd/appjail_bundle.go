@@ -13,6 +13,7 @@ import (
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/manifest"
+	"github.com/daemonless/fjord/pkg/timezone"
 	"gopkg.in/yaml.v3"
 )
 
@@ -509,7 +510,7 @@ func directorEnv(envDefaults, stackID string, resolvedEnv, hostEnv, volPlacehold
 	// cron refuses an empty zone with "You specified an invalid date" -- a
 	// crash loop three layers from anything that mentions time.
 	if env["TZ"] == "" {
-		if tz := hostTimezone(); tz != "" {
+		if tz := cmp.Or(resolvedEnv["TZ"], hostTimezone()); tz != "" {
 			setOrdered("TZ", tz)
 		}
 	}
@@ -546,26 +547,7 @@ func directorEnv(envDefaults, stackID string, resolvedEnv, hostEnv, volPlacehold
 // bundle's own default alone rather than inventing UTC for a host that is not
 // on it.
 func hostTimezone() string {
-	// FreeBSD records the chosen zone here verbatim; tzsetup writes it.
-	if b, err := os.ReadFile("/var/db/zoneinfo"); err == nil {
-		if s := strings.TrimSpace(string(b)); s != "" {
-			return s
-		}
-	}
-	// Debian and friends.
-	if b, err := os.ReadFile("/etc/timezone"); err == nil {
-		if s := strings.TrimSpace(string(b)); s != "" {
-			return s
-		}
-	}
-	// Elsewhere /etc/localtime is a symlink into the zoneinfo tree, and the
-	// name is the part below it.
-	if dest, err := os.Readlink("/etc/localtime"); err == nil {
-		if _, rest, ok := strings.Cut(dest, "/zoneinfo/"); ok && rest != "" {
-			return rest
-		}
-	}
-	return ""
+	return timezone.DetectHost()
 }
 
 // parseEnvOrdered parses .env text into a map plus the key order of first

@@ -175,7 +175,7 @@ func (s *server) handleRestorePointSettings(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		trigger := triggerOf(r)
-		go s.runDailyRestorePointsPass(trigger, time.Now())
+		go s.runDailyRestorePointsPass(trigger, s.now())
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -189,7 +189,7 @@ func (s *server) handleRestorePointSettings(w http.ResponseWriter, r *http.Reque
 		s.rpSched.mu.Lock()
 		last, autoDay, running := s.rpSched.last, s.rpSched.auto.Day, s.rpSched.running
 		s.rpSched.mu.Unlock()
-		now := time.Now()
+		now := s.now()
 		ranToday := autoDay == now.Format("2006-01-02")
 		next := ""
 		if daily > 0 {
@@ -560,7 +560,8 @@ func runDailyRestorePoints(s *server) {
 		select {
 		case <-daemonCtx.Done():
 			return
-		case now := <-t.C:
+		case tick := <-t.C:
+			now := tick.In(s.timezoneLocation())
 			if s.shouldRunDailyRestorePoints(now) {
 				s.runDailyRestorePointsPass(history.ByAutomatic, now)
 			}

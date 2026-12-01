@@ -1,5 +1,7 @@
+import { dateParts } from './timezone';
+
 // Settings > Time format: 24-hour (default), 12-hour, or ISO 8601 with
-// local UTC offset. Remembered per browser in localStorage, like Date format.
+// UTC offset. Remembered per browser in localStorage, like Date format.
 
 export type TimeFormat = '24' | '12' | 'iso';
 
@@ -38,18 +40,11 @@ function chosen(): TimeFormat {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-function tzOffset(d: Date): string {
-  const off = -d.getTimezoneOffset();
-  if (off === 0) return 'Z';
-  const sign = off >= 0 ? '+' : '-';
-  const abs = Math.abs(off);
-  return `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
-}
-
-export function formatTime(d: Date, format: TimeFormat, seconds = false): string {
-  const h = d.getHours();
-  const m = pad(d.getMinutes());
-  const s = seconds ? `:${pad(d.getSeconds())}` : '';
+export function formatTime(d: Date, format: TimeFormat, seconds = false, tz?: string): string {
+  const parts = dateParts(d, tz);
+  const h = parts.hour;
+  const m = pad(parts.minute);
+  const s = seconds ? `:${pad(parts.second)}` : '';
   switch (format) {
     case '12': {
       const h12 = h % 12 || 12;
@@ -57,7 +52,7 @@ export function formatTime(d: Date, format: TimeFormat, seconds = false): string
       return `${h12}:${m}${s} ${ampm}`;
     }
     case 'iso':
-      return `${pad(h)}:${m}${s}${tzOffset(d)}`;
+      return `${pad(h)}:${m}${s}${parts.offset}`;
     default:
       return `${pad(h)}:${m}${s}`;
   }

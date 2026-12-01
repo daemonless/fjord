@@ -28,6 +28,7 @@
   import { firstLine } from './errorLine';
   import { startError } from './adopt';
   import { currentTheme, setTheme, watchSystem, type Theme } from './theme';
+  import { currentTimezone, setEffectiveTimezone } from './timezone';
   import {
     BUSY_LABEL,
     listSnapshot,
@@ -123,7 +124,7 @@
     } catch {}
   }
   const newStackDraft = (engine = defaultEngine, name = `stack-${Date.now().toString().slice(-4)}`): Stack =>
-    makeStackDraft(engine, hostOS, name);
+    makeStackDraft(engine, hostOS, name, currentTimezone() || 'UTC');
   let saving = false;
   let routeReady = false; // gate URL writes until the initial hash is restored
   // First-run setup wizard: shown until finished/skipped, or on #/setup.
@@ -719,6 +720,7 @@
       .then((a) => {
         daemonVersion = a?.version ?? '';
         hostOS = a?.os ?? '';
+        if (a?.timezone) setEffectiveTimezone(a.timezone);
       })
       .catch(() => {});
     loadAppIcons();

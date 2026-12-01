@@ -6,11 +6,24 @@ import (
 	"strings"
 )
 
-// osChecks are the Linux host's own: its firewall, which on Fedora Server
-// (firewalld) blocked fjord's page from the LAN with nothing saying why.
+// osChecks are the Linux host's own: timezone and its firewall, which on
+// Fedora Server (firewalld) blocked fjord's page from the LAN with nothing
+// saying why.
 func osChecks(cfg Config) []Check {
 	port := listenPort()
+	zone := hostZone("/usr/share/zoneinfo", cfg.TimeZone)
+	tzCmd := "ln -sf /usr/share/zoneinfo/" + zone + " /etc/localtime"
+	if _, err := exec.LookPath("timedatectl"); err == nil {
+		tzCmd = "timedatectl set-timezone " + zone
+	}
 	return []Check{{
+		ID: "timezone", Name: "host timezone", HostOnly: true,
+		Probe:    localtimeProbe("/etc/localtime"),
+		Commands: []string{tzCmd},
+		Action:   "Set the timezone to " + zone,
+		Why:      "Containers and scheduled tasks inherit the host timezone. Without /etc/localtime set, stacks and schedules fall back to UTC.",
+		Fix:      tzCmd,
+	}, {
 		ID: "dhcp-proxy", Name: "DHCP for LAN networks", Group: "networking", HostOnly: true, Optional: true,
 		Probe: func(ctx context.Context) (Status, string) {
 			out, _ := exec.CommandContext(ctx, "systemctl", "is-active", "netavark-dhcp-proxy.socket").Output()
