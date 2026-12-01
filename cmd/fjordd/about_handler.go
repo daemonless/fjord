@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/daemonless/fjord/pkg/doctor"
+	"github.com/daemonless/fjord/pkg/timezone"
 )
 
 // handleHealthz is an unauthenticated liveness probe for reverse proxies,
@@ -29,15 +30,17 @@ func (s *server) handleAbout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	host, _ := os.Hostname()
 	json.NewEncoder(w).Encode(map[string]any{
-		"version":   version,
-		"hostname":  strings.SplitN(host, ".", 2)[0], // short name: the browser tab reads "fjord - saturn"
-		"engine":    s.defaultEngine(),
-		"os":        runtime.GOOS,
-		"arch":      runtime.GOARCH, // OCI spelling (amd64, arm64); the store hides apps not built for it
-		"fjordRoot": s.fjordRoot,
-		"stacksDir": s.stacksDir,
-		"catalogs":  len(s.cat.Sources()), // refreshable sources; 0 = local seed only (or none)
-		"mode":      doctor.Mode(),        // "host" | "container": gates the file browser
-		"listen":    s.listenAddr,
+		"version":      version,
+		"hostname":     strings.SplitN(host, ".", 2)[0], // short name: the browser tab reads "fjord - saturn"
+		"engine":       s.defaultEngine(),
+		"os":           runtime.GOOS,
+		"arch":         runtime.GOARCH, // OCI spelling (amd64, arm64); the store hides apps not built for it
+		"fjordRoot":    s.fjordRoot,
+		"stacksDir":    s.stacksDir,
+		"catalogs":     len(s.cat.Sources()), // refreshable sources; 0 = local seed only (or none)
+		"mode":         doctor.Mode(),        // "host" | "container": gates the file browser
+		"listen":       s.listenAddr,
+		"timezone":     s.effectiveTimezone(),
+		"hostTimezone": timezone.DetectHost(),
 	})
 }

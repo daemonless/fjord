@@ -213,6 +213,9 @@ func (s *server) handleAdopt(w http.ResponseWriter, r *http.Request) {
 				if a, err := adoptSpec(u); err != nil {
 					c.Error = err.Error()
 				} else {
+					if a.Env == "TZ=UTC\n" {
+						a.Env = "TZ=" + s.effectiveTimezone() + "\n"
+					}
 					c.Service, c.Compose, c.Env, c.Notes = a.Service, a.Compose, a.Env, a.Notes
 					c.Director, c.Makejail, c.Template = a.Director, a.Makejail, a.Template
 				}
@@ -271,6 +274,9 @@ func (s *server) handleAdopt(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			http.Error(w, err.Error(), 409)
 			return
+		}
+		if a.Env == "TZ=UTC\n" {
+			a.Env = "TZ=" + s.effectiveTimezone() + "\n"
 		}
 		name := strings.TrimSpace(req.Name)
 		if name == "" {

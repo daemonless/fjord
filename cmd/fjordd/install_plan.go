@@ -140,6 +140,8 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 			} else {
 				values[v.Name] = off
 			}
+		case v.Name == "TZ" && (v.Default == "" || v.Default == "UTC" || v.Default == "Etc/UTC"):
+			values[v.Name] = s.effectiveTimezone()
 		default:
 			values[v.Name] = v.Default
 		}

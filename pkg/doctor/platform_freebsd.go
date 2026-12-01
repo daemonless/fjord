@@ -147,12 +147,12 @@ func platform(cfg Config) platformInfo {
 			Fix:   "pkg install -y rage-encryption\nappjail secrets init",
 		},
 		{
-			ID: "timezone", Name: "host timezone", Engine: "appjail", HostOnly: true,
+			ID: "timezone", Name: "host timezone", HostOnly: true,
 			Probe:    localtimeProbe("/etc/localtime"),
 			Install:  setZone(zone),
 			Commands: []string{"tzsetup " + zone},
 			Action:   "Set the timezone to " + zone,
-			Why:      "AppJail copies the host's /etc/localtime into every jail, and FreeBSD's VM images ship without one: every AppJail app then fails to start. For another zone, run `tzsetup` on its own and pick from its menu.",
+			Why:      "Containers, AppJail jails, and scheduled tasks inherit the host timezone. FreeBSD VM images ship without /etc/localtime, which leaves apps on UTC and stops AppJail from starting jails. For another zone, run `tzsetup` on its own or set one in Settings.",
 			// Never the bare tzsetup: its menu eats the rest of a pasted block.
 			Fix: "tzsetup " + zone,
 		},
@@ -1268,37 +1268,10 @@ func serviceCommands(service, rcvar string) []string {
 	return []string{"sysrc " + rcvar + "=YES", "service " + service + " onerestart"}
 }
 
-// hostZone is the zone the timezone check sets: the one asked for when this
-// host has it, else UTC. Only plain zone names pass, so nothing reaches
-// tzsetup as an option or a path outside zoneinfo.
-func hostZone(zoneinfo, want string) string {
-	if zoneName.MatchString(want) {
-		if fi, err := os.Stat(filepath.Join(zoneinfo, want)); err == nil && fi.Mode().IsRegular() {
-			return want
-		}
-	}
-	return "UTC"
-}
-
-var zoneName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$`)
-
 // setZone installs a zone by name, which skips tzsetup's menu.
 func setZone(zone string) func(context.Context, io.Writer) error {
 	return func(ctx context.Context, w io.Writer) error {
 		return runShown(ctx, w, nil, "tzsetup", zone)
-	}
-}
-
-// localtimeProbe: a dangling localtime symlink counts as none (os.Stat follows it).
-func localtimeProbe(path string) func(context.Context) (Status, string) {
-	return func(context.Context) (Status, string) {
-		if _, err := os.Stat(path); err != nil {
-			return Fail, "no timezone is set on this host -- AppJail cannot start any jail until one is"
-		}
-		if dst, err := os.Readlink(path); err == nil {
-			return OK, strings.TrimPrefix(dst, "/usr/share/zoneinfo/")
-		}
-		return OK, "set"
 	}
 }
 

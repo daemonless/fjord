@@ -353,7 +353,21 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	// a pre-existing dir is adopted, so migrating in place is just naming the
 	// stack to match. Identity stays the numeric id; this path never moves on a
 	// later rename.
-	res, err := m.Resolve(req.Values, slug, base)
+	resolveVals := req.Values
+	for _, v := range m.Variables {
+		if v.Name == "TZ" && (v.Default == "" || v.Default == "UTC" || v.Default == "Etc/UTC") {
+			if strings.TrimSpace(resolveVals["TZ"]) == "" {
+				cp := make(map[string]string, len(resolveVals)+1)
+				for k, val := range resolveVals {
+					cp[k] = val
+				}
+				cp["TZ"] = s.effectiveTimezone()
+				resolveVals = cp
+			}
+			break
+		}
+	}
+	res, err := m.Resolve(resolveVals, slug, base)
 	if err == nil && m.Names != nil {
 		// The address fjord is opened at, as this request saw it: the
 		// provider shows "Back to fjord" with it. The daemon has no better
@@ -729,7 +743,16 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		case netActionHost:
 			stackMode = composepkg.Host
 		}
-		env, err := writeAppjailBundle(st.Dir, id, b, res.Env, hostEnv, composeYAML, atts, svcModes, stackMode)
+		ajEnv := res.Env
+		if strings.TrimSpace(ajEnv["TZ"]) == "" {
+			cp := make(map[string]string, len(ajEnv)+1)
+			for k, val := range ajEnv {
+				cp[k] = val
+			}
+			cp["TZ"] = s.effectiveTimezone()
+			ajEnv = cp
+		}
+		env, err := writeAppjailBundle(st.Dir, id, b, ajEnv, hostEnv, composeYAML, atts, svcModes, stackMode)
 		if err != nil {
 			// Gone again, as above: a stack left with a compose and no bundle
 			// is listed with no engine and can never start.

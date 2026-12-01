@@ -10,6 +10,8 @@
   import { LOCALES, currentLocale, setLocale, type Locale } from './locale';
   import { FORMATS, currentDateFormat, setDateFormat, formatById, formatDate } from './dateFormat';
   import { currentTimeFormat, setTimeFormat, formatTime, type TimeFormat } from './timeFormat';
+  import { currentTimezone, dateParts, setEffectiveTimezone } from './timezone';
+  import TimezoneField from './TimezoneField.svelte';
   import Spinner from './Spinner.svelte';
   import EmptyState from './EmptyState.svelte';
   import DirPicker from './DirPicker.svelte';
@@ -58,7 +60,49 @@
   let loading = true;
   let error = '';
 
+  let tzConfigured = '';
+  let tzHost = '';
+  let tzEffective = currentTimezone();
+  let tzSaving = false;
+
+  async function loadTimezone() {
+    try {
+      const r = await fetch('/api/settings/timezone');
+      if (!r.ok) return;
+      const d = await r.json();
+      tzConfigured = d.timezone ?? '';
+      tzHost = d.host ?? '';
+      tzEffective = d.effective ?? '';
+      if (tzEffective) setEffectiveTimezone(tzEffective, tzConfigured);
+    } catch {}
+  }
+
+  async function saveTimezone(next: string) {
+    tzSaving = true;
+    try {
+      const r = await fetch('/api/settings/timezone', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timezone: next }),
+      });
+      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const d = await r.json();
+      tzConfigured = d.timezone ?? '';
+      tzHost = d.host ?? '';
+      tzEffective = d.effective ?? '';
+      setEffectiveTimezone(tzEffective, tzConfigured);
+      toast(tzConfigured ? `Timezone set to ${tzEffective}` : `Timezone set to automatic (${tzEffective})`, { kind: 'success' });
+      if (au) loadAuto();
+      if (rpSettings) loadRestorePointSettings();
+    } catch (e: any) {
+      toast(e?.message || 'Could not save timezone', { kind: 'error' });
+    } finally {
+      tzSaving = false;
+    }
+  }
+
   onMount(async () => {
+    loadTimezone();
     try {
       const res = await fetch('/api/about');
       if (!res.ok) throw new Error(await res.text());
@@ -132,7 +176,10 @@
   };
   const now = new Date();
   const isoCount = FORMATS.filter((f) => f.iso).length;
-  const todayIn = (format: string) => formatDate(now.getFullYear(), now.getMonth() + 1, now.getDate(), format, locale);
+  const todayIn = (format: string, tz = tzEffective) => {
+    const p = dateParts(now, tz);
+    return formatDate(p.year, p.month, p.day, format, locale);
+  };
   let activeTab: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account' = tab;
   $: activeTab = tab;
   function selectTab(t: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account') {
@@ -1035,9 +1082,24 @@
             </div>
             <p class="mt-1.5 text-xs text-fjord-fg-dim" data-time-format-note>
               {timeFormat === 'iso'
-                ? `${todayIn(chosenFormat.format)}T${formatTime(sampleTime, 'iso')}`
-                : `${todayIn(chosenFormat.format)} ${formatTime(sampleTime, timeFormat)}`}
+                ? `${todayIn(chosenFormat.format, tzEffective)}T${formatTime(sampleTime, 'iso', false, tzEffective)}`
+                : `${todayIn(chosenFormat.format, tzEffective)} ${formatTime(sampleTime, timeFormat, false, tzEffective)}`}
             </p>
+          </div>
+        </div>
+        <div class="flex items-center gap-4 px-4 py-3">
+          <label for="fjord-timezone" class="w-40 shrink-0 text-sm text-fjord-fg-muted">Timezone</label>
+          <div class="min-w-0 flex-1 max-w-md flex items-center gap-2" data-timezone-setting>
+            <TimezoneField
+              id="fjord-timezone"
+              allowAuto
+              hostZone={tzHost}
+              value={tzConfigured}
+              on:change={(e) => saveTimezone(e.detail)}
+            />
+            {#if tzSaving}
+              <Spinner size={14} />
+            {/if}
           </div>
         </div>
       </div>
@@ -1477,7 +1539,7 @@
     {/if}
 
     {#if activeTab === 'maintenance'}
-      {#key `${dateFormat}:${timeFormat}`}
+      {#key `${dateFormat}:${timeFormat}:${tzEffective}`}
       <div class="max-w-2xl flex flex-col gap-6" data-updates-settings>
         {#if noticeGroups.length > 0}
           <div data-maintenance-notices class="rounded-xl border border-fjord-danger/30 bg-fjord-danger/10 px-4 py-3 text-sm text-fjord-fg-body space-y-2.5">

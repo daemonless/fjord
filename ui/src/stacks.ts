@@ -180,13 +180,14 @@ export function newStackDirector(name: string): string {
   return `options:\n  - virtualnet: ':<random> default'\n  - nat:\nservices:\n  app:\n    name: ${name.replace(/[^A-Za-z0-9_]/g, '_')}_app\n    oci:\n      environment:\n        - TZ: !ENV '\${TZ}'\n`;
 }
 
-export function newStackDraft(engine = 'podman', hostOS = '', name = `stack-${Date.now().toString().slice(-4)}`): Stack {
+export function newStackDraft(engine = 'podman', hostOS = '', name = `stack-${Date.now().toString().slice(-4)}`, tz = 'UTC'): Stack {
+  const zone = tz || 'UTC';
   return engine === 'appjail'
     ? {
         name,
         dir: '',
         compose: '',
-        env: `DIRECTOR_PROJECT=${name}\nTZ=UTC\n`,
+        env: `DIRECTOR_PROJECT=${name}\nTZ=${zone}\n`,
         director: newStackDirector(name),
         makejail: NEW_STACK_MAKEJAIL,
         engine,
@@ -195,7 +196,7 @@ export function newStackDraft(engine = 'podman', hostOS = '', name = `stack-${Da
         name,
         dir: '',
         compose: newStackCompose(hostOS),
-        env: 'TZ=UTC\n',
+        env: `TZ=${zone}\n`,
         engine,
       };
 }
@@ -204,9 +205,9 @@ export function newStackDraft(engine = 'podman', hostOS = '', name = `stack-${Da
 // engines' files are different formats (compose vs director + Makejail), so
 // nothing carries over -- which was silent, and took every edit with it. An
 // edited draft asks first; an untouched one just switches.
-export function isDraftEdited(stack: Stack | null, defaultEngine = 'podman', hostOS = ''): boolean {
+export function isDraftEdited(stack: Stack | null, defaultEngine = 'podman', hostOS = '', tz = 'UTC'): boolean {
   if (!stack) return false;
-  const starter = newStackDraft(stack.engine ?? defaultEngine, hostOS, stack.name);
+  const starter = newStackDraft(stack.engine ?? defaultEngine, hostOS, stack.name, tz);
   return (['compose', 'env', 'director', 'makejail'] as const).some((k) => (stack[k] ?? '') !== (starter[k] ?? ''));
 }
 

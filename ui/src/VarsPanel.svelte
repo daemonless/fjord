@@ -7,6 +7,8 @@
   import { isTrueFalse } from './typedVars';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
+  import TimezoneField from './TimezoneField.svelte';
+  import { isTimezoneVar } from './timezone';
 
   export let text = ''; // the compose or director file
   export let env = ''; // the .env's text
@@ -81,16 +83,28 @@
             />
           {/if}
         </span>
-        <input
-          bind:this={rows[v.name]}
-          type={isSecret(v.name) ? 'password' : 'text'}
-          value={v.state === 'default' ? '' : v.value}
-          placeholder={v.state === 'default' ? v.value : v.state === 'unset' ? 'not set' : ''}
-          on:input={(e) => dispatch('set', { name: v.name, value: e.currentTarget.value })}
-          class="mt-0.5 w-full bg-fjord-inset border rounded-md px-2 py-1 font-mono text-xs text-fjord-fg-body {v.state === 'unset'
-            ? 'border-fjord-warning/60'
-            : 'border-fjord-border'}"
-        />
+        {#if !isSecret(v.name) && isTimezoneVar(v.name)}
+          <TimezoneField
+            compact
+            bind:inputEl={rows[v.name]}
+            value={v.state === 'default' ? '' : v.value}
+            placeholder={v.state === 'default' ? v.value : v.state === 'unset' ? 'not set' : ''}
+            invalid={v.state === 'unset'}
+            on:input={(e) => dispatch('set', { name: v.name, value: e.detail })}
+            on:change={(e) => dispatch('set', { name: v.name, value: e.detail })}
+          />
+        {:else}
+          <input
+            bind:this={rows[v.name]}
+            type={isSecret(v.name) ? 'password' : 'text'}
+            value={v.state === 'default' ? '' : v.value}
+            placeholder={v.state === 'default' ? v.value : v.state === 'unset' ? 'not set' : ''}
+            on:input={(e) => dispatch('set', { name: v.name, value: e.currentTarget.value })}
+            class="mt-0.5 w-full bg-fjord-inset border rounded-md px-2 py-1 font-mono text-xs text-fjord-fg-body {v.state === 'unset'
+              ? 'border-fjord-warning/60'
+              : 'border-fjord-border'}"
+          />
+        {/if}
       </label>
     {/each}
   </div>

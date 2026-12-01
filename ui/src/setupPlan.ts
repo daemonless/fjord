@@ -1,6 +1,7 @@
 // What the setup page asks of the operator, from the doctor's checks for the
 // engines they picked: what fjord installs, what they must do by hand, and
 // what is already fine.
+import { configuredTimezone } from './timezone';
 
 export type Check = {
   id: string;
@@ -58,9 +59,11 @@ export function stepOrder(c: Check, engineNames: string[]): number {
   return e * 100 + (c.optional ? 10 : 0) + kind;
 }
 
-// The zone the browser runs in: the timezone check offers to set the host to
-// it. "" when the browser won't say; the daemon then falls back to UTC.
+// The zone the setup check offers for the host: the operator's configured
+// timezone if set, else the browser's zone. "" when neither is available.
 export function browserZone(): string {
+  const configured = configuredTimezone();
+  if (configured) return configured;
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
   } catch {

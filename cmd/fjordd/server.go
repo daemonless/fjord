@@ -247,6 +247,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/settings/restart", s.handleRestartSettings)
 	mux.HandleFunc("/api/settings/network", s.handleDefaultNetwork)
 	mux.HandleFunc("/api/settings/catalog-refresh", s.handleCatalogRefreshSettings)
+	mux.HandleFunc("/api/settings/timezone", s.handleTimezoneSettings)
 	mux.HandleFunc("/api/autoupdate", s.handleAutoUpdate)
 	mux.HandleFunc("/api/autoupdate/run", s.handleAutoUpdate)
 	mux.HandleFunc("/api/autoupdate/resume", s.handleAutoUpdate)

@@ -21,6 +21,8 @@
   import { sizeWords, sizeNote, humanBytes, type SizeAnswer } from './installSize';
   import { keptFor, isOlderVersion, type Leftover } from './keptData';
   import { isoDate } from './when';
+  import TimezoneField from './TimezoneField.svelte';
+  import { isTimezoneVar } from './timezone';
   import { DEFAULT_RETRIES } from './restartPolicy';
   import {
     boolChecked,
@@ -1453,14 +1455,25 @@
                     </div>
                   {/if}
                 {/if}
-                <input
-                  id={v.name}
-                  type="text"
-                  bind:value={formData[v.name]}
-                  on:input={() => touched.add(v.name)}
-                  placeholder={madeUp(v) ? 'made up at install — or type your own' : given(v) ? (v.optional !== true ? 'required' : '') : v.default || (v.optional !== true ? 'required' : '')}
-                  class="w-full bg-fjord-inset border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent transition-colors {(v.optional !== true && !madeUp(v) && isEmpty(v)) || (v.type === 'public_url' && publicUrlProblem(formData[v.name] ?? '', needsDomain(v))) ? 'border-fjord-danger/60' : 'border-fjord-border'}"
-                />
+                {#if isTimezoneVar(v.name, v.type)}
+                  <TimezoneField
+                    id={v.name}
+                    bind:value={formData[v.name]}
+                    placeholder={v.default || 'UTC'}
+                    invalid={v.optional !== true && isEmpty(v)}
+                    on:input={() => touched.add(v.name)}
+                    on:change={() => touched.add(v.name)}
+                  />
+                {:else}
+                  <input
+                    id={v.name}
+                    type="text"
+                    bind:value={formData[v.name]}
+                    on:input={() => touched.add(v.name)}
+                    placeholder={madeUp(v) ? 'made up at install — or type your own' : given(v) ? (v.optional !== true ? 'required' : '') : v.default || (v.optional !== true ? 'required' : '')}
+                    class="w-full bg-fjord-inset border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent transition-colors {(v.optional !== true && !madeUp(v) && isEmpty(v)) || (v.type === 'public_url' && publicUrlProblem(formData[v.name] ?? '', needsDomain(v))) ? 'border-fjord-danger/60' : 'border-fjord-border'}"
+                  />
+                {/if}
                 {#if v.type === 'public_url' && publicUrlProblem(formData[v.name] ?? '', needsDomain(v))}
                   <div class="text-xs text-fjord-danger">{publicUrlProblem(formData[v.name] ?? '', needsDomain(v))}</div>
                 {/if}

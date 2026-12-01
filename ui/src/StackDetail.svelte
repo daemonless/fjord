@@ -31,6 +31,7 @@
   import { parseEnv, missingVars, unusedVars, setEnvVar, isSecret, usedVars } from './composeVars';
   import { serviceLinks } from './serviceLinks';
   import VarsPanel from './VarsPanel.svelte';
+  import { currentTimezone } from './timezone';
   import {
     BUSY_LABEL,
     currentImage,
@@ -133,7 +134,7 @@
   // edited draft asks first; an untouched one just switches.
   let engineSwitch = ''; // the engine a confirm is pending for
   function draftEdited(): boolean {
-    return isDraftEdited(stack, defaultEngine, hostOS);
+    return isDraftEdited(stack, defaultEngine, hostOS, currentTimezone() || 'UTC');
   }
   function setDraftEngine(engine: string, confirmed = false) {
     if (!stack || !isDraft || engine === (stack.engine ?? defaultEngine)) return;
@@ -142,7 +143,7 @@
       return;
     }
     engineSwitch = '';
-    stack = makeStackDraft(engine, hostOS, stack.name);
+    stack = makeStackDraft(engine, hostOS, stack.name, currentTimezone() || 'UTC');
     activeTab = 'compose';
   }
   $: if (!isDraft) engineSwitch = '';
