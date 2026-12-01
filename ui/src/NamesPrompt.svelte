@@ -3,7 +3,7 @@
   // do: finish its setup, or give the apps already installed their names.
   // The dashboard carries none of this; the row's link column says
   // "Finish setup" until the provider is ready, and nothing after.
-  import { names, setupUrl, providerSettingsUrl, unnamed, addNames, removeName, freeLabels, skippedNames, skipNames } from './names';
+  import { names, canFinishSetup, setupUrl, providerSettingsUrl, unnamed, addNames, removeName, freeLabels, skippedNames, skipNames } from './names';
   import { toast } from './toast';
   import Spinner from './Spinner.svelte';
   import Icon from './Icon.svelte';
@@ -79,7 +79,7 @@
     <Icon name="alert" size={14} class="shrink-0 text-fjord-warning" />
     <span class="flex-1 min-w-0 text-fjord-fg-secondary">fjord can't reach it right now: {$names.error}. Names you have still work; fjord keeps trying.</span>
   </div>
-{:else if mine && !$names.ready && $names.setupToken}
+{:else if mine && canFinishSetup($names)}
   <div class="flex items-center gap-3 rounded-lg border border-fjord-border bg-fjord-card px-4 py-2.5 text-sm" role="status">
     <Icon name="globe" size={14} class="shrink-0 text-fjord-accent" />
     <span class="flex-1 min-w-0 text-fjord-fg-secondary">Finish setting it up and your apps get names like <span class="font-mono text-fjord-fg">radarr.apps.lan</span>. The link opens its setup verified; you pick a password and the ending.</span>

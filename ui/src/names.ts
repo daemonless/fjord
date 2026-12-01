@@ -212,6 +212,13 @@ export function opensByName(stack: NamedStack | null, p: NamesState, by: OpenBy)
   return by === 'name' && (stackNames(stack, p).length > 0 || providerUrl(stack, p, by) !== '');
 }
 
+/** True once the provider is answering and still waiting for first-run setup.
+ *  setupToken is also set while the container is still starting (so Open
+ *  carries it), paired with error until its status endpoint answers. */
+export function canFinishSetup(p: NamesState): boolean {
+  return !p.ready && !!p.setupToken && !p.error;
+}
+
 /** The provider's setup page, signed in with the token fjord made. */
 export function setupUrl(p: NamesState, stacks: (AppUrlStack & { name: string })[]): string {
   const s = stacks.find((x) => x.name === p.provider) || null;

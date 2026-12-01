@@ -7,7 +7,7 @@
   import EmptyState from './EmptyState.svelte';
   import Spinner from './Spinner.svelte';
   import { expandVars } from './expand';
-  import { names, openBy, deviceTrust, openUrl, opensByName, setupUrl } from './names';
+  import { names, openBy, deviceTrust, openUrl, opensByName, canFinishSetup, setupUrl } from './names';
   import TrustMark from './TrustMark.svelte';
   import { serviceLinks } from './serviceLinks';
   import { restartShort, restartTitle, restartWorthShowing, type StackRestart } from './restartPolicy';
@@ -473,7 +473,7 @@
 
               <div class="flex items-center justify-between gap-2 text-xs min-h-[20px]">
                 <div class="min-w-0 flex items-center gap-1.5">
-                  {#if s.name === $names.provider && !$names.ready && $names.setupToken}
+                  {#if s.name === $names.provider && canFinishSetup($names)}
                     <a
                       href={setupUrl($names, stacks)}
                       target="_blank"
@@ -673,7 +673,7 @@
                  row says Finish setup until it is ready -->
             <!-- Wide enough for a name like spike-web.apps.lan with its shield. -->
             <div class="w-52 shrink-0 flex items-center gap-1.5">
-              {#if s.name === $names.provider && !$names.ready && $names.setupToken}
+              {#if s.name === $names.provider && canFinishSetup($names)}
                 <a
                   href={setupUrl($names, stacks)}
                   target="_blank"
