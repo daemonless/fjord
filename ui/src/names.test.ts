@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { openUrl, nameTargets, nameLabel, unnamed, trustPage, opensByName, freeName, freeLabels, nameOwner, hasWebPort, type NamesState } from './names';
+import { openUrl, canFinishSetup, nameTargets, nameLabel, unnamed, trustPage, opensByName, freeName, freeLabels, nameOwner, hasWebPort, type NamesState } from './names';
 
 // serviceLinks and appUrl fall back to the page's host.
 vi.stubGlobal('location', { hostname: '192.168.4.103' });
@@ -44,6 +44,11 @@ describe('openUrl', () => {
     expect(openUrl(proxy, p, 'address')).toBe('https://192.168.4.103:8443');
     expect(opensByName(proxy, p, 'name')).toBe(true);
     expect(openUrl(proxy, ready, 'name')).toBe('https://192.168.4.103:8443');
+  });
+  it('waits until the provider answers before offering Finish setup', () => {
+    expect(canFinishSetup({ ready: false, provider: 'reverse-proxy', setupToken: 'T0K', error: 'dial tcp: connection refused' })).toBe(false);
+    expect(canFinishSetup({ ready: false, provider: 'reverse-proxy', setupToken: 'T0K' })).toBe(true);
+    expect(canFinishSetup({ ...ready, setupToken: 'T0K' })).toBe(false);
   });
   it('says when Open goes by name, for the trust mark', () => {
     expect(opensByName(radarr, ready, 'name')).toBe(true);
