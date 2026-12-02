@@ -1,6 +1,6 @@
 # fjord
 
-A web UI for running compose stacks on FreeBSD (and Linux) — app store,
+A web UI for running compose stacks on FreeBSD (and Linux): app store,
 stack lifecycle, storage, updates, and host diagnostics, in one static Go
 binary with an embedded UI.
 
@@ -14,29 +14,37 @@ format carries nothing vendor-specific.
 > keep it on a trusted LAN, or put a reverse proxy with HTTPS in front.
 > Never forward port 3567 to the internet.
 
-## What's new in 0.4
+## What's new in 0.5
 
-- **Linux.** fjord runs on Fedora and Debian (and Ubuntu) with rootful
-  podman. Each release has a .deb and an .rpm that start fjord and say where
-  to open it; LAN networks work there too, and Setup checks the firewall
-  and SELinux.
-- **Sign in.** fjord has an account. The first visit asks for a setup code
-  printed on the host; `fjordd passwd` resets the password.
-- **Names and HTTPS for your apps.** With the reverse proxy from the store,
-  apps get names like `radarr.apps.lan` over HTTPS, given from the page.
-  A second fjord joins the same proxy by pasting one link.
-- **A Linux app store.** 183 apps, each installed and checked on Linux
-  before it is offered.
-- **AppJail:** roll back, pin or change one service's version.
-- Apply recreates only what changed; a restart policy per stack; the
-  sidebar is a drawer on phones. The full list is in
+- **Per-app ZFS datasets and restore points.** New installs on ZFS get their
+  own child dataset, and existing plain-folder apps migrate one at a time or
+  in bulk from **Settings > Storage**. Save manual restore points with notes,
+  schedule daily snapshots with retention, mark snapshots **Keep forever**,
+  restore app-only or app-and-data, and preserve current data as a kept copy.
+- **Automatic updates with snapshot rollback.** Opt in per stack or in bulk
+  to update in a maintenance window; on ZFS-backed stacks, fjord saves a
+  pre-update restore point and rolls back automatically if the updated stack
+  fails its health watch.
+- **Tabbed System page and History.** **System** splits into instant-loading
+  **Checks**, **Cleanup**, and **History** tabs, paired with per-stack
+  **History** tabs carrying secret-redacted failure log excerpts and counted
+  unattended failure notices.
+- **Safe network editing and FreeBSD `netavark` switching.** Edit existing
+  networks safely with pinned-IP protection and expandable attached-apps
+  lists, and switch Podman between CNI and `netavark` both ways on FreeBSD
+  from **System**.
+- **Display, timezone, and host polish.** Configure date/time formats and
+  auto-detected or IANA timezones in **Settings**, lead stack pages with
+  **Open**, switch FreeBSD UFS hosts to Podman `vfs` in one click, and run
+  across FreeBSD (Podman and AppJail) and Linux (rootful Podman) with
+  built-in sign-in and local HTTPS names. The full list is in
   [CHANGELOG.md](CHANGELOG.md).
 
 ## Install a release (FreeBSD host)
 
 ```sh
 pkg install podman sysutils/podman-compose conmon ocijail
-V=0.4.5   # or a pre-release: https://github.com/daemonless/fjord/releases
+V=0.5.0   # or a pre-release: https://github.com/daemonless/fjord/releases
 fetch -o /usr/local/sbin/fjordd https://github.com/daemonless/fjord/releases/download/v$V/fjordd-freebsd-$(uname -m)
 fetch -o /usr/local/etc/rc.d/fjordd https://github.com/daemonless/fjord/releases/download/v$V/fjordd.rc
 chmod 755 /usr/local/sbin/fjordd /usr/local/etc/rc.d/fjordd
@@ -54,11 +62,6 @@ LAN networks (a container with its own address) need the
 [cni-epair](https://github.com/daemonless/cni-epair) plugin; the **System**
 page says how to install it.
 
-AppJail stacks need appjail 5.5 or newer, and containers finding each other
-by name needs `cni-dnsname`. Until the 2026Q4 quarterly packages are built,
-both come from the `latest` package set
-(`/usr/local/etc/pkg/repos/FreeBSD.conf`: `url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest"`).
-
 ## Install a release (Linux host)
 
 fjord runs on Linux with rootful podman (Fedora, Debian, Ubuntu). Each
@@ -66,7 +69,7 @@ release has a package for both, which pulls in podman and podman-compose,
 starts podman's API socket and fjord, and says where to open it:
 
 ```sh
-V=0.4.5 A=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+V=0.5.0 A=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 # Fedora
 dnf install -y https://github.com/daemonless/fjord/releases/download/v$V/fjord-$V-linux-$A.rpm
 # Debian/Ubuntu
@@ -89,7 +92,7 @@ curl -fsSL https://github.com/daemonless/fjord/releases/latest/download/install-
 Or by hand:
 
 ```sh
-V=0.4.5
+V=0.5.0
 curl -fsSLo /usr/local/sbin/fjordd https://github.com/daemonless/fjord/releases/download/v$V/fjordd-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 curl -fsSLo /etc/systemd/system/fjordd.service https://github.com/daemonless/fjord/releases/download/v$V/fjordd.service
 chmod 755 /usr/local/sbin/fjordd
@@ -141,18 +144,18 @@ service fjordd start
 
 Open `http://<host>:3567` and set up the account with the code in
 `/var/db/fjord/setup-code`. The **System** page runs host-readiness checks
-(missing tools, dead podman socket, pf rules) with copyable fixes — start
+(missing tools, dead podman socket, pf rules) with copyable fixes. Start
 there if anything misbehaves.
 
 ## Key Features
 
-- **Native Jail Containment** — Zero Linux VM overhead. Workloads run directly on the FreeBSD kernel with native ZFS dataset performance, resource limits, and network isolation.
-- **Dual Engine Backends** — Run Podman (with `ocijail`) and native FreeBSD jails managed by `appjail-director` side by side on the same host, selectable per stack at deploy time.
-- **Filesystem-First Ground Truth** — No opaque databases. Every stack is a plain directory containing standard `compose.yaml` and `.env`. The web UI and CLI tools (`podman-compose`, `appjail-director`) stay synchronized without private lock files.
-- **Adopt What's Already Running** — Containers and jails started by hand or by a playbook become stacks in one click: fjord turns a podman container's original run command into `compose.yaml`, or reads an appjail jail back into a director bundle, and replaces it in place, keeping the image, mounts, network address and name. The setup wizard offers it on first run; "Adopt & replace all" converts a whole host.
-- **Automated Host Diagnostics** — Built-in pre-flight checks inspect the Libpod API socket, Packet Filter redirection anchors (`cni-rdr` / `appjail-nat`), container init tools, and port conflicts before deployment.
-- **Structured Storage & Folder Sets** — Clean architectural separation between internal application state and persistent user data pools (local ZFS datasets, NFS exports, or SMB shares) mapped with reusable Folder Sets.
-- **Single Self-Contained Binary** — Written in Go with an embedded Svelte SPA frontend. Zero background Python runtimes, Node daemons, or database dependencies.
+- **Native Jail Containment**: Zero Linux VM overhead. Workloads run directly on the FreeBSD kernel with native ZFS dataset performance, resource limits, and network isolation.
+- **Dual Engine Backends**: Run Podman (with `ocijail`) and native FreeBSD jails managed by `appjail-director` side by side on the same host, selectable per stack at deploy time.
+- **Filesystem-First Ground Truth**: No opaque databases. Every stack is a plain directory containing standard `compose.yaml` and `.env`. The web UI and CLI tools (`podman-compose`, `appjail-director`) stay synchronized without private lock files.
+- **Adopt What's Already Running**: Containers and jails started by hand or by a playbook become stacks in one click: fjord turns a podman container's original run command into `compose.yaml`, or reads an appjail jail back into a director bundle, and replaces it in place, keeping the image, mounts, network address and name. The setup wizard offers it on first run; "Adopt & replace all" converts a whole host.
+- **Automated Host Diagnostics**: Built-in pre-flight checks inspect the Libpod API socket, Packet Filter redirection anchors (`cni-rdr` / `appjail-nat`), container init tools, and port conflicts before deployment.
+- **Structured Storage & Folder Sets**: Clean architectural separation between internal application state (with per-app ZFS datasets and restore points) and persistent user data pools (local ZFS datasets, NFS exports, or SMB shares) mapped with reusable Folder Sets.
+- **Single Self-Contained Binary**: Written in Go with an embedded Svelte SPA frontend. Zero background Python runtimes, Node daemons, or database dependencies.
 
 ## Signing in
 
@@ -195,15 +198,16 @@ Environment variables (via `fjordd_env` in rc.conf):
 | `FJORD_TRUSTED_PROXY` | *(unset)* | reverse proxy addresses or ranges, comma-separated: their `X-Forwarded-For` / `X-Forwarded-Proto` are believed |
 | `FJORD_AUTH` | `password` | `none` turns sign-in off; refused unless `FJORD_LISTEN` is loopback or `FJORD_TRUSTED_PROXY` is set |
 
-Everything else — App data locations, folder sets, catalogs, engines,
-plugins — lives in Settings and is persisted in `<fjord root>/settings.json`.
+Everything else (App data locations, folder sets, catalogs, engines,
+plugins, and display/timezone preferences) lives in Settings and is persisted
+in `<fjord root>/settings.json`.
 
 ## Notes and limitations
 
 - Bridge-network port publishing on FreeBSD needs pf with podman's rdr
   anchors (`/usr/local/etc/containers/pf.conf.sample`); the setup wizard
   and the System page add them to `/etc/pf.conf` for you.
-- Stacks are plain `compose.yaml` + `.env` on disk — fjord's state lives
+- Stacks are plain `compose.yaml` + `.env` on disk. fjord's state lives
   beside them in `state.json`, and nothing stops you editing by hand.
 - Host-network stacks can declare their web endpoint for the ↗ Open link:
   ```yaml
@@ -225,7 +229,7 @@ plugins — lives in Settings and is persisted in `<fjord root>/settings.json`.
 ## Contributing
 
 Go code is `gofmt`-clean and `go vet`/`go test ./...` pass; the UI is
-Svelte 5 (legacy syntax) built with Vite — `npm run check` for types.
+Svelte 5 (legacy syntax) built with Vite, with `npm run check` for types.
 `scripts/e2e.sh <host>` runs the end-to-end suite against a live fjordd on a
 disposable host and checks it left nothing behind. See
 `DESIGN.md` for the architecture and the releases page for what shipped.
