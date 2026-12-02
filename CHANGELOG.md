@@ -3,7 +3,7 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
-## 0.5.0 — 2026-11-30
+## 0.5.0 — 2026-12-02
 
 Per-app ZFS datasets and restore points, automatic updates with snapshot
 rollback, safe network editing, a tabbed System page with full action
@@ -92,9 +92,13 @@ history, and two-way Podman netavark switching on FreeBSD.
   center, derive default public URLs from the stack name, and reseed
   default app folder paths when the App data location changes or when
   reinstalling. (#327, #332, #350, #358)
-- **Date and time format preferences.** Choose ISO 8601 or regional date
-  formats and 24-hour, 12-hour, or ISO 8601 time formatting in
-  **Settings**. (#323, #330, #335)
+- **Date, time, and timezone preferences.** Choose ISO 8601 or regional
+  date formats and 24-hour, 12-hour, or ISO 8601 time formatting in
+  **Settings**. Auto-detect the host timezone with an optional override in
+  **Settings**, seed stack `TZ` values on install, draft, and adopt, run
+  schedules and format timestamps in that timezone, pick timezones from a
+  searchable IANA combobox, and check host timezone configuration on both
+  FreeBSD and Linux. (#323, #330, #335, #370)
 - **Generated `base64` secrets.** Manifests can set `format: base64` on
   generated secret variables for apps that require 32-byte base64 keys
   instead of hex. (#340)
@@ -103,6 +107,11 @@ history, and two-way Podman netavark switching on FreeBSD.
 
 ### Fixes & hardening
 
+- Pin addresses and register install names as soon as the stay-up check
+  starts (refreshing **Open** immediately via SSE), wait for a newly
+  installed names provider to answer before showing **Finish setup**, and
+  add the missing history icon on Setup's restore points step. (#369,
+  #371, #372)
 - Validate ZFS dataset names and snapshot notes strictly and redact secret
   values before storing History messages and failed log excerpts. (#352,
   #364)
