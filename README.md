@@ -180,6 +180,8 @@ fjord has one account: a user name and a password.
   proxy): `FJORD_AUTH=none` turns fjord's sign-in off, but only when
   nothing else can reach it -- fjordd listens on loopback only, or
   `FJORD_TRUSTED_PROXY` names the proxy and everything else is refused.
+- See [SECURITY.md](SECURITY.md) for the full threat model, session/CSRF/WebSocket
+  protections, HTTPS deployment setups, and vulnerability reporting.
 
 ## Configuration
 
