@@ -236,20 +236,35 @@ var (
 )
 
 func redactURLCreds(line string) string {
-	return urlCredRe.ReplaceAllStringFunc(line, func(m string) string {
-		sub := urlCredRe.FindStringSubmatch(m)
-		if len(sub) != 3 {
-			return m
+	matches := urlCredRe.FindAllStringSubmatchIndex(line, -1)
+	if len(matches) == 0 {
+		return line
+	}
+	var b strings.Builder
+	last := 0
+	for _, idx := range matches {
+		scheme := line[idx[2]:idx[3]]
+		userinfo := line[idx[4]:idx[5]]
+		after := line[idx[1]:]
+		if !strings.Contains(userinfo, ":") && (strings.HasPrefix(after, "sha256:") || strings.HasPrefix(after, "sha512:")) {
+			continue
 		}
-		scheme, userinfo := sub[1], sub[2]
+		rep := scheme + "[redacted]@"
 		if user, pass, ok := strings.Cut(userinfo, ":"); ok {
 			if pass == "" {
-				return m
+				continue
 			}
-			return scheme + user + ":[redacted]@"
+			rep = scheme + user + ":[redacted]@"
 		}
-		return scheme + "[redacted]@"
-	})
+		b.WriteString(line[last:idx[0]])
+		b.WriteString(rep)
+		last = idx[1]
+	}
+	if last == 0 {
+		return line
+	}
+	b.WriteString(line[last:])
+	return b.String()
 }
 
 // RedactLine scrubs inline URL credentials, Authorization headers, and

@@ -174,7 +174,7 @@ func (b *Backend) bringUp(ctx context.Context, pw *io.PipeWriter, s *stack.Stack
 	if b.explainNoDHCP(ctx, pw, seen.String()) {
 		return // `podman start` would fail the same way
 	}
-	if err != nil && mode != recreateNone {
+	if err != nil && mode == recreateAll {
 		fmt.Fprintf(pw, "\n[error] recreate failed, the stack still runs its previous image: %s\n", commandError(seen.String(), err))
 		return
 	}

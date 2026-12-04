@@ -159,7 +159,8 @@ func TestHealthRecoveryPinsUpdateSnapshotOncePerEpisode(t *testing.T) {
 	stubZFSSafetyHooks(t)
 	srv, _ := newRecoveryTestServer(t)
 
-	const preSnap = "zroot/containers/radarr@fjord-update-1795774600"
+	now := time.Now()
+	preSnap := fmt.Sprintf("zroot/containers/radarr@fjord-update-%d", now.Add(-time.Hour).Unix())
 	if err := srv.manager.UpdateState("radarr", func(st *stack.State) *stack.State {
 		st.Dataset = "zroot/containers/radarr"
 		st.UpdateSnapshot = preSnap
@@ -182,7 +183,6 @@ func TestHealthRecoveryPinsUpdateSnapshotOncePerEpisode(t *testing.T) {
 			Detail: "the app keeps crashing: database migration failed",
 		}},
 	}
-	now := time.Now()
 	srv.observeStackHealth(full, crashed, now)
 	srv.observeStackHealth(full, crashed, now.Add(30*time.Second))
 
@@ -313,5 +313,92 @@ func TestStackRestoreAppOnlyRejectsNonUpdateSnapshot(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("mode=app on %s: got %d, want 400", snap, rec.Code)
 		}
+	}
+}
+
+func TestSnapshotBeforeUpdateOffClearsStaleUpdateSnapshot(t *testing.T) {
+	stubZFSSafetyHooks(t)
+	root := t.TempDir()
+	s := &server{
+		manager:   stack.NewManager(root + "/stacks"),
+		fjordRoot: root,
+		rpSched:   newRPScheduleState(root),
+	}
+	if err := s.manager.Save(&stack.Stack{
+		Name:    "app",
+		Compose: "services:\n  web:\n    image: ghcr.io/example/app:1.0\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.manager.UpdateState("app", func(*stack.State) *stack.State {
+		return &stack.State{
+			SchemaVersion:      1,
+			DesiredState:       "running",
+			Engine:             "podman",
+			Dataset:            "zroot/containers/app",
+			RestorePointPolicy: rpPolicyOff,
+			UpdateSnapshot:     "zroot/containers/app@fjord-update-1795774600",
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.manager.Get("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := s.snapshotBeforeUpdate(context.Background(), st); err != nil || msg != "" {
+		t.Fatalf("snapshotBeforeUpdate = (%q, %v), want empty/nil", msg, err)
+	}
+	if st.State.UpdateSnapshot != "" {
+		t.Fatalf("in-memory UpdateSnapshot = %q, want empty", st.State.UpdateSnapshot)
+	}
+	persisted, err := s.manager.LoadState("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.UpdateSnapshot != "" {
+		t.Fatalf("persisted UpdateSnapshot = %q, want empty", persisted.UpdateSnapshot)
+	}
+}
+
+func TestHealthRecoveryIgnoresWeekOldUpdateSnapshot(t *testing.T) {
+	stubZFSSafetyHooks(t)
+	srv, _ := newRecoveryTestServer(t)
+
+	now := time.Now()
+	staleSnap := fmt.Sprintf("zroot/containers/radarr@fjord-update-%d", now.Add(-7*24*time.Hour).Unix())
+	if err := srv.manager.UpdateState("radarr", func(st *stack.State) *stack.State {
+		st.Dataset = "zroot/containers/radarr"
+		st.UpdateSnapshot = staleSnap
+		return st
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var pinned []string
+	setSnapshotKeepFn = func(_ context.Context, ds, snap, stackName string, keep bool) error {
+		pinned = append(pinned, fmt.Sprintf("%s|%s|%s|%v", ds, snap, stackName, keep))
+		return nil
+	}
+
+	full, _ := srv.manager.Get("radarr")
+	crashed := engine.StackStatus{
+		State: "partial",
+		Containers: []engine.ContainerStatus{{
+			Name: "radarr_1", Service: "radarr", State: "crashed",
+			Detail: "the app keeps crashing: database migration failed",
+		}},
+	}
+	srv.observeStackHealth(full, crashed, now)
+	srv.observeStackHealth(full, crashed, now.Add(30*time.Second))
+
+	if len(pinned) != 0 {
+		t.Fatalf("week-old update snapshot should not be pinned, got %v", pinned)
+	}
+	if !srv.health.hasActiveFailure("radarr") {
+		t.Fatal("expected hasActiveFailure to be true while unhealthy")
+	}
+	if !srv.shouldSkipSnapshotPrune("radarr", full.State) {
+		t.Fatal("expected shouldSkipSnapshotPrune to stay true while unhealthy")
 	}
 }

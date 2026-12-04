@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/daemonless/fjord/pkg/catalog"
 	"github.com/daemonless/fjord/pkg/engine"
@@ -521,5 +522,299 @@ x-fjord:
 	}
 	if port := strconv.Itoa(3190); !strings.Contains(st.Env, port) {
 		t.Fatalf("expected WEB_PORT=3190 in .env, got:\n%s", st.Env)
+	}
+}
+
+func TestSyncStackPreservesHostnameAndExternalTarget(t *testing.T) {
+	useTestLANNetwork(t)
+	useTestHostIPv4s(t, "192.168.86.212")
+	m := newProbeMockProxy(t, map[string]bool{
+		"192.168.86.212:3000": true,
+	})
+	var hostEntry, extEntry providerHost
+	hostEntry.ID, hostEntry.Name, hostEntry.Access, hostEntry.Ref = "h1", "speed-host", "home", nameRef("t-host")
+	hostEntry.Target.Address, hostEntry.Target.Port = "nas.local", 3180
+	extEntry.ID, extEntry.Name, extEntry.Access, extEntry.Ref = "h2", "speed-ext", "home", nameRef("t-ext")
+	extEntry.Target.Address, extEntry.Target.Port = "198.51.100.9", 3180
+	m.hosts = []providerHost{hostEntry, extEntry}
+	p := m.provider(t)
+	ctx := context.Background()
+
+	hostSt := &stack.Stack{
+		Name:    "t-host",
+		Compose: "services:\n  openspeedtest:\n    image: openspeedtest:latest\n    network_mode: host\n    x-fjord-published:\n      - \"3180:3000\"\nx-fjord:\n  web_port: \"3180\"\n",
+	}
+	status := engine.StackStatus{
+		State:      "running",
+		Containers: []engine.ContainerStatus{{Name: "t-host-openspeedtest-1", Service: "openspeedtest", State: "running"}},
+	}
+	if err := p.syncStack(ctx, hostSt, status); err != nil {
+		t.Fatalf("syncStack hostname target: %v", err)
+	}
+	if m.hosts[0].Target.Address != "nas.local" || m.hosts[0].Target.Port != 3000 {
+		t.Fatalf("hostname target = %s:%d, want nas.local:3000", m.hosts[0].Target.Address, m.hosts[0].Target.Port)
+	}
+	if len(m.probed) != 0 {
+		t.Fatalf("hostname target should not probe; probed=%v", m.probed)
+	}
+
+	extSt := &stack.Stack{
+		Name:    "t-ext",
+		Compose: hostSt.Compose,
+	}
+	status.Containers[0].Name = "t-ext-openspeedtest-1"
+	if err := p.syncStack(ctx, extSt, status); err != nil {
+		t.Fatalf("syncStack external IP target: %v", err)
+	}
+	if m.hosts[1].Target.Address != "198.51.100.9" || m.hosts[1].Target.Port != 3000 {
+		t.Fatalf("external target = %s:%d, want 198.51.100.9:3000", m.hosts[1].Target.Address, m.hosts[1].Target.Port)
+	}
+	if len(m.probed) != 0 {
+		t.Fatalf("external target should not probe; probed=%v", m.probed)
+	}
+}
+
+type dynamicStatusBackend struct {
+	engine.Backend
+	mu     sync.Mutex
+	status engine.StackStatus
+}
+
+func (b *dynamicStatusBackend) setStatus(s engine.StackStatus) {
+	b.mu.Lock()
+	b.status = s
+	b.mu.Unlock()
+}
+
+func (b *dynamicStatusBackend) Status(context.Context, *stack.Stack) (engine.StackStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.status, nil
+}
+
+func TestSyncTargetsMidFlightAndRetryRefresh(t *testing.T) {
+	useTestLANNetwork(t)
+	useTestHostIPv4s(t, "192.168.86.212")
+
+	prevDelays := syncTargetRetryDelays
+	syncTargetRetryDelays = []time.Duration{10 * time.Millisecond}
+	t.Cleanup(func() { syncTargetRetryDelays = prevDelays })
+
+	root := t.TempDir()
+	ensureInstance(root)
+	instanceID = loadSettings(root).Instance.ID
+
+	var hostsGateMu sync.Mutex
+	var firstHostsStarted chan struct{}
+	var releaseFirstHosts chan struct{}
+	var proxyBase string
+
+	var hostsMu sync.Mutex
+	hosts := []providerHost{{
+		ID:     "h1",
+		Name:   "speed",
+		Access: "home",
+		Ref:    nameRef("t-dhcp"),
+	}}
+	hosts[0].Target.Address = "192.168.86.212"
+	hosts[0].Target.Port = 3180
+
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/status", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"setup":     map[string]any{"complete": true},
+			"domain":    "apps.test",
+			"proxyName": "example.com",
+			"trustUrl":  "http://example.com/trust",
+		})
+	})
+	mux.HandleFunc("/api/v1/trust", func(w http.ResponseWriter, r *http.Request) {
+		sum := sha256.Sum256(srv.Certificate().Raw)
+		json.NewEncoder(w).Encode(map[string]any{
+			"needed":      true,
+			"rootUrl":     "/trust/root.crt",
+			"fingerprint": strings.ToUpper(hex.EncodeToString(sum[:])),
+		})
+	})
+	mux.HandleFunc("/trust/root.crt", func(w http.ResponseWriter, r *http.Request) {
+		pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	})
+	mux.HandleFunc("/api/v1/probe", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"reachable": false})
+	})
+	mux.HandleFunc("/api/v1/hosts", func(w http.ResponseWriter, r *http.Request) {
+		hostsGateMu.Lock()
+		started := firstHostsStarted
+		release := releaseFirstHosts
+		firstHostsStarted = nil
+		releaseFirstHosts = nil
+		hostsGateMu.Unlock()
+		if started != nil {
+			close(started)
+			<-release
+		}
+		hostsMu.Lock()
+		defer hostsMu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"hosts": hosts})
+	})
+	mux.HandleFunc("/api/v1/hosts/", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Name   string `json:"name"`
+			Ref    string `json:"ref"`
+			Access string `json:"access"`
+			Target struct {
+				Address         string `json:"address"`
+				Port            int    `json:"port"`
+				HTTPS           bool   `json:"https"`
+				AcceptUntrusted bool   `json:"acceptUntrusted"`
+			} `json:"target"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/hosts/")
+		hostsMu.Lock()
+		defer hostsMu.Unlock()
+		for i := range hosts {
+			if hosts[i].ID == id {
+				hosts[i].Target = in.Target
+				json.NewEncoder(w).Encode(hosts[i])
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	srv = httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{selfSigned(t, "example.com")}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	proxyBase = srv.URL
+
+	if err := saveNamesLinkKey(root, "k"); err != nil {
+		t.Fatal(err)
+	}
+	settings := loadSettings(root)
+	settings.NamesLink = &NamesLink{URL: proxyBase, ProxyName: "example.com"}
+	if err := saveSettings(root, settings); err != nil {
+		t.Fatal(err)
+	}
+
+	compose := "services:\n  openspeedtest:\n    image: openspeedtest:latest\n    x-fjord-published:\n      - \"3180:3000\"\n    networks:\n      lan:\nnetworks:\n  lan:\n    external: true\nx-fjord:\n  web_port: \"3180\"\n"
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	if err := mgr.Save(&stack.Stack{Name: "t-dhcp", Compose: compose}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("t-dhcp", &stack.State{SchemaVersion: 1, Engine: "podman", DesiredState: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	initialStatus := engine.StackStatus{
+		State:      "running",
+		Containers: []engine.ContainerStatus{{Name: "t-dhcp-openspeedtest-1", Service: "openspeedtest", State: "running"}},
+	}
+	leaseStatus := engine.StackStatus{
+		State: "running",
+		Containers: []engine.ContainerStatus{{
+			Name:      "t-dhcp-openspeedtest-1",
+			Service:   "openspeedtest",
+			State:     "running",
+			Addresses: map[string]string{"lan": "192.168.86.177"},
+		}},
+	}
+	be := &dynamicStatusBackend{Backend: engine.Unavailable("podman"), status: initialStatus}
+	s := &server{
+		manager:   mgr,
+		fjordRoot: root,
+		backends:  map[string]engine.Backend{"podman": be},
+		defEngine: "podman",
+	}
+	// Pin the proxy cert so syncTargets does not need an interactive trust step.
+	if lp, err := s.findProvider(context.Background()); err != nil || lp == nil {
+		t.Fatalf("findProvider: %v", err)
+	} else if _, _, err := lp.status(context.Background()); err != nil {
+		t.Fatalf("pin: %v", err)
+	}
+
+	st, err := mgr.Get("t-dhcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: Mid-flight syncTargets call while pass 1 is in progress sets
+	// pendingSync and runs a fresh pass that picks up the new DHCP lease.
+	hostsGateMu.Lock()
+	firstHostsStarted = make(chan struct{})
+	releaseFirstHosts = make(chan struct{})
+	startedCh := firstHostsStarted
+	releaseCh := releaseFirstHosts
+	hostsGateMu.Unlock()
+
+	s.syncTargets(st, initialStatus)
+	<-startedCh
+	be.setStatus(leaseStatus)
+	s.syncTargets(st, leaseStatus) // arrives while first sync is in flight
+	close(releaseCh)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		hostsMu.Lock()
+		addr, port := hosts[0].Target.Address, hosts[0].Target.Port
+		hostsMu.Unlock()
+		if addr == "192.168.86.177" && port == 3000 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hostsMu.Lock()
+	gotAddr, gotPort := hosts[0].Target.Address, hosts[0].Target.Port
+	hostsMu.Unlock()
+	if gotAddr != "192.168.86.177" || gotPort != 3000 {
+		t.Fatalf("after mid-flight DHCP lease: target = %s:%d, want 192.168.86.177:3000", gotAddr, gotPort)
+	}
+
+	// Wait for syncing flag to drain before Case 2.
+	drainDeadline := time.Now().Add(time.Second)
+	for time.Now().Before(drainDeadline) {
+		s.syncMu.Lock()
+		busy := s.syncing["t-dhcp"]
+		s.syncMu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Case 2: Retry refresh (try > 0) reloads fresh status when try == 0 failed
+	// with "cannot reach" (while the previous LAN IP was unreachable and before
+	// the new DHCP lease landed).
+	hostsMu.Lock()
+	hosts[0].Target.Address = "192.168.86.177"
+	hosts[0].Target.Port = 3000
+	hostsMu.Unlock()
+	secondLease := engine.StackStatus{
+		State: "running",
+		Containers: []engine.ContainerStatus{{
+			Name:      "t-dhcp-openspeedtest-1",
+			Service:   "openspeedtest",
+			State:     "running",
+			Addresses: map[string]string{"lan": "192.168.86.188"},
+		}},
+	}
+	be.setStatus(secondLease)
+	s.syncTargets(st, initialStatus) // try 0 sees initialStatus ("cannot reach"), try 1 refreshes from Status()
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		hostsMu.Lock()
+		addr, port := hosts[0].Target.Address, hosts[0].Target.Port
+		hostsMu.Unlock()
+		if addr == "192.168.86.188" && port == 3000 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hostsMu.Lock()
+	gotAddr, gotPort = hosts[0].Target.Address, hosts[0].Target.Port
+	hostsMu.Unlock()
+	if gotAddr != "192.168.86.188" || gotPort != 3000 {
+		t.Fatalf("after retry refresh: target = %s:%d, want 192.168.86.188:3000", gotAddr, gotPort)
 	}
 }

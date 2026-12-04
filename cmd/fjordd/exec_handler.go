@@ -183,11 +183,6 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 		if err != nil {
 			return
 		}
-		if sid != "" && s.auth != nil && !s.auth.hasSession(sid) {
-			_ = conn.Close()
-			_ = sess.Close()
-			return
-		}
 		if len(data) == 0 {
 			continue
 		}

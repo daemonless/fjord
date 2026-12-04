@@ -420,7 +420,8 @@ func (s *server) observeStackHealth(st *stack.Stack, status engine.StackStatus, 
 	policy := recoveryPolicyOf(st)
 	run := s.health.run
 	normWhy := normalizeHealthReason(why)
-	if st.State.UpdateSnapshot != "" && hs.pinnedUpdateSnap != st.State.UpdateSnapshot {
+	if st.State.UpdateSnapshot != "" && hs.pinnedUpdateSnap != st.State.UpdateSnapshot &&
+		updateSnapshotIsRecent(st.State.UpdateSnapshot, now, 24*time.Hour) {
 		hs.pinnedUpdateSnap = st.State.UpdateSnapshot
 		stCopy := *st.State
 		defer func() {

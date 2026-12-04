@@ -25,6 +25,8 @@ func TestRedactSecretsURLVariants(t *testing.T) {
 		"DATABASE_URL=postgres://admin:HunterPass123@db:5432/app",
 		"REDIS_URL=redis://:SuperSecretRedis999@127.0.0.1:6379/0",
 		"REPO_URL=https://ghp_SuperSecretToken888@github.com/org/repo.git",
+		"IMAGE_DIGEST=docker://alpine@sha256:abcdef0123456789",
+		"IMAGE_SHA512=docker://ghcr.io/daemonless/radarr@sha512:fedcba9876543210",
 		"PUBLIC_URL=http://127.0.0.1:8080/api/v1?contact=ops@example.com",
 	}, "\n") + "\n"
 	got := redactSecrets(env)
@@ -32,13 +34,18 @@ func TestRedactSecretsURLVariants(t *testing.T) {
 		"DATABASE_URL=postgres://admin:@db:5432/app",
 		"REDIS_URL=redis://:@127.0.0.1:6379/0",
 		"REPO_URL=https://@github.com/org/repo.git",
+		"IMAGE_DIGEST=docker://alpine@sha256:abcdef0123456789",
+		"IMAGE_SHA512=docker://ghcr.io/daemonless/radarr@sha512:fedcba9876543210",
 		"PUBLIC_URL=http://127.0.0.1:8080/api/v1?contact=ops@example.com",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in redactSecrets output:\n%s", want, got)
 		}
 	}
-	scrubbed := redactTextSecrets("leaked HunterPass123 SuperSecretRedis999 ghp_SuperSecretToken888", env)
+	scrubbed := redactTextSecrets("pulling docker://alpine@sha256:abcdef0123456789 leaked HunterPass123 SuperSecretRedis999 ghp_SuperSecretToken888", env)
+	if !strings.Contains(scrubbed, "docker://alpine@sha256:abcdef0123456789") {
+		t.Errorf("redactTextSecrets mangled OCI digest ref: %s", scrubbed)
+	}
 	for _, secret := range []string{"HunterPass123", "SuperSecretRedis999", "ghp_SuperSecretToken888"} {
 		if strings.Contains(scrubbed, secret) {
 			t.Errorf("redactTextSecrets leaked %q: %s", secret, scrubbed)
