@@ -163,6 +163,11 @@ func TestExcerptRedactsSecrets(t *testing.T) {
 	if !strings.Contains(got, "http://127.0.0.1:8080/api/v1?contact=ops@example.com") {
 		t.Errorf("normal host:port URL altered:\n%s", got)
 	}
+	ociRaw := "pulling docker://alpine@sha256:abcdef0123456789 and docker://ghcr.io/daemonless/radarr@sha512:fedcba9876543210\n"
+	if ociGot := Excerpt(ociRaw); !strings.Contains(ociGot, "docker://alpine@sha256:abcdef0123456789") ||
+		!strings.Contains(ociGot, "docker://ghcr.io/daemonless/radarr@sha512:fedcba9876543210") {
+		t.Errorf("OCI digest ref altered:\n%s", ociGot)
+	}
 	if !strings.Contains(got, "PORT=8080") || !strings.Contains(got, "normal error: image not found") {
 		t.Errorf("non-secret output altered:\n%s", got)
 	}

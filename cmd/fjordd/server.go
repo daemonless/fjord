@@ -23,9 +23,11 @@ import (
 // closures over main(). Handlers stay runtime-agnostic: everything they know
 // about the container runtime comes through engine.Backend.
 type server struct {
-	// syncing holds the stacks whose names are being re-pointed (syncTargets).
-	syncMu  sync.Mutex
-	syncing map[string]bool
+	// syncing holds the stacks whose names are being re-pointed (syncTargets),
+	// and pendingSync marks stacks that received another update mid-flight.
+	syncMu      sync.Mutex
+	syncing     map[string]bool
+	pendingSync map[string]bool
 	// platformsFn answers what a tag is built for; nil = the registry.
 	platformsFn func(ctx context.Context, image, tag string) ([]string, error)
 	manager     *stack.Manager

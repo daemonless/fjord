@@ -27,6 +27,7 @@ import (
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/hostnet"
 	"github.com/daemonless/fjord/pkg/manifest"
 	"github.com/daemonless/fjord/pkg/stack"
 
@@ -1150,44 +1151,98 @@ var syncTargetRetryDelays = []time.Duration{
 }
 
 func (s *server) syncTargets(st *stack.Stack, status engine.StackStatus) {
+	stackName := st.Name
 	s.syncMu.Lock()
 	if s.syncing == nil {
 		s.syncing = map[string]bool{}
 	}
-	if s.syncing[st.Name] {
+	if s.pendingSync == nil {
+		s.pendingSync = map[string]bool{}
+	}
+	if s.syncing[stackName] {
+		s.pendingSync[stackName] = true
 		s.syncMu.Unlock()
 		return
 	}
-	s.syncing[st.Name] = true
+	s.syncing[stackName] = true
+	delete(s.pendingSync, stackName)
 	s.syncMu.Unlock()
+
 	go func() {
 		defer func() {
 			s.syncMu.Lock()
-			delete(s.syncing, st.Name)
+			delete(s.syncing, stackName)
+			delete(s.pendingSync, stackName)
 			s.syncMu.Unlock()
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		var err error
-		for try := 0; try <= len(syncTargetRetryDelays); try++ {
-			if try > 0 {
-				t := time.NewTimer(syncTargetRetryDelays[try-1])
-				select {
-				case <-ctx.Done():
-					t.Stop()
-					return
-				case <-t.C:
+		refresh := func(ctx context.Context, curSt *stack.Stack, curStatus engine.StackStatus) (*stack.Stack, engine.StackStatus, bool) {
+			if s.manager != nil {
+				fresh, err := s.manager.Get(stackName)
+				if err != nil || fresh == nil {
+					return nil, curStatus, false
+				}
+				curSt = fresh
+			}
+			if be := s.backendFor(curSt); be != nil {
+				if freshStatus, err := be.Status(ctx, curSt); err == nil {
+					curStatus = freshStatus
 				}
 			}
-			err = s.syncTargetsNow(ctx, st, status)
-			if err == nil || !strings.Contains(err.Error(), "cannot reach") {
-				break
+			return curSt, curStatus, true
+		}
+		curSt, curStatus := st, status
+		for {
+			if err := s.runSyncTargetsPass(curSt, curStatus, refresh); err != nil {
+				log.Printf("[names] %s: %v", stackName, err)
+			}
+			s.syncMu.Lock()
+			if !s.pendingSync[stackName] {
+				delete(s.syncing, stackName)
+				s.syncMu.Unlock()
+				return
+			}
+			delete(s.pendingSync, stackName)
+			s.syncMu.Unlock()
+			rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+			var ok bool
+			curSt, curStatus, ok = refresh(rctx, curSt, curStatus)
+			rcancel()
+			if !ok {
+				return
 			}
 		}
-		if err != nil {
-			log.Printf("[names] %s: %v", st.Name, err)
-		}
 	}()
+}
+
+func (s *server) runSyncTargetsPass(
+	st *stack.Stack,
+	status engine.StackStatus,
+	refresh func(context.Context, *stack.Stack, engine.StackStatus) (*stack.Stack, engine.StackStatus, bool),
+) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var err error
+	for try := 0; try <= len(syncTargetRetryDelays); try++ {
+		if try > 0 {
+			t := time.NewTimer(syncTargetRetryDelays[try-1])
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return ctx.Err()
+			case <-t.C:
+			}
+			var ok bool
+			st, status, ok = refresh(ctx, st, status)
+			if !ok {
+				return nil
+			}
+		}
+		err = s.syncTargetsNow(ctx, st, status)
+		if err == nil || !strings.Contains(err.Error(), "cannot reach") {
+			break
+		}
+	}
+	return err
 }
 
 // providerUnpinned reports whether st is this fjord's names provider and
@@ -1268,6 +1323,8 @@ func (p *provider) syncStack(ctx context.Context, st *stack.Stack, status engine
 				addr = h.Target.Address
 			case slices.Contains(fallbacks, cur):
 				addr, port = cur.Address, cur.Port
+			case !wasFjordManagedAddr(st, h.Target.Address, ownIPs):
+				addr = h.Target.Address
 			default:
 				var candidates []targetCandidate
 				for _, ip := range ownIPs {
@@ -1307,6 +1364,46 @@ func (p *provider) syncStack(ctx context.Context, st *stack.Stack, status engine
 		log.Printf("[names] %s is at %s:%d now; its name follows", key, addr, port)
 	}
 	return nil
+}
+
+// wasFjordManagedAddr reports whether addr looks like an IP previously owned
+// by a Fjord-managed LAN network or an AppJail jail for st, rather than a
+// hostname (like nas.local) or a hand-edited external address.
+func wasFjordManagedAddr(st *stack.Stack, addr string, ownIPs []string) bool {
+	ip := net.ParseIP(addr)
+	if ip == nil {
+		return false
+	}
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	hasSubnetlessLAN := false
+	for _, n := range hostnet.List() {
+		if !ownAddress(n.Name) {
+			continue
+		}
+		if n.Subnet != "" {
+			if hostnet.InSubnet(addr, n.Subnet) {
+				return true
+			}
+			continue
+		}
+		hasSubnetlessLAN = true
+	}
+	if hasSubnetlessLAN {
+		for _, s := range hostSubnets() {
+			if s.Contains(ip4) {
+				return true
+			}
+		}
+		for _, own := range ownIPs {
+			if oip := net.ParseIP(own).To4(); oip != nil && oip[0] == ip4[0] && oip[1] == ip4[1] && oip[2] == ip4[2] {
+				return true
+			}
+		}
+	}
+	return st != nil && st.Director != "" && ip4.IsPrivate()
 }
 
 // currentTarget is where a browser opens the app now, by the same rule as

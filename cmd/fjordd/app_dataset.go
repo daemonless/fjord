@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,21 +63,55 @@ func (s *server) pinUpdateSnapshotOnFailure(ctx context.Context, name string, st
 	}
 }
 
+// updateSnapshotIsRecent reports whether snap is a <ds>@fjord-update-<unix>
+// snapshot taken within maxAge of now.
+func updateSnapshotIsRecent(snap string, now time.Time, maxAge time.Duration) bool {
+	_, rest, ok := strings.Cut(snap, "@")
+	if !ok {
+		return false
+	}
+	tail, ok := strings.CutPrefix(rest, dataset.UpdateSnapPrefix)
+	if !ok || tail == "" {
+		return false
+	}
+	sec, err := strconv.ParseInt(tail, 10, 64)
+	if err != nil || sec <= 0 {
+		return false
+	}
+	return now.Sub(time.Unix(sec, 0)) <= maxAge
+}
+
 // snapshotBeforeUpdate takes an automatic pre-update ZFS restore point of a
 // stack's own dataset and records it in state.json. Plain-folder stacks and
-// stacks whose restore point policy is "off" are skipped. Returns an error
+// stacks whose restore point policy is "off" are skipped (and any stale
+// UpdateSnapshot from an earlier update is cleared). Returns an error
 // when snapshotting an eligible stack fails so automatic updates abort safely.
 func (s *server) snapshotBeforeUpdate(ctx context.Context, st *stack.Stack) (string, error) {
 	if st == nil || st.State == nil {
 		return "", nil
 	}
+	clearStale := func() {
+		if st.State.UpdateSnapshot == "" {
+			return
+		}
+		st.State.UpdateSnapshot = ""
+		_ = s.manager.UpdateState(st.Name, func(state *stack.State) *stack.State {
+			if state == nil {
+				return nil
+			}
+			state.UpdateSnapshot = ""
+			return state
+		})
+	}
 	if effectiveRestorePointPolicy(st.State) == rpPolicyOff {
+		clearStale()
 		return "", nil
 	}
 	snapCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	ds := resolveStackDataset(snapCtx, st.Name, st.State)
 	if ds == "" {
+		clearStale()
 		return "", nil
 	}
 	_, retDays, _ := restorePointSettingsOf(loadSettings(s.fjordRoot))

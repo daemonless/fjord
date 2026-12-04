@@ -13,21 +13,44 @@ import (
 var secretVarName = regexp.MustCompile(`(?i)pass|pwd|secret|token|key|credential|auth`)
 var urlUserPass = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^@/?#\s'"` + "`" + `]+)@`)
 
+func isOCIDigestMatch(s string, idx []int) bool {
+	userinfo := s[idx[4]:idx[5]]
+	if strings.Contains(userinfo, ":") {
+		return false
+	}
+	after := s[idx[1]:]
+	return strings.HasPrefix(after, "sha256:") || strings.HasPrefix(after, "sha512:")
+}
+
 func redactURLUserPass(v string) string {
-	return urlUserPass.ReplaceAllStringFunc(v, func(m string) string {
-		sub := urlUserPass.FindStringSubmatch(m)
-		if len(sub) != 3 {
-			return m
+	matches := urlUserPass.FindAllStringSubmatchIndex(v, -1)
+	if len(matches) == 0 {
+		return v
+	}
+	var b strings.Builder
+	last := 0
+	for _, idx := range matches {
+		if isOCIDigestMatch(v, idx) {
+			continue
 		}
-		scheme, userinfo := sub[1], sub[2]
+		scheme := v[idx[2]:idx[3]]
+		userinfo := v[idx[4]:idx[5]]
+		rep := scheme + "@"
 		if user, pass, ok := strings.Cut(userinfo, ":"); ok {
 			if pass == "" {
-				return m
+				continue
 			}
-			return scheme + user + ":@"
+			rep = scheme + user + ":@"
 		}
-		return scheme + "@"
-	})
+		b.WriteString(v[last:idx[0]])
+		b.WriteString(rep)
+		last = idx[1]
+	}
+	if last == 0 {
+		return v
+	}
+	b.WriteString(v[last:])
+	return b.String()
 }
 
 func (s *server) stackEnv(name string) string {
@@ -66,8 +89,11 @@ func redactTextSecrets(text, env string) string {
 			seen[v] = true
 			vals = append(vals, v)
 		}
-		for _, sub := range urlUserPass.FindAllStringSubmatch(v, -1) {
-			cred := sub[2]
+		for _, idx := range urlUserPass.FindAllStringSubmatchIndex(v, -1) {
+			if isOCIDigestMatch(v, idx) {
+				continue
+			}
+			cred := v[idx[4]:idx[5]]
 			if _, pass, ok := strings.Cut(cred, ":"); ok {
 				cred = pass
 			}
