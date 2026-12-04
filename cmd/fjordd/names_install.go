@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
@@ -34,12 +35,25 @@ func (s *server) nameAfter(ctx context.Context, st *stack.Stack, label, origin s
 	if strings.TrimSpace(label) == "" {
 		return out
 	}
-	return s.nameStream(ctx, out, func(nctx context.Context) string {
-		return s.giveNameNow(nctx, st, label, origin)
+	var named atomic.Bool
+	return s.nameStreamWithAfter(ctx, out, func(nctx context.Context) string {
+		line, ok := s.giveNameAtInstall(nctx, st, label, origin)
+		if ok {
+			named.Store(true)
+		}
+		return line
+	}, func() {
+		if named.Load() {
+			s.applyNameEnvLater(st.Name)
+		}
 	})
 }
 
 func (s *server) nameStream(ctx context.Context, out io.ReadCloser, give func(context.Context) string) io.ReadCloser {
+	return s.nameStreamWithAfter(ctx, out, give, nil)
+}
+
+func (s *server) nameStreamWithAfter(ctx context.Context, out io.ReadCloser, give func(context.Context) string, afterGive func()) io.ReadCloser {
 	pr, pw := io.Pipe()
 	nameCtx, cancelName := context.WithCancel(ctx)
 	go func() {
@@ -63,8 +77,12 @@ func (s *server) nameStream(ctx context.Context, out io.ReadCloser, give func(co
 			started = true
 			wg.Add(1)
 			go func() {
-				defer wg.Done()
-				write([]byte(give(nameCtx)))
+				line := give(nameCtx)
+				write([]byte(line))
+				wg.Done()
+				if afterGive != nil {
+					afterGive()
+				}
 			}()
 		}
 		check := &lineWatch{prefix: engine.WatchStartPrefix, seen: startNaming}
@@ -93,6 +111,9 @@ func (s *server) nameStream(ctx context.Context, out io.ReadCloser, give func(co
 			wg.Wait()
 		} else if !errWatch.seen {
 			write([]byte(give(ctx)))
+			if afterGive != nil {
+				afterGive()
+			}
 		}
 		_ = pw.Close()
 	}()
@@ -138,23 +159,31 @@ func namedFrom(installed, cur *stack.Stack) *stack.Stack {
 // whether it is running at all. A stack that is not running gets no name,
 // the Output already says why not.
 func (s *server) giveNameNow(ctx context.Context, st *stack.Stack, label, origin string) string {
+	line, ok := s.giveNameAtInstall(ctx, st, label, origin)
+	if ok {
+		s.applyNameEnvLater(st.Name)
+	}
+	return line
+}
+
+func (s *server) giveNameAtInstall(ctx context.Context, st *stack.Stack, label, origin string) (string, bool) {
 	p, err := s.findProvider(ctx)
 	if err != nil || p == nil {
-		return noNameLine(st, cmpErr(err, "nothing installed gives names"))
+		return noNameLine(st, cmpErr(err, "nothing installed gives names")), false
 	}
 	if cur, err := s.manager.Get(st.Name); err == nil {
 		st = namedFrom(st, cur)
 	}
 	status, err := s.backendFor(st).Status(ctx, st)
 	if err != nil {
-		return noNameLine(st, "could not read its status: "+err.Error())
+		return noNameLine(st, "could not read its status: "+err.Error()), false
 	}
 	if status.State != "running" && status.State != "partial" {
-		return noNameLine(st, "it is not running")
+		return noNameLine(st, "it is not running"), false
 	}
 	n, ok := installNameRequest(st, status, label, origin, ownAddress)
 	if !ok {
-		return noNameLine(st, "it has no page to open")
+		return noNameLine(st, "it has no page to open"), false
 	}
 	n.ownOrigin = wantsOwnOrigin(st)
 	n.icon = stackIcon(st)
@@ -172,16 +201,15 @@ func (s *server) giveNameNow(ctx context.Context, st *stack.Stack, label, origin
 	})
 	if res.Host == nil {
 		if ctx.Err() != nil {
-			return ""
+			return "", false
 		}
-		return noNameLine(st, cmpErr(nil, res.Error))
+		return noNameLine(st, cmpErr(nil, res.Error)), false
 	}
 	s.publishNames()
-	s.applyNameEnvLater(st.Name)
 	if domain != "" {
-		return fmt.Sprintf("[fjord] %s is at https://%s.%s\n", displayName(st), res.Host.Name, domain)
+		return fmt.Sprintf("[fjord] %s is at https://%s.%s\n", displayName(st), res.Host.Name, domain), true
 	}
-	return fmt.Sprintf("[fjord] %s is at %s\n", displayName(st), res.Host.Name)
+	return fmt.Sprintf("[fjord] %s is at %s\n", displayName(st), res.Host.Name), true
 }
 
 var giveNameRetryDelays = []time.Duration{
@@ -236,6 +264,7 @@ func installNameRequest(st *stack.Stack, status engine.StackStatus, label, origi
 		return n, false
 	}
 	n.Address, n.Port = originHost(origin), port
+	n.fallbacks = directorFallbacks(st, views, "")
 	return n, true
 }
 

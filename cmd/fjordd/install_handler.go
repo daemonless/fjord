@@ -160,7 +160,7 @@ func seedHostPort(composeYAML, webPort string, env map[string]string) (string, e
 // stack-wide network, so the service people open ended up on no network at
 // all while the rest of the stack moved to the private segment.
 func installNetworkPlan(req installRequest, declared map[string]string) map[string]string {
-	if len(req.Networks) > 0 {
+	if len(req.Networks) > 0 || len(req.NetworkModes) > 0 {
 		return nil
 	}
 	if req.NetworkPlan != nil {

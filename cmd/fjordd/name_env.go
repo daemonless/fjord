@@ -275,10 +275,29 @@ func (s *server) applyNameEnvLater(stackKey string) {
 	}()
 }
 
+func lockStackForNameEnv(ctx context.Context, stackName string) (func(), bool) {
+	for {
+		if unlock, ok := lockStackAs(stackName, "up"); ok {
+			return unlock, true
+		}
+		op := loadBusy(stackName)
+		if op == nil || op.action != "installing" {
+			return func() {}, false
+		}
+		t := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return func() {}, false
+		case <-t.C:
+		}
+	}
+}
+
 // applyNameEnv fills a stack's name_env from the names it has now, passes
-// the variables to its service, and recreates it when it runs. A stack busy
-// with something else keeps the change pending: its next start or Apply
-// recreates it.
+// the variables to its service, and recreates it when it runs. During an
+// install, it waits until the bring-up can hand over its lock so the new name
+// variables are applied instead of stranded as pending changes.
 func (s *server) applyNameEnv(ctx context.Context, stackName string) error {
 	st, err := s.manager.Get(stackName)
 	if err != nil {
@@ -286,6 +305,9 @@ func (s *server) applyNameEnv(ctx context.Context, stackName string) error {
 	}
 	hints := s.nameEnvHints(ctx, st)
 	if hints == nil {
+		return nil
+	}
+	if _, can := s.backendFor(st).(engine.Recreator); !can || strings.TrimSpace(st.Director) != "" {
 		return nil
 	}
 	p, err := s.findProvider(ctx)
@@ -302,28 +324,31 @@ func (s *server) applyNameEnv(ctx context.Context, stackName string) error {
 	}
 	vals := fillNameEnv(hints, stackNames(hosts, stackName), proxies)
 
-	unlock, ok := lockStackAs(stackName, "up")
-	if !ok {
-		unlock = func() {}
-	}
+	unlock, ok := lockStackForNameEnv(ctx, stackName)
 	defer unlock()
-	st, err = s.manager.Get(stackName)
-	if err != nil {
-		return err
-	}
-	env, changed := setEnvValues(st.Env, vals)
+
 	keys := slices.Sorted(maps.Keys(vals))
-	compose, err := composepkg.PassEnv(st.Compose, composepkg.FirstService, keys)
+	var oldCompose, oldEnv string
+	var didChange bool
+	st, err = s.manager.Update(stackName, func(cur *stack.Stack) error {
+		env, changed := setEnvValues(cur.Env, vals)
+		compose, cerr := composepkg.PassEnv(cur.Compose, composepkg.FirstService, keys)
+		if cerr != nil {
+			return cerr
+		}
+		if !changed && compose == cur.Compose {
+			return nil
+		}
+		oldCompose, oldEnv = cur.Compose, cur.Env
+		cur.Compose, cur.Env = compose, env
+		didChange = true
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	if !changed && compose == st.Compose {
+	if !didChange {
 		return nil
-	}
-	oldCompose, oldEnv := st.Compose, st.Env
-	st.Compose, st.Env = compose, env
-	if err := s.manager.Replace(st, func(cur *stack.Stack) error { return nil }); err != nil {
-		return err
 	}
 	log.Printf("[names] %s: set %s", stackName, strings.Join(keys, ", "))
 	pending := composepkg.ChangedServices(oldCompose, envMap(oldEnv), st.Compose, st.EnvMap())
@@ -348,9 +373,11 @@ func (s *server) applyNameEnv(ctx context.Context, stackName string) error {
 		return err
 	}
 	stream = s.clearPendingAfter(stackName, pending, read, stream)
+	kept := outputs.current(stackName, "up")
 	watch := &errorWatch{}
-	io.Copy(watch, stream)
+	io.Copy(io.MultiWriter(watch, kept), stream)
 	stream.Close()
+	kept.finish()
 	s.writeHistory(stackName, note, watch.seen, watch.Message())
 	log.Printf("[names] %s: recreated with its names", stackName)
 	return nil
