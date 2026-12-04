@@ -103,7 +103,7 @@ func (s *server) handleFolderSets(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Sets []FolderSet `json:"sets"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeNonNullJSON(r.Body, &req); err != nil {
 			http.Error(w, "invalid JSON payload", 400)
 			return
 		}

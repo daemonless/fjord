@@ -220,7 +220,7 @@ func (s *server) recoveryViewOf(st *stack.Stack) recoveryView {
 // {"action": "restart", "maxTries": 3, "cooldown": 60}.
 func (s *server) stackRecovery(w http.ResponseWriter, r *http.Request, name string) {
 	var req stack.RecoveryPolicy
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeNonNullJSON(r.Body, &req); err != nil {
 		http.Error(w, "invalid JSON payload", 400)
 		return
 	}

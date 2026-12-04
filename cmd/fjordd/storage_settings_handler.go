@@ -27,7 +27,7 @@ func (s *server) handleStorageSettings(w http.ResponseWriter, r *http.Request) {
 			Locations []string `json:"locations"`
 			Base      string   `json:"base"` // legacy single-folder form
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeNonNullJSON(r.Body, &req); err != nil {
 			http.Error(w, "invalid JSON payload", 400)
 			return
 		}

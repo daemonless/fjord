@@ -66,6 +66,24 @@ describe('setEnvVar', () => {
     expect(setEnvVar('', 'MSG', 'a b')).toBe('MSG="a b"\n');
     expect(parseEnv(setEnvVar('', 'MSG', 'a #b')).MSG).toBe('a #b');
   });
+  it('round-trips quotes, backslashes, hashes, and spaces across multiple saves', () => {
+    const samples = [
+      'say "hi" to \\path #1',
+      "it's a 'test' \\ value",
+      'trailing backslash \\',
+      'escaped \\"quote\\" and spaces',
+      'DOMAIN\\user',
+    ];
+    for (const raw of samples) {
+      const once = setEnvVar('', 'SECRET', raw);
+      expect(parseEnv(once).SECRET).toBe(raw);
+      const twice = setEnvVar(once, 'SECRET', parseEnv(once).SECRET);
+      expect(twice).toBe(once);
+      expect(parseEnv(twice).SECRET).toBe(raw);
+    }
+    // Single-quoted literal values keep backslashes untouched.
+    expect(parseEnv("LIT='a\\b\\\"c'\n").LIT).toBe('a\\b\\"c');
+  });
 });
 
 describe('usedVars', () => {
