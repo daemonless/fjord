@@ -78,7 +78,31 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 		return
 	}
 	defer sess.Close()
-	defer trackShell(sess)()
+	sid := authSessionFromContext(r.Context())
+	defer trackShellSession(sess, sid, func() { _ = conn.Close() })()
+	if sid != "" && s.auth != nil && !s.auth.hasSession(sid) {
+		return
+	}
+	done := make(chan struct{})
+	defer close(done)
+	if sid != "" && s.auth != nil {
+		go func() {
+			t := time.NewTicker(15 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-t.C:
+					if !s.auth.hasSession(sid) {
+						_ = conn.Close()
+						_ = sess.Close()
+						return
+					}
+				}
+			}
+		}()
+	}
 
 	// container output -> browser, decoupled through a bounded queue. The
 	// podman exec stream EOFs after ~256KB if its reader stalls (no patience
@@ -157,6 +181,11 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
+			return
+		}
+		if sid != "" && s.auth != nil && !s.auth.hasSession(sid) {
+			_ = conn.Close()
+			_ = sess.Close()
 			return
 		}
 		if len(data) == 0 {

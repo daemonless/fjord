@@ -53,6 +53,7 @@ type server struct {
 	jobs       *jobHub           // unified daemon-owned background job status (jobs.go)
 	live       *liveStatus       // status for the pages, never waiting long on the engine
 	events     *eventHub         // SSE pub/sub; fed by runEventLoop
+	auth       *authGate         // session store and revocation check; nil in unit tests without auth
 	conds      *conditionsState
 	health     *healthMonitor
 	booting    atomic.Bool

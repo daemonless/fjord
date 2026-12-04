@@ -60,11 +60,12 @@ type authFile struct {
 }
 
 type authStore struct {
-	path string
-	mu   sync.Mutex
-	f    authFile
-	mod  time.Time // mtime of what f was read from
-	now  func() time.Time
+	path     string
+	mu       sync.Mutex
+	f        authFile
+	mod      time.Time // mtime of what f was read from
+	now      func() time.Time
+	onRevoke func(ids []string)
 }
 
 func newAuthStore(root string) *authStore {
@@ -199,7 +200,8 @@ func (a *authStore) setAccount(user, password, keep, addr string, onlyNew bool) 
 	if err != nil {
 		return err
 	}
-	return a.change(func(f *authFile) error {
+	var ended []string
+	err = a.change(func(f *authFile) error {
 		if onlyNew && f.Hash != "" {
 			return errAccountExists
 		}
@@ -213,12 +215,17 @@ func (a *authStore) setAccount(user, password, keep, addr string, onlyNew bool) 
 		f.User, f.Hash = user, string(hash)
 		for id := range f.Sessions {
 			if id != keep {
+				ended = append(ended, id)
 				delete(f.Sessions, id)
 			}
 		}
 		f.addEvent(authEvent{Time: a.now(), Kind: kind, Addr: addr, Text: text})
 		return nil
 	})
+	if err == nil && len(ended) > 0 && a.onRevoke != nil {
+		a.onRevoke(ended)
+	}
+	return err
 }
 
 // dummyHash keeps a wrong user name, or no account, as slow as a wrong
@@ -306,14 +313,20 @@ func (a *authStore) session(token string) string {
 
 // endSessions ends the given sessions; all of them except keep when ids is nil.
 func (a *authStore) endSessions(ids []string, keep string) error {
-	return a.change(func(f *authFile) error {
+	var ended []string
+	err := a.change(func(f *authFile) error {
 		for id := range f.Sessions {
 			if (ids == nil && id != keep) || slices.Contains(ids, id) {
+				ended = append(ended, id)
 				delete(f.Sessions, id)
 			}
 		}
 		return nil
 	})
+	if err == nil && len(ended) > 0 && a.onRevoke != nil {
+		a.onRevoke(ended)
+	}
+	return err
 }
 
 func (a *authStore) note(e authEvent) {

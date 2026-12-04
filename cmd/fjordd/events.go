@@ -17,19 +17,46 @@ import (
 // loop (runEventLoop) feeds every connected browser, replacing per-tab polling.
 type eventHub struct {
 	mu   sync.Mutex
-	subs map[chan []byte]struct{}
+	subs map[chan []byte]string
 }
 
 func newEventHub() *eventHub {
-	return &eventHub{subs: map[chan []byte]struct{}{}}
+	return &eventHub{subs: map[chan []byte]string{}}
 }
 
 func (h *eventHub) subscribe() chan []byte {
+	return h.subscribeSession("")
+}
+
+func (h *eventHub) subscribeSession(sessionID string) chan []byte {
 	ch := make(chan []byte, 16)
 	h.mu.Lock()
-	h.subs[ch] = struct{}{}
+	h.subs[ch] = sessionID
 	h.mu.Unlock()
 	return ch
+}
+
+func (h *eventHub) closeSessions(sessionIDs []string) {
+	if h == nil || len(sessionIDs) == 0 {
+		return
+	}
+	revoked := make(map[string]bool, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if id != "" {
+			revoked[id] = true
+		}
+	}
+	if len(revoked) == 0 {
+		return
+	}
+	h.mu.Lock()
+	for ch, sid := range h.subs {
+		if sid != "" && revoked[sid] {
+			delete(h.subs, ch)
+			close(ch)
+		}
+	}
+	h.mu.Unlock()
 }
 
 func (h *eventHub) unsubscribe(ch chan []byte) {
@@ -72,8 +99,12 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
-	ch := s.events.subscribe()
+	sid := authSessionFromContext(r.Context())
+	ch := s.events.subscribeSession(sid)
 	defer s.events.unsubscribe(ch)
+	if sid != "" && s.auth != nil && !s.auth.hasSession(sid) {
+		return
+	}
 
 	fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
@@ -94,6 +125,9 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			flusher.Flush()
 		case <-ping.C:
+			if sid != "" && s.auth != nil && !s.auth.hasSession(sid) {
+				return
+			}
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		}

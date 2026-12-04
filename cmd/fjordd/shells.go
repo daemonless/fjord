@@ -16,19 +16,65 @@ import (
 // sessions") -- an update of it fails. fjordd used to die on SIGTERM without
 // running any of that, so every restart stranded whatever terminals were
 // open. jupiter had seerr shells 23 hours old, from restarts that day.
+type trackedShell struct {
+	sessionID string
+	closeConn func()
+}
+
 var openShells = struct {
 	sync.Mutex
-	m map[engine.ExecSession]struct{}
-}{m: map[engine.ExecSession]struct{}{}}
+	m map[engine.ExecSession]trackedShell
+}{m: map[engine.ExecSession]trackedShell{}}
 
 func trackShell(s engine.ExecSession) (untrack func()) {
+	return trackShellSession(s, "", nil)
+}
+
+func trackShellSession(s engine.ExecSession, sessionID string, closeConn func()) (untrack func()) {
 	openShells.Lock()
-	openShells.m[s] = struct{}{}
+	openShells.m[s] = trackedShell{sessionID: sessionID, closeConn: closeConn}
 	openShells.Unlock()
 	return func() {
 		openShells.Lock()
 		delete(openShells.m, s)
 		openShells.Unlock()
+	}
+}
+
+// closeShellsForSessions closes both the WebSocket and the underlying exec
+// session for every open terminal owned by one of sessionIDs.
+func closeShellsForSessions(sessionIDs []string) {
+	if len(sessionIDs) == 0 {
+		return
+	}
+	revoked := make(map[string]bool, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if id != "" {
+			revoked[id] = true
+		}
+	}
+	if len(revoked) == 0 {
+		return
+	}
+	type target struct {
+		sess      engine.ExecSession
+		closeConn func()
+	}
+	openShells.Lock()
+	var targets []target
+	for s, meta := range openShells.m {
+		if meta.sessionID != "" && revoked[meta.sessionID] {
+			targets = append(targets, target{sess: s, closeConn: meta.closeConn})
+		}
+	}
+	openShells.Unlock()
+	for _, t := range targets {
+		go func() {
+			if t.closeConn != nil {
+				t.closeConn()
+			}
+			_ = t.sess.Close()
+		}()
 	}
 }
 
