@@ -1412,3 +1412,102 @@ services:
 		t.Errorf("SetRepoTag copied inherited image onto untouched side service:\n%s", retagged)
 	}
 }
+
+func TestSetServiceModesPrunesUnreferencedExternalNetworks(t *testing.T) {
+	const singleMacvlan = `services:
+  web:
+    image: traefik/whoami:v1.10
+    networks:
+      - t-mv
+    x-fjord-published:
+      - 3160:80
+networks:
+  t-mv:
+    external: true
+`
+	for _, mode := range []string{Bridge, Host, None} {
+		out, err := SetServiceModes(singleMacvlan, map[string]string{"web": mode})
+		if err != nil {
+			t.Fatalf("SetServiceModes(%s): %v", mode, err)
+		}
+		m := mustParse(t, out)
+		if _, has := m["networks"]; has {
+			t.Errorf("SetServiceModes(%s) left top-level networks:\n%s", mode, out)
+		}
+		if atts := AttachedNetworks(out); len(atts) != 0 {
+			t.Errorf("SetServiceModes(%s) left attachments %+v:\n%s", mode, atts, out)
+		}
+	}
+
+	// HostNetwork / DisableNetwork via setMode must also prune unreferenced external networks.
+	for name, fn := range map[string]func(string) (string, error){
+		"HostNetwork":    HostNetwork,
+		"DisableNetwork": DisableNetwork,
+	} {
+		out, err := fn(singleMacvlan)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		m := mustParse(t, out)
+		if _, has := m["networks"]; has {
+			t.Errorf("%s left top-level networks:\n%s", name, out)
+		}
+	}
+
+	// Multi-service: moving web from macvlan -> bridge keeps db's internal priv
+	// network and removes unreferenced external t-mv.
+	const multiWithInternal = `services:
+  web:
+    image: app
+    networks:
+      - t-mv
+    x-fjord-published:
+      - 8080:80
+  db:
+    image: postgres
+    networks:
+      - priv
+networks:
+  t-mv:
+    external: true
+  priv: {}
+`
+	keptInternal, err := SetServiceModes(multiWithInternal, map[string]string{"web": Bridge})
+	if err != nil {
+		t.Fatalf("SetServiceModes(multi internal): %v", err)
+	}
+	m := mustParse(t, keptInternal)
+	nets := m["networks"].(map[string]any)
+	if _, has := nets["t-mv"]; has {
+		t.Errorf("unreferenced external t-mv survived:\n%s", keptInternal)
+	}
+	if _, has := nets["priv"]; !has {
+		t.Errorf("referenced internal priv was dropped:\n%s", keptInternal)
+	}
+
+	// Multi-service: when db is still on t-mv, moving web -> bridge keeps t-mv.
+	const multiSharedExternal = `services:
+  web:
+    image: app
+    networks:
+      - t-mv
+    x-fjord-published:
+      - 8080:80
+  db:
+    image: postgres
+    networks:
+      - t-mv
+networks:
+  t-mv:
+    external: true
+`
+	keptShared, err := SetServiceModes(multiSharedExternal, map[string]string{"web": Bridge})
+	if err != nil {
+		t.Fatalf("SetServiceModes(multi shared): %v", err)
+	}
+	m2 := mustParse(t, keptShared)
+	nets2 := m2["networks"].(map[string]any)
+	if _, has := nets2["t-mv"]; !has {
+		t.Errorf("t-mv still used by db was wrongly pruned:\n%s", keptShared)
+	}
+}
