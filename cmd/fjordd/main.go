@@ -363,8 +363,13 @@ func main() {
 		auto:       newAutoState(fjordRoot),
 		rpSched:    newRPScheduleState(fjordRoot),
 		live:       newLiveStatus(),
+		auth:       gate,
 		conds:      newConditionsState(),
 		health:     newHealthMonitor(),
+	}
+	gate.store.onRevoke = func(ids []string) {
+		closeShellsForSessions(ids)
+		srv.events.closeSessions(ids)
 	}
 	busyEvents = srv.events
 	srv.jobs = newJobHub(srv.events)

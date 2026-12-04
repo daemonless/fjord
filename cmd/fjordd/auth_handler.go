@@ -39,6 +39,8 @@ var openPaths = map[string]bool{
 
 type localSocketKey struct{}
 
+type authSessionKey struct{}
+
 // withLocalSocket marks a connection as arriving on fjordd's root-only Unix
 // domain socket, so authGate.wrap lets the host CLI through without a browser
 // session cookie.
@@ -49,6 +51,15 @@ func withLocalSocket(ctx context.Context) context.Context {
 func isLocalSocket(r *http.Request) bool {
 	v, _ := r.Context().Value(localSocketKey{}).(bool)
 	return v
+}
+
+func withAuthSession(ctx context.Context, sid string) context.Context {
+	return context.WithValue(ctx, authSessionKey{}, sid)
+}
+
+func authSessionFromContext(ctx context.Context) string {
+	sid, _ := ctx.Value(authSessionKey{}).(string)
+	return sid
 }
 
 // newAuthGate reads FJORD_AUTH and FJORD_TRUSTED_PROXY. Turning auth off is
@@ -154,13 +165,27 @@ func (g *authGate) wrap(next http.Handler) http.Handler {
 			return
 		}
 		if (strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/catalog/")) && !openPaths[p] {
-			if g.sessionOf(r) == "" {
+			sid := g.sessionOf(r)
+			if sid == "" {
 				writeAuthError(w, http.StatusUnauthorized, "sign in first")
 				return
 			}
+			r = r.WithContext(withAuthSession(r.Context(), sid))
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (g *authGate) hasSession(id string) bool {
+	if g == nil || g.off || id == "" {
+		return true
+	}
+	f, err := g.store.read()
+	if err != nil {
+		return false
+	}
+	s, ok := f.Sessions[id]
+	return ok && g.store.now().Sub(s.LastUsed) <= sessionTTL
 }
 
 func (g *authGate) sessionOf(r *http.Request) string {
