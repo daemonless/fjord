@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -22,6 +23,9 @@ type volumeWithUse struct {
 // stackVolumeUses maps volume name -> stacks whose compose declares it.
 func (s *server) stackVolumeUses() map[string][]string {
 	uses := map[string][]string{}
+	if s.manager == nil {
+		return uses
+	}
 	stacks, err := s.manager.List()
 	if err != nil {
 		return uses
@@ -63,13 +67,27 @@ func (s *server) handleVolumes(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(out)
 	case http.MethodPost:
 		var spec engine.VolumeSpec
-		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil || spec.Name == "" {
+		if err := decodeNonNullJSON(r.Body, &spec); err != nil || spec.Name == "" {
 			http.Error(w, "name required", 400)
 			return
 		}
-		if spec.Kind == "nfs" && spec.Options == nil && (spec.Server == "" || spec.Path == "") {
-			http.Error(w, "nfs volume requires server and path", 400)
+		if !engine.ValidVolumeName(spec.Name) {
+			http.Error(w, fmt.Sprintf("invalid volume name %q", spec.Name), http.StatusBadRequest)
 			return
+		}
+		if spec.Kind == "nfs" && spec.Options == nil {
+			if spec.Server == "" || spec.Path == "" {
+				http.Error(w, "nfs volume requires server and path", 400)
+				return
+			}
+			if err := engine.ValidateRemoteServer(spec.Server); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if strings.ContainsAny(spec.Path, "\x00\r\n,") {
+				http.Error(w, fmt.Sprintf("invalid nfs path %q", spec.Path), http.StatusBadRequest)
+				return
+			}
 		}
 		if spec.Kind == "smb" && spec.Options == nil && (spec.Server == "" || strings.Trim(spec.Path, "/") == "") {
 			http.Error(w, "smb volume requires server and share", 400)
@@ -79,6 +97,10 @@ func (s *server) handleVolumes(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		v, err := s.backendForRequest(r).CreateVolume(ctx, spec)
 		if err != nil {
+			if errors.Is(err, engine.ErrInvalidInput) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 			http.Error(w, err.Error(), 502)
 			return
 		}
@@ -100,8 +122,27 @@ func (s *server) handleVolumeDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name required", 400)
 		return
 	}
-	force := r.URL.Query().Get("force") == "true"
+	if !engine.ValidVolumeName(name) {
+		http.Error(w, fmt.Sprintf("invalid volume name %q", name), http.StatusBadRequest)
+		return
+	}
+	q := r.URL.Query().Get("force")
+	force := q == "true" || q == "1"
+	if !force {
+		if users := s.stackVolumeUses()[name]; len(users) > 0 {
+			http.Error(w, fmt.Sprintf(
+				"%s is still used by %s. Unmount it from %s first, or pass force=true to remove it anyway.",
+				name, strings.Join(users, ", "),
+				map[bool]string{true: "that stack", false: "those stacks"}[len(users) == 1]),
+				http.StatusConflict)
+			return
+		}
+	}
 	if err := s.backendForRequest(r).RemoveVolume(r.Context(), name, force); err != nil {
+		if errors.Is(err, engine.ErrInvalidInput) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		// In-use is a 409 the UI can act on (offer force); anything else is a 502.
 		if errors.Is(err, engine.ErrInUse) {
 			http.Error(w, err.Error(), http.StatusConflict)

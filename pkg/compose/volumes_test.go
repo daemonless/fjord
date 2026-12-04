@@ -94,6 +94,68 @@ func TestRemoveMountLeavesOtherServicesAlone(t *testing.T) {
 	}
 }
 
+func TestRemoveMountDropsUnreferencedTopLevelVolume(t *testing.T) {
+	withOne, err := AttachVolume(volBase, FirstService, "media", "/data", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dropping the lone named volume removes both its top-level entry and the
+	// empty top-level volumes map.
+	out, err := RemoveMount(withOne, FirstService, "/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := NamedVolumes(out); len(got) != 0 {
+		t.Fatalf("NamedVolumes = %v, want empty:\n%s", got, out)
+	}
+	if strings.Contains(out, "volumes:") {
+		t.Fatalf("expected empty volumes sections to be omitted:\n%s", out)
+	}
+
+	// With two volumes attached, removing one keeps the other in top-level volumes.
+	withTwo, err := AttachVolume(withOne, FirstService, "backups", "/backups", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = RemoveMount(withTwo, FirstService, "/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := NamedVolumes(out); len(got) != 1 || got[0] != "backups" {
+		t.Fatalf("NamedVolumes = %v, want [backups]:\n%s", got, out)
+	}
+
+	// When two services share one named volume, unmounting one keeps the
+	// top-level declaration until the last service unmounts it.
+	shared := `services:
+  app:
+    image: example.org/app:latest
+    volumes:
+      - shared:/data
+  worker:
+    image: example.org/worker:latest
+    volumes:
+      - shared:/work
+volumes:
+  shared:
+    external: true
+`
+	afterApp, err := RemoveMount(shared, "app", "/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := NamedVolumes(afterApp); len(got) != 1 || got[0] != "shared" {
+		t.Fatalf("shared volume dropped while worker still mounts it: %v\n%s", got, afterApp)
+	}
+	afterBoth, err := RemoveMount(afterApp, "worker", "/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := NamedVolumes(afterBoth); len(got) != 0 {
+		t.Fatalf("shared volume stayed after last service unmounted it: %v\n%s", got, afterBoth)
+	}
+}
+
 func volumesOfService(t *testing.T, composeYAML, service string) []VolMount {
 	t.Helper()
 	for _, s := range ParseServices(composeYAML, nil) {

@@ -16,6 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/daemonless/fjord/pkg/stack"
@@ -29,6 +32,42 @@ var ErrInUse = errors.New("resource in use")
 
 // ErrNotSupported: the engine cannot do this on this host.
 var ErrNotSupported = errors.New("not supported on this host")
+
+// ErrInvalidInput marks malformed user-supplied names or mount parameters so
+// HTTP handlers return 400 Bad Request instead of 502 Bad Gateway.
+var ErrInvalidInput = errors.New("invalid input")
+
+var (
+	volumeNameRe   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,252}$`)
+	remoteHostName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,255}$`)
+)
+
+// ValidVolumeName reports whether name is a safe named-volume identifier
+// (alnum start, no path separators, NUL bytes, or "..").
+func ValidVolumeName(name string) bool {
+	return volumeNameRe.MatchString(name) && !strings.Contains(name, "..")
+}
+
+// ValidateRemoteServer validates an NFS/SMB server host as an IPv4/IPv6
+// address or safe hostname without mount-option delimiters or control chars.
+func ValidateRemoteServer(server string) error {
+	if server == "" || len(server) > 255 || strings.HasPrefix(server, "-") || strings.Contains(server, "..") {
+		return fmt.Errorf("%w: invalid server %q", ErrInvalidInput, server)
+	}
+	if strings.HasPrefix(server, "[") && strings.HasSuffix(server, "]") {
+		if ip := net.ParseIP(server[1 : len(server)-1]); ip != nil && ip.To4() == nil {
+			return nil
+		}
+		return fmt.Errorf("%w: invalid server %q", ErrInvalidInput, server)
+	}
+	if net.ParseIP(server) != nil {
+		return nil
+	}
+	if !remoteHostName.MatchString(server) {
+		return fmt.Errorf("%w: invalid server %q: must be an IP address or hostname", ErrInvalidInput, server)
+	}
+	return nil
+}
 
 // Port is one published port mapping of a running container.
 type Port struct {

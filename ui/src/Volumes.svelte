@@ -27,7 +27,7 @@
 
   // The backend classifies volumes (kind, anonymous) -- runtime naming
   // conventions are its business, not the UI's.
-  const isNFS = (v: Volume) => v.kind === 'nfs';
+  const isRemote = (v: Volume) => v.kind === 'nfs' || v.kind === 'smb';
 
   $: named = volumes.filter((v) => showAnonymous || !v.anonymous);
   $: anonCount = volumes.filter((v) => v.anonymous).length;
@@ -173,8 +173,8 @@
     <div>
       <h2 class="text-2xl font-bold text-fjord-fg">Volumes</h2>
       <p class="text-sm text-fjord-fg-dim">
-        Engine-managed storage — local and NFS shares. Attach one to a stack from that stack's
-        <b class="text-fjord-fg-muted">Resources</b> tab (podman stacks only).
+        Engine-managed storage for local, NFS, and SMB shares. Attach one to a stack from that stack's
+        <b class="text-fjord-fg-muted">Services</b> tab (podman stacks only).
       </p>
     </div>
     <button
@@ -214,7 +214,7 @@
       <EmptyState
         icon="drive"
         title="No Volumes"
-        description="Create a named volume to mount local or NFS storage into your stacks."
+        description="Create a named volume to mount local, NFS, or SMB storage into your stacks."
         actionLabel="New Volume…"
         on:action={openCreate}
       />
@@ -222,16 +222,18 @@
       <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
         {#each named as v}
           <div class="flex items-center gap-3 px-4 py-3">
-            <div class="shrink-0 text-fjord-fg-muted"><Icon name={isNFS(v) ? 'globe' : 'drive'} size={18} /></div>
+            <div class="shrink-0 text-fjord-fg-muted"><Icon name={isRemote(v) ? 'globe' : 'drive'} size={18} /></div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
                 <span class="font-mono text-sm text-fjord-fg truncate">{v.name}</span>
-                {#if isNFS(v)}
+                {#if v.kind === 'nfs'}
                   <span class="text-[11px] font-medium bg-fjord-accent/20 text-fjord-accent px-1.5 py-0.5 rounded">NFS</span>
+                {:else if v.kind === 'smb'}
+                  <span class="text-[11px] font-medium bg-fjord-accent/20 text-fjord-accent px-1.5 py-0.5 rounded">SMB</span>
                 {/if}
               </div>
               <div class="text-xs text-fjord-fg-dim font-mono truncate">
-                {#if isNFS(v)}{v.options?.device}{v.options?.o ? ` (${v.options.o})` : ''}{:else}{v.mountpoint}{/if}
+                {#if isRemote(v)}{v.options?.device}{v.options?.o ? ` (${v.options.o})` : ''}{:else}{v.mountpoint}{/if}
               </div>
             </div>
             {#if v.usedBy?.length}
