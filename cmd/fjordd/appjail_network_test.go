@@ -515,3 +515,70 @@ services:
 		}
 	}
 }
+
+func TestDirectorAttachmentsDisambiguatesSharedBridge(t *testing.T) {
+	dir := t.TempDir()
+	// Lexical order puts t-lan-dhcp before t-lan-pool and t-lan-static, all sharing tlanbr.
+	files := map[string]string{
+		"t-lan-dhcp.conflist": `{"cniVersion":"0.4.0","name":"t-lan-dhcp","plugins":[{"type":"epair","master":"tlanbr","ipam":{"type":"dhcp"}}]}`,
+		"t-lan-pool.conflist": `{"cniVersion":"0.4.0","name":"t-lan-pool","plugins":[{"type":"epair","master":"tlanbr","ipam":{"type":"host-local","ranges":[[{"subnet":"192.168.99.0/24","rangeStart":"192.168.99.100","rangeEnd":"192.168.99.150","gateway":"192.168.99.1"}]]}}]}`,
+		"t-lan-static.conflist": `{
+  "cniVersion":"0.4.0",
+  "name":"t-lan-static",
+  "x-fjord":{"subnet":"192.168.99.0/24","gateway":"192.168.99.1","subnet6":"fd86:c3::/64","gateway6":"fd86:c3::1"},
+  "plugins":[{"type":"epair","master":"tlanbr","ipam":{"type":"static"}}]
+}`,
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(hostnet.UseConflists(dir))
+
+	// Static attachment on t-lan-static must resolve to t-lan-static even when t-lan-dhcp sorts first.
+	const staticDir = `services:
+  web:
+    name: t_aj_web
+    options:
+      - bridge: 'epair:taj bridge:tlanbr'
+      - ifconfig: 'sb_taj:192.168.99.239/24'
+      - defaultrouter: '192.168.99.1'
+      - ifconfig6: 'sb_taj:inet6 fd86:c3::239/64'
+      - defaultrouter6: 'fd86:c3::1'
+`
+	staticCompose := "services:\n  web:\n    image: app\n    networks:\n      t-lan-static:\n        ipv4_address: 192.168.99.239\nnetworks:\n  t-lan-static:\n    external: true\n"
+	atts := directorAttachmentsWithCompose(staticDir, staticCompose)
+	if len(atts) != 1 || atts[0].Network != "t-lan-static" || atts[0].IP != "192.168.99.239" || atts[0].IP6 != "fd86:c3::239" {
+		t.Fatalf("static attachment = %+v, want t-lan-static", atts)
+	}
+
+	// Pool vs static on the same bridge/v4-subnet disambiguates via compose hint.
+	const v4Dir = `services:
+  web:
+    name: t_aj_web
+    options:
+      - bridge: 'epair:taj bridge:tlanbr'
+      - ifconfig: 'sb_taj:192.168.99.239/24'
+      - defaultrouter: '192.168.99.1'
+`
+	poolCompose := "services:\n  web:\n    image: app\n    networks:\n      t-lan-pool:\n        ipv4_address: 192.168.99.239\nnetworks:\n  t-lan-pool:\n    external: true\n"
+	poolAtts := directorAttachmentsWithCompose(v4Dir, poolCompose)
+	if len(poolAtts) != 1 || poolAtts[0].Network != "t-lan-pool" {
+		t.Fatalf("pool attachment = %+v, want t-lan-pool", poolAtts)
+	}
+
+	// DHCP attachment resolves to t-lan-dhcp even if compose hint is absent or stale.
+	const dhcpDir = `services:
+  web:
+    name: t_aj_web
+    options:
+      - bridge: 'epair:taj bridge:tlanbr'
+      - dhcp: 'sb_taj'
+      - device: 'path bpf unhide'
+`
+	dhcpAtts := directorAttachmentsWithCompose(dhcpDir, staticCompose)
+	if len(dhcpAtts) != 1 || dhcpAtts[0].Network != "t-lan-dhcp" {
+		t.Fatalf("dhcp attachment = %+v, want t-lan-dhcp", dhcpAtts)
+	}
+}

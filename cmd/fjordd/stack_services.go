@@ -123,7 +123,7 @@ func directorServiceViews(st *stack.Stack) []serviceView {
 	}
 	root := doc.Content[0]
 	env := st.EnvMap()
-	project, perSvc, order := directorAttachmentsByService(st.Director)
+	project, perSvc, order := directorAttachmentsByServiceWithCompose(st.Director, st.Compose)
 	devices := directorVolumeDevices(root, env)
 
 	var out []serviceView

@@ -979,3 +979,477 @@ exit 1
 		t.Errorf("%s should be removed after clean directorDown, stat err=%v", directorCreatedJailsFile, err)
 	}
 }
+
+func TestBackendRecreateFullProjectAndSubset(t *testing.T) {
+	isolateDirectorTest(t)
+
+	oldWindow, oldJID, oldProcs, oldHealth := healthWindow, jailJID, jailProcs, jailHealth
+	healthWindow = 10 * time.Millisecond
+	jailJID = func(context.Context, string) string { return "42" }
+	jailProcs = func(context.Context, string) int { return 3 }
+	jailHealth = func(context.Context, string, composepkg.Service) (string, string) { return "running", "" }
+	t.Cleanup(func() {
+		healthWindow, jailJID, jailProcs, jailHealth = oldWindow, oldJID, oldProcs, oldHealth
+	})
+
+	dir := t.TempDir()
+	spec := "services:\n  web:\n    name: aj_web\n  db:\n    name: aj_db\n"
+	if err := os.WriteFile(filepath.Join(dir, "appjail-director.yml"), []byte(spec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stateDir := t.TempDir()
+	for _, j := range []string{"aj_web", "aj_db"} {
+		if err := os.WriteFile(filepath.Join(stateDir, j), []byte("up\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	directorCalls := filepath.Join(stateDir, "director.log")
+	destroyLog := filepath.Join(stateDir, "destroy.log")
+
+	binDir := t.TempDir()
+	directorScript := `#!/bin/sh
+printf '%s\n' "$*" >> "` + directorCalls + `"
+case "$1" in
+  down)
+    rm -f "` + stateDir + `/aj_web" "` + stateDir + `/aj_db"
+    exit 0
+    ;;
+  up)
+    touch "` + stateDir + `/aj_web" "` + stateDir + `/aj_db"
+    echo "Creating web (aj_web) ... Done."
+    echo "Creating db (aj_db) ... Done."
+    exit 0
+    ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail-director"), []byte(directorScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appjailScript := `#!/bin/sh
+STATE_DIR="` + stateDir + `"
+DESTROY_LOG="` + destroyLog + `"
+case "$1:$2:$3:$4:$5" in
+  jail:get:--:*:name)
+    [ -f "$STATE_DIR/$4" ] && exit 0 || exit 1
+    ;;
+  status:-q:*)
+    [ -f "$STATE_DIR/$3" ] && exit 0 || exit 1
+    ;;
+  stop:--:*)
+    exit 0
+    ;;
+  jail:destroy:-f:--:*)
+    rm -f "$STATE_DIR/$5"
+    printf '%s\n' "$5" >> "$DESTROY_LOG"
+    exit 0
+    ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail"), []byte(appjailScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	buildahScript := "#!/bin/sh\necho 'buildah should not be called by Recreate' >&2\nexit 99\n"
+	if err := os.WriteFile(filepath.Join(binDir, "buildah"), []byte(buildahScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	b := NewBackend()
+	st := &stack.Stack{Name: "aj", Dir: dir, Director: spec}
+
+	// Subset recreate destroys only the named jail and runs `up` without `down --destroy`.
+	rc, err := b.Recreate(t.Context(), st, []string{"web"})
+	if err != nil {
+		t.Fatalf("Recreate(subset): %v", err)
+	}
+	outBytes, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil {
+		t.Fatalf("ReadAll(subset): %v", err)
+	}
+	if strings.Contains(string(outBytes), "[error]") {
+		t.Fatalf("unexpected [error] in subset Recreate:\n%s", outBytes)
+	}
+	calls, _ := os.ReadFile(directorCalls)
+	if strings.Contains(string(calls), "down --destroy") {
+		t.Errorf("subset Recreate must not run down --destroy, got:\n%s", calls)
+	}
+	destroyed, _ := os.ReadFile(destroyLog)
+	if strings.TrimSpace(string(destroyed)) != "aj_web" {
+		t.Errorf("subset Recreate destroyed = %q, want aj_web", string(destroyed))
+	}
+
+	// Full project recreate runs `down --destroy` then `up`.
+	_ = os.WriteFile(directorCalls, nil, 0o644)
+	_ = os.WriteFile(destroyLog, nil, 0o644)
+	rc2, err := b.Recreate(t.Context(), st, []string{"web", "db"})
+	if err != nil {
+		t.Fatalf("Recreate(full): %v", err)
+	}
+	outBytes2, err := io.ReadAll(rc2)
+	rc2.Close()
+	if err != nil {
+		t.Fatalf("ReadAll(full): %v", err)
+	}
+	if strings.Contains(string(outBytes2), "[error]") {
+		t.Fatalf("unexpected [error] in full Recreate:\n%s", outBytes2)
+	}
+	calls2, _ := os.ReadFile(directorCalls)
+	if !strings.Contains(string(calls2), "down --destroy") || !strings.Contains(string(calls2), "\nup\n") {
+		t.Errorf("full Recreate should run down --destroy and up, got:\n%s", calls2)
+	}
+}
+
+func TestBackendRecreateUnnamedSwitchesToFullProjectAndSkipsForeignOwner(t *testing.T) {
+	isolateDirectorTest(t)
+
+	oldWindow, oldJID, oldProcs, oldHealth := healthWindow, jailJID, jailProcs, jailHealth
+	healthWindow = 10 * time.Millisecond
+	jailJID = func(context.Context, string) string { return "42" }
+	jailProcs = func(context.Context, string) int { return 3 }
+	jailHealth = func(context.Context, string, composepkg.Service) (string, string) { return "running", "" }
+	t.Cleanup(func() {
+		healthWindow, jailJID, jailProcs, jailHealth = oldWindow, oldJID, oldProcs, oldHealth
+	})
+
+	dir := t.TempDir()
+	spec := "services:\n  unnamed:\n    options:\n      - from: x\n  named:\n    name: aj_named\n  foreign:\n    name: other_jail\n"
+	if err := os.WriteFile(filepath.Join(dir, "appjail-director.yml"), []byte(spec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DIRECTOR_PROJECT=aj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stateDir := t.TempDir()
+	for _, j := range []string{"unnamed", "aj_named", "other_jail"} {
+		if err := os.WriteFile(filepath.Join(stateDir, j), []byte("up\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	directorCalls := filepath.Join(stateDir, "director.log")
+	destroyLog := filepath.Join(stateDir, "destroy.log")
+
+	binDir := t.TempDir()
+	directorScript := `#!/bin/sh
+printf '%s\n' "$*" >> "` + directorCalls + `"
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail-director"), []byte(directorScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appjailScript := `#!/bin/sh
+STATE_DIR="` + stateDir + `"
+DESTROY_LOG="` + destroyLog + `"
+case "$1:$2:$3:$4:$5" in
+  jail:get:--:*:name)
+    [ -f "$STATE_DIR/$4" ] && exit 0 || exit 1
+    ;;
+  status:-q:*)
+    [ -f "$STATE_DIR/$3" ] && exit 0 || exit 1
+    ;;
+  stop:--:*)
+    exit 0
+    ;;
+  jail:destroy:-f:--:*)
+    rm -f "$STATE_DIR/$5"
+    printf '%s\n' "$5" >> "$DESTROY_LOG"
+    exit 0
+    ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail"), []byte(appjailScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	b := NewBackend()
+	st := &stack.Stack{Name: "aj", Dir: dir, Director: spec}
+
+	// Subset recreate of a service without explicit `name:` must switch to fullProject (`down --destroy`).
+	rc, err := b.Recreate(t.Context(), st, []string{"unnamed"})
+	if err != nil {
+		t.Fatalf("Recreate(unnamed): %v", err)
+	}
+	outBytes, _ := io.ReadAll(rc)
+	rc.Close()
+	if strings.Contains(string(outBytes), "[error]") {
+		t.Fatalf("unexpected [error] in unnamed Recreate:\n%s", outBytes)
+	}
+	calls, _ := os.ReadFile(directorCalls)
+	if !strings.Contains(string(calls), "down --destroy") {
+		t.Errorf("unnamed subset Recreate must run down --destroy, got:\n%s", calls)
+	}
+
+	// Subset recreate of an explicitly named jail owned by another director project must skip destroyJail.
+	_ = os.WriteFile(directorCalls, nil, 0o644)
+	_ = os.WriteFile(destroyLog, nil, 0o644)
+	lookupDirectorProjects = func() map[string]string {
+		return map[string]string{"other_jail": "other-project"}
+	}
+	rc2, err := b.Recreate(t.Context(), st, []string{"foreign"})
+	if err != nil {
+		t.Fatalf("Recreate(foreign): %v", err)
+	}
+	outBytes2, _ := io.ReadAll(rc2)
+	rc2.Close()
+	if !strings.Contains(string(outBytes2), "[warn] foreign: skipping other_jail (owned by director project other-project)") {
+		t.Errorf("expected foreign ownership skip warning, got:\n%s", outBytes2)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "other_jail")); err != nil {
+		t.Errorf("foreign jail must not be destroyed: %v", err)
+	}
+	destroyed, _ := os.ReadFile(destroyLog)
+	if strings.Contains(string(destroyed), "other_jail") {
+		t.Errorf("destroyLog must not include other_jail, got %q", string(destroyed))
+	}
+}
+
+func TestBackendRecreateExpandsWithDependentsInDirectorOnly(t *testing.T) {
+	isolateDirectorTest(t)
+
+	oldWindow, oldJID, oldProcs, oldHealth := healthWindow, jailJID, jailProcs, jailHealth
+	healthWindow = 10 * time.Millisecond
+	jailJID = func(context.Context, string) string { return "42" }
+	jailProcs = func(context.Context, string) int { return 3 }
+	jailHealth = func(context.Context, string, composepkg.Service) (string, string) { return "running", "" }
+	t.Cleanup(func() {
+		healthWindow, jailJID, jailProcs, jailHealth = oldWindow, oldJID, oldProcs, oldHealth
+	})
+
+	dir := t.TempDir()
+	spec := "services:\n  db:\n    name: aj_db\n  web:\n    name: aj_web\n  worker:\n    name: aj_worker\n"
+	compose := "services:\n  db:\n    image: postgres\n  web:\n    image: app\n    depends_on:\n      - db\n  composeonly:\n    image: sidecar\n    depends_on:\n      - db\n  worker:\n    image: worker\n"
+	if err := os.WriteFile(filepath.Join(dir, "appjail-director.yml"), []byte(spec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stateDir := t.TempDir()
+	for _, j := range []string{"aj_db", "aj_web", "aj_worker"} {
+		if err := os.WriteFile(filepath.Join(stateDir, j), []byte("up\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	destroyLog := filepath.Join(stateDir, "destroy.log")
+
+	binDir := t.TempDir()
+	directorScript := `#!/bin/sh
+case "$1" in
+  up)
+    touch "` + stateDir + `/aj_db" "` + stateDir + `/aj_web" "` + stateDir + `/aj_worker"
+    exit 0
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail-director"), []byte(directorScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appjailScript := `#!/bin/sh
+STATE_DIR="` + stateDir + `"
+DESTROY_LOG="` + destroyLog + `"
+case "$1:$2:$3:$4:$5" in
+  jail:get:--:*:name)
+    [ -f "$STATE_DIR/$4" ] && exit 0 || exit 1
+    ;;
+  status:-q:*)
+    [ -f "$STATE_DIR/$3" ] && exit 0 || exit 1
+    ;;
+  stop:--:*)
+    exit 0
+    ;;
+  jail:destroy:-f:--:*)
+    rm -f "$STATE_DIR/$5"
+    printf '%s\n' "$5" >> "$DESTROY_LOG"
+    exit 0
+    ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail"), []byte(appjailScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	b := NewBackend()
+	st := &stack.Stack{Name: "aj", Dir: dir, Director: spec, Compose: compose}
+
+	rc, err := b.Recreate(t.Context(), st, []string{"db"})
+	if err != nil {
+		t.Fatalf("Recreate(db): %v", err)
+	}
+	outBytes, _ := io.ReadAll(rc)
+	rc.Close()
+	if strings.Contains(string(outBytes), "[error]") {
+		t.Fatalf("unexpected [error] in Recreate(db):\n%s", outBytes)
+	}
+	destroyedBytes, _ := os.ReadFile(destroyLog)
+	destroyed := string(destroyedBytes)
+	if !strings.Contains(destroyed, "aj_db") || !strings.Contains(destroyed, "aj_web") {
+		t.Errorf("expected aj_db and dependent aj_web destroyed, got %q", destroyed)
+	}
+	if strings.Contains(destroyed, "aj_worker") {
+		t.Errorf("independent service aj_worker must not be destroyed, got %q", destroyed)
+	}
+
+	if _, err := b.Recreate(t.Context(), st, []string{"missing"}); err == nil || !strings.Contains(err.Error(), `"missing"`) {
+		t.Fatalf("unknown requested service must still fail, got %v", err)
+	}
+}
+
+func TestDirectorProjectChangeAcrossUpRecreateAndDown(t *testing.T) {
+	isolateDirectorTest(t)
+
+	oldWindow, oldJID, oldProcs, oldHealth := healthWindow, jailJID, jailProcs, jailHealth
+	healthWindow = 10 * time.Millisecond
+	jailJID = func(context.Context, string) string { return "42" }
+	jailProcs = func(context.Context, string) int { return 3 }
+	jailHealth = func(context.Context, string, composepkg.Service) (string, string) { return "running", "" }
+	t.Cleanup(func() {
+		healthWindow, jailJID, jailProcs, jailHealth = oldWindow, oldJID, oldProcs, oldHealth
+	})
+
+	dir := t.TempDir()
+	spec := "services:\n  web:\n    name: aj_web\n"
+	if err := os.WriteFile(filepath.Join(dir, "appjail-director.yml"), []byte(spec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DIRECTOR_PROJECT=oldproj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stateDir := t.TempDir()
+	directorCalls := filepath.Join(stateDir, "director.log")
+	destroyLog := filepath.Join(stateDir, "destroy.log")
+
+	binDir := t.TempDir()
+	directorScript := `#!/bin/sh
+printf 'proj=%s args=%s\n' "$DIRECTOR_PROJECT" "$*" >> "` + directorCalls + `"
+case "$1" in
+  up)
+    touch "` + stateDir + `/aj_web"
+    exit 0
+    ;;
+  down)
+    for a in "$@"; do
+      if [ "$a" = "oldproj" ]; then
+        exit 0
+      fi
+    done
+    echo "Project not found" >&2
+    exit 1
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail-director"), []byte(directorScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appjailScript := `#!/bin/sh
+STATE_DIR="` + stateDir + `"
+DESTROY_LOG="` + destroyLog + `"
+case "$1:$2:$3:$4:$5" in
+  jail:get:--:*:name)
+    [ -f "$STATE_DIR/$4" ] && exit 0 || exit 1
+    ;;
+  status:-q:*)
+    [ -f "$STATE_DIR/$3" ] && exit 0 || exit 1
+    ;;
+  stop:--:*)
+    exit 0
+    ;;
+  jail:destroy:-f:--:*)
+    rm -f "$STATE_DIR/$5"
+    printf '%s\n' "$5" >> "$DESTROY_LOG"
+    exit 0
+    ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail"), []byte(appjailScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	b := NewBackend()
+	st := &stack.Stack{Name: "aj", Dir: dir, Director: spec}
+
+	// Up records `.director-project` = oldproj.
+	rcUp, err := b.Up(t.Context(), st)
+	if err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	_, _ = io.ReadAll(rcUp)
+	rcUp.Close()
+	if got := readActiveProject(dir); got != "oldproj" {
+		t.Fatalf("active project after Up = %q, want oldproj", got)
+	}
+
+	// Change DIRECTOR_PROJECT in .env to newproj while director state still records aj_web under oldproj.
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DIRECTOR_PROJECT=newproj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lookupDirectorProjects = func() map[string]string {
+		return map[string]string{"aj_web": "oldproj", "other_jail": "unrelated"}
+	}
+	_ = os.WriteFile(directorCalls, nil, 0o644)
+	_ = os.WriteFile(destroyLog, nil, 0o644)
+
+	// Recreate tears down oldproj (`down -p oldproj --destroy`) before `down --destroy`,
+	// destroys leftover oldproj jails without skipping them, and updates `.director-project`.
+	rcRec, err := b.Recreate(t.Context(), st, []string{"web"})
+	if err != nil {
+		t.Fatalf("Recreate: %v", err)
+	}
+	outRec, _ := io.ReadAll(rcRec)
+	rcRec.Close()
+	if strings.Contains(string(outRec), "[error]") {
+		t.Fatalf("unexpected [error] in Recreate:\n%s", outRec)
+	}
+	if strings.Contains(string(outRec), "skipping jail aj_web") {
+		t.Errorf("must not skip oldproj jail aj_web:\n%s", outRec)
+	}
+	calls, _ := os.ReadFile(directorCalls)
+	oldIdx := strings.Index(string(calls), "down -p oldproj --destroy")
+	newIdx := strings.Index(string(calls), "args=down --destroy")
+	if oldIdx < 0 || newIdx < 0 || oldIdx > newIdx {
+		t.Errorf("expected down -p oldproj --destroy before down --destroy, got:\n%s", calls)
+	}
+	destroyed, _ := os.ReadFile(destroyLog)
+	if !strings.Contains(string(destroyed), "aj_web") {
+		t.Errorf("expected oldproj jail aj_web destroyed by destroyRemainingJails, got %q", string(destroyed))
+	}
+	if got := readActiveProject(dir); got != "newproj" {
+		t.Fatalf("active project after Recreate = %q, want newproj", got)
+	}
+
+	// Down after another DIRECTOR_PROJECT edit clears `.director-project`.
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DIRECTOR_PROJECT=finalproj\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lookupDirectorProjects = func() map[string]string {
+		return map[string]string{"aj_web": "newproj"}
+	}
+	_ = os.WriteFile(directorCalls, nil, 0o644)
+	_ = os.WriteFile(destroyLog, nil, 0o644)
+	rcDown, err := directorDown(t.Context(), st)
+	if err != nil {
+		t.Fatalf("directorDown: %v", err)
+	}
+	outDown, _ := io.ReadAll(rcDown)
+	rcDown.Close()
+	if strings.Contains(string(outDown), "[error]") {
+		t.Fatalf("unexpected [error] in directorDown:\n%s", outDown)
+	}
+	callsDown, _ := os.ReadFile(directorCalls)
+	if !strings.Contains(string(callsDown), "down -p newproj --destroy") {
+		t.Errorf("expected down -p newproj --destroy, got:\n%s", callsDown)
+	}
+	if _, err := os.Stat(filepath.Join(dir, directorActiveProjectFile)); !os.IsNotExist(err) {
+		t.Errorf("%s should be removed after clean directorDown, stat err=%v", directorActiveProjectFile, err)
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -215,5 +216,132 @@ func TestPendingClearedWhenTheCheckStarts(t *testing.T) {
 	io.ReadAll(s.clearPendingAfter("app", []string{"web"}, s.pending.now(), io.NopCloser(strings.NewReader("[error] web was not given the saved changes\n"+engine.WatchStartPrefix+"web stays up\n"))))
 	if !slices.Equal(pending(), []string{"web"}) {
 		t.Errorf("after a failed recreate: %v, want web pending", pending())
+	}
+}
+
+type fakeRecreatorBackend struct {
+	engine.Backend
+	recreated [][]string
+	upCalls   int
+}
+
+func (f *fakeRecreatorBackend) Up(ctx context.Context, st *stack.Stack) (io.ReadCloser, error) {
+	f.upCalls++
+	return io.NopCloser(strings.NewReader("up\n")), nil
+}
+
+func (f *fakeRecreatorBackend) Recreate(ctx context.Context, st *stack.Stack, services []string) (io.ReadCloser, error) {
+	f.recreated = append(f.recreated, append([]string(nil), services...))
+	return io.NopCloser(strings.NewReader(engine.WatchStartPrefix + strings.Join(services, ", ") + " stays up\n")), nil
+}
+
+func TestStackSaveAndUpAppliesDirectorPendingServices(t *testing.T) {
+	be := &fakeRecreatorBackend{Backend: engine.Unavailable("fake")}
+	s := &server{
+		manager:   stack.NewManager(t.TempDir()),
+		backends:  map[string]engine.Backend{"fake": be},
+		defEngine: "fake",
+		live:      newLiveStatus(),
+	}
+	const compose = "services:\n  web:\n    image: x\n  db:\n    image: y\n"
+	const dir1 = "options:\n  - virtualnet: ':<random> default'\n  - nat:\nservices:\n  web:\n    name: aj_web\n    options:\n      - expose: '8080:80 proto:tcp'\n  db:\n    name: aj_db\n"
+	if err := s.manager.Save(&stack.Stack{Name: "aj", Compose: compose, Director: dir1, Makejail: "OPTION from=x\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.manager.EnsureState("aj"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.manager.SetEngine("aj", "fake"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edit only web's director options; compose stays identical.
+	const dir2 = "options:\n  - virtualnet: ':<random> default'\n  - nat:\nservices:\n  web:\n    name: aj_web\n    options:\n      - expose: '8081:80 proto:tcp'\n  db:\n    name: aj_db\n"
+	body := `{"compose":"services:\n  web:\n    image: x\n  db:\n    image: y\n","director":"options:\n  - virtualnet: ':<random> default'\n  - nat:\nservices:\n  web:\n    name: aj_web\n    options:\n      - expose: '8081:80 proto:tcp'\n  db:\n    name: aj_db\n"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/stacks/aj/save", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	s.handleStackRoutes(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("save status %d: %s", w.Code, w.Body.String())
+	}
+
+	st, err := s.manager.Get("aj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.pendingFor(st); !slices.Equal(got, []string{"web"}) {
+		t.Fatalf("pendingFor after per-service director edit = %v, want [web] (director=%q)", got, st.Director)
+	}
+
+	// Apply Changes via POST /api/stacks/aj/up must invoke Recreate([web]), not Up.
+	upReq := httptest.NewRequest(http.MethodPost, "/api/stacks/aj/up", nil)
+	upW := httptest.NewRecorder()
+	s.handleStackRoutes(upW, upReq)
+	if upW.Code != http.StatusOK {
+		t.Fatalf("up status %d: %s", upW.Code, upW.Body.String())
+	}
+	if be.upCalls != 0 {
+		t.Errorf("expected Recreate rather than Up, got upCalls=%d", be.upCalls)
+	}
+	if len(be.recreated) != 1 || !slices.Equal(be.recreated[0], []string{"web"}) {
+		t.Errorf("recreated = %+v, want [[web]]", be.recreated)
+	}
+	if state, _ := s.manager.LoadState("aj"); len(state.PendingServices) != 0 {
+		t.Errorf("pending_services not cleared after apply: %v", state.PendingServices)
+	}
+
+	// Project-level director options change marks all director services pending, even without compose.
+	if err := s.manager.Save(&stack.Stack{Name: "native", Director: dir2}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.manager.EnsureState("native")
+	_ = s.manager.SetEngine("native", "fake")
+	nativeSave := `{"director":"options:\n  - virtualnet: 'ajnet:<random> default'\n  - nat:\nservices:\n  web:\n    name: aj_web\n    options:\n      - expose: '8081:80 proto:tcp'\n  db:\n    name: aj_db\n"}`
+	nw := httptest.NewRecorder()
+	s.handleStackRoutes(nw, httptest.NewRequest(http.MethodPost, "/api/stacks/native/save", strings.NewReader(nativeSave)))
+	if nw.Code != http.StatusOK {
+		t.Fatalf("native save status %d: %s", nw.Code, nw.Body.String())
+	}
+	nativeSt, _ := s.manager.Get("native")
+	if got := s.pendingFor(nativeSt); !slices.Equal(got, []string{"db", "web"}) {
+		t.Errorf("pendingFor on native director project-level edit = %v, want [db web]", got)
+	}
+}
+
+func TestDirectorEnvExpansionsAndNonMappingServices(t *testing.T) {
+	// C.1: ${VAR-default}, ${VAR?err}, ${VAR+alt}, and $FOO word boundary ($FOOBAR must not match FOO).
+	dirA := "services:\n  web:\n    name: aj_web\n    options:\n      - expose: !ENV '${WEB_PORT-8080}:80'\n      - setenv: !ENV 'FLAG=${FLAG+on}'\n      - setenv: !ENV 'REQ=${REQ?missing}'\n      - setenv: !ENV 'OTHER=$FOOBAR'\n  db:\n    name: aj_db\n    options:\n      - setenv: !ENV 'PLAIN=$FOO'\n"
+	if got := changedDirectorServices(dirA, "WEB_PORT=8080\nFOO=1\n", "", dirA, "WEB_PORT=8081\nFOO=1\n", "", nil); !slices.Equal(got, []string{"web"}) {
+		t.Errorf("changedDirectorServices(${VAR-default}) = %v, want [web]", got)
+	}
+	if got := changedDirectorServices(dirA, "FLAG=1\nFOO=1\n", "", dirA, "FLAG=2\nFOO=1\n", "", nil); !slices.Equal(got, []string{"web"}) {
+		t.Errorf("changedDirectorServices(${VAR+alt}) = %v, want [web]", got)
+	}
+	if got := changedDirectorServices(dirA, "REQ=a\nFOO=1\n", "", dirA, "REQ=b\nFOO=1\n", "", nil); !slices.Equal(got, []string{"web"}) {
+		t.Errorf("changedDirectorServices(${VAR?err}) = %v, want [web]", got)
+	}
+	if got := changedDirectorServices(dirA, "FOO=1\n", "", dirA, "FOO=2\n", "", nil); !slices.Equal(got, []string{"db"}) {
+		t.Errorf("changedDirectorServices($FOO vs $FOOBAR) = %v, want [db]", got)
+	}
+
+	// C.3: non-mapping service entries must be ignored by directorServiceNamesFromYAML and pendingFor.
+	dirWithNull := "services:\n  web:\n    name: aj_web\n  empty: null\n  scalar: invalid\n"
+	if names := directorServiceNamesFromYAML(dirWithNull); !slices.Equal(names, []string{"web"}) {
+		t.Errorf("directorServiceNamesFromYAML = %v, want [web]", names)
+	}
+	s := &server{manager: stack.NewManager(t.TempDir())}
+	if err := s.manager.Save(&stack.Stack{Name: "aj", Director: dirWithNull}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.manager.EnsureState("aj"); err != nil {
+		t.Fatal(err)
+	}
+	s.recordPending("aj", []string{"web", "empty", "scalar"})
+	st, err := s.manager.Get("aj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.pendingFor(st); !slices.Equal(got, []string{"web"}) {
+		t.Errorf("pendingFor with non-mapping service entries = %v, want [web]", got)
 	}
 }

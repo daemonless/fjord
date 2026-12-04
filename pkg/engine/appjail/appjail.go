@@ -35,6 +35,8 @@ import (
 // Backend drives stacks through AppJail's OCI runtime.
 type Backend struct{}
 
+var _ engine.Recreator = (*Backend)(nil)
+
 // NewBackend returns an appjail backend (nil-safe; availability is checked by
 // the caller before registration).
 func NewBackend() *Backend { return &Backend{} }
@@ -199,6 +201,66 @@ func (b *Backend) Update(ctx context.Context, s *stack.Stack, services []string)
 		return directorUpdate(ctx, s, jails)
 	}
 	return directorUpdateServices(ctx, s, jails)
+}
+
+// Recreate destroys and rebuilds the named services' jails (or the whole
+// director project when every service, an unnamed service, or project-level
+// configuration changed) without pulling images, then checks that they stay up.
+// Implements engine.Recreator.
+func (b *Backend) Recreate(ctx context.Context, s *stack.Stack, services []string) (io.ReadCloser, error) {
+	if directorFile(s) == "" {
+		return nil, errNoDirector(s)
+	}
+	allJails := b.serviceJails(s)
+	jails := allJails
+	if len(services) > 0 {
+		if strings.TrimSpace(s.Compose) != "" {
+			services = expandDirectorDependents(s.Compose, allJails, services)
+		}
+		var err error
+		if jails, err = jailsOf(allJails, services); err != nil {
+			return nil, fmt.Errorf("stack %s: %w", s.Name, err)
+		}
+	}
+	fullProject := len(services) == 0 || len(jails) >= len(allJails)
+	if !fullProject {
+		for _, sj := range jails {
+			if !sj.explicitName {
+				fullProject = true
+				break
+			}
+		}
+	}
+	if !fullProject {
+		if prev := readActiveProject(s.Dir); prev != "" && prev != directorProjectName(s.Dir) {
+			fullProject = true
+		}
+	}
+	return directorRecreate(ctx, s, jails, fullProject)
+}
+
+// expandDirectorDependents adds compose dependents present in allJails while
+// preserving explicitly requested names so unknown services still fail in jailsOf.
+func expandDirectorDependents(composeYAML string, allJails []svcJail, services []string) []string {
+	inAll := make(map[string]bool, len(allJails))
+	for _, sj := range allJails {
+		inAll[sj.svc.Name] = true
+	}
+	seen := make(map[string]bool, len(services))
+	out := make([]string, 0, len(services))
+	for _, name := range services {
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	for _, dep := range composepkg.WithDependents(composeYAML, services) {
+		if !seen[dep] && inAll[dep] {
+			seen[dep] = true
+			out = append(out, dep)
+		}
+	}
+	return out
 }
 
 // noneRunning reports whether none of the jails is up.

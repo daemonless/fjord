@@ -18,6 +18,7 @@ import (
 // numbered. Counted when the step runs, so after an update's teardown.
 func directorUpStep(ctx context.Context, s *stack.Stack) func(io.Writer) error {
 	return func(w io.Writer) error {
+		_ = writeActiveProject(s.Dir, directorProjectName(s.Dir))
 		var build, start int
 		var toBuild []string
 		for _, sj := range directorServices(directorFile(s), s) {

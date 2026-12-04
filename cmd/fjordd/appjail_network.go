@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"hash/fnv"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -467,7 +469,11 @@ func directorServiceNames(root *yaml.Node) []string {
 	}
 	var out []string
 	for i := 0; i+1 < len(services.Content); i += 2 {
-		out = append(out, services.Content[i].Value)
+		key, body := services.Content[i], services.Content[i+1]
+		if key == nil || body == nil || body.Kind != yaml.MappingNode {
+			continue
+		}
+		out = append(out, key.Value)
 	}
 	return out
 }
@@ -819,7 +825,11 @@ func clearDirectorNetworks(directorYML string) (string, error) {
 // The link back to a network name is the bridge: the epair name encodes the
 // interface index, not which network it joined.
 func directorAttachments(directorYML string) []composepkg.Attachment {
-	project, perSvc, order := directorAttachmentsByService(directorYML)
+	return directorAttachmentsWithCompose(directorYML, "")
+}
+
+func directorAttachmentsWithCompose(directorYML, composeYAML string) []composepkg.Attachment {
+	project, perSvc, order := directorAttachmentsByServiceWithCompose(directorYML, composeYAML)
 	// Every jail on a network has an epair of its own, so the same network
 	// appears once per service. This is a list of NETWORKS, and the first
 	// entry for one is the jail that carries the pinned address (the rest
@@ -858,40 +868,76 @@ func directorAttachments(directorYML string) []composepkg.Attachment {
 // carries them on the project and has nothing under its services; one attached
 // since has it the other way round.
 func directorAttachmentsByService(directorYML string) (project []composepkg.Attachment, perSvc map[string][]composepkg.Attachment, order []string) {
+	return directorAttachmentsByServiceWithCompose(directorYML, "")
+}
+
+func directorAttachmentsByServiceWithCompose(directorYML, composeYAML string) (project []composepkg.Attachment, perSvc map[string][]composepkg.Attachment, order []string) {
 	perSvc = map[string][]composepkg.Attachment{}
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(directorYML), &doc) != nil || len(doc.Content) == 0 {
 		return nil, perSvc, nil
 	}
 	root := doc.Content[0]
-	// The link back to a network name is the bridge: the epair name encodes
-	// the interface index, not which network it joined.
-	byBridge := map[string]string{}
+	// Multiple host networks can share one bridge (e.g. a DHCP network and a
+	// static/pool network on the same bridge). Collect every candidate per
+	// bridge so parseNetOptions can disambiguate using dhcp vs IP/subnet and
+	// the compose's recorded network names.
+	byBridge := map[string][]hostnet.Network{}
 	for _, d := range hostnet.List() {
 		if d.Bridge != "" {
-			if _, dup := byBridge[d.Bridge]; !dup {
-				byBridge[d.Bridge] = d.Name
+			byBridge[d.Bridge] = append(byBridge[d.Bridge], d)
+		}
+	}
+	var stackHints, allHints []string
+	svcHints := map[string][]string{}
+	if composeYAML != "" {
+		for _, a := range composepkg.AttachedNetworks(composeYAML) {
+			if a.Network != "" {
+				stackHints = append(stackHints, a.Network)
+			}
+		}
+		for svc, list := range composepkg.ServiceAttachments(composeYAML) {
+			for _, a := range list {
+				if a.Network != "" {
+					svcHints[svc] = append(svcHints[svc], a.Network)
+					allHints = append(allHints, a.Network)
+				}
 			}
 		}
 	}
-	project = parseNetOptions(mapKey(root, "options"), byBridge, "")
+	projHints := stackHints
+	if len(projHints) == 0 {
+		projHints = allHints
+	}
+	project = parseNetOptions(mapKey(root, "options"), byBridge, "", projHints)
 	order = directorServiceNames(root)
 	for _, name := range order {
-		if atts := parseNetOptions(mapKey(directorService(root, name), "options"), byBridge, name); len(atts) > 0 {
+		hints := svcHints[name]
+		if len(hints) == 0 {
+			hints = stackHints
+		}
+		if atts := parseNetOptions(mapKey(directorService(root, name), "options"), byBridge, name, hints); len(atts) > 0 {
 			perSvc[name] = atts
 		}
 	}
 	return project, perSvc, order
 }
 
+type parsedNetOpt struct {
+	att    composepkg.Attachment
+	bridge string
+	isDHCP bool
+}
+
 // parseNetOptions turns one director options list into the attachments it
-// describes. ifconfig and macaddr name an epair written by an earlier entry in
-// the same list, so they are matched by interface rather than by position.
-func parseNetOptions(opts *yaml.Node, byBridge map[string]string, service string) []composepkg.Attachment {
+// describes. ifconfig, dhcp and macaddr name an epair written by an earlier
+// entry in the same list, so they are matched by interface rather than by
+// position.
+func parseNetOptions(opts *yaml.Node, byBridge map[string][]hostnet.Network, service string, hints []string) []composepkg.Attachment {
 	if opts == nil || opts.Kind != yaml.SequenceNode {
 		return nil
 	}
-	var out []composepkg.Attachment
+	var items []parsedNetOpt
 	byIface := map[string]int{}
 	for _, item := range opts.Content {
 		if item.Kind != yaml.MappingNode || len(item.Content) < 2 {
@@ -912,9 +958,11 @@ func parseNetOptions(opts *yaml.Node, byBridge map[string]string, service string
 			if iface == "" {
 				continue
 			}
-			byIface[iface] = len(out)
-			out = append(out, composepkg.Attachment{
-				Network: byBridge[br], Service: service, Iface: "sb_" + iface})
+			byIface[iface] = len(items)
+			items = append(items, parsedNetOpt{
+				att:    composepkg.Attachment{Service: service, Iface: "sb_" + iface},
+				bridge: br,
+			})
 		case "virtualnet":
 			// `<network>:<iface> [default] [address:<ip>]`. An empty network
 			// name is appjail's own default NAT -- the bridge state, not a
@@ -933,16 +981,24 @@ func parseNetOptions(opts *yaml.Node, byBridge map[string]string, service string
 					att.IP = v
 				}
 			}
-			out = append(out, att)
+			items = append(items, parsedNetOpt{att: att})
+		case "dhcp":
+			// `sb_<iface>`
+			if fields := strings.Fields(val); len(fields) > 0 {
+				name := strings.TrimPrefix(fields[0], "sb_")
+				if i, found := byIface[name]; found {
+					items[i].isDHCP = true
+				}
+			}
 		case "ifconfig", "ifconfig6":
 			// `sb_<iface>:[inet |inet6 ]<ip>/<prefix>`
 			if name, rest, ok := strings.Cut(strings.TrimPrefix(val, "sb_"), ":"); ok {
 				if i, found := byIface[name]; found {
 					if addr, ok := parseIfconfigAddr(rest); ok {
 						if addr.Is6() {
-							out[i].IP6 = addr.String()
+							items[i].att.IP6 = addr.String()
 						} else if addr.Is4() {
-							out[i].IP = addr.String()
+							items[i].att.IP = addr.String()
 						}
 					}
 				}
@@ -951,12 +1007,82 @@ func parseNetOptions(opts *yaml.Node, byBridge map[string]string, service string
 			// `sb_<iface>:<mac>`
 			if name, mac, ok := strings.Cut(strings.TrimPrefix(val, "sb_"), ":"); ok {
 				if i, found := byIface[name]; found {
-					out[i].MAC = mac
+					items[i].att.MAC = mac
 				}
 			}
 		}
 	}
+	out := make([]composepkg.Attachment, 0, len(items))
+	for _, it := range items {
+		if it.bridge != "" {
+			it.att.Network = resolveBridgeNetwork(byBridge[it.bridge], it.isDHCP, it.att.IP, it.att.IP6, hints)
+		}
+		out = append(out, it.att)
+	}
 	return out
+}
+
+func resolveBridgeNetwork(candidates []hostnet.Network, isDHCP bool, ipStr, ip6Str string, hints []string) string {
+	if len(candidates) == 0 {
+		return ""
+	}
+	if len(candidates) == 1 {
+		return candidates[0].Name
+	}
+	ip, _ := netip.ParseAddr(ipStr)
+	ip6, _ := netip.ParseAddr(ip6Str)
+	hasHint := func(name string) bool {
+		for _, h := range hints {
+			if h == name {
+				return true
+			}
+		}
+		return false
+	}
+	bestIdx, bestScore := 0, -10000
+	for i, d := range candidates {
+		score := 0
+		if isDHCP {
+			if d.DHCP {
+				score += 100
+			} else {
+				score -= 100
+			}
+		} else if ip.IsValid() || ip6.IsValid() {
+			if !d.DHCP {
+				score += 20
+			}
+		}
+		if ip.IsValid() && d.Subnet != "" {
+			if p, err := netip.ParsePrefix(d.Subnet); err == nil {
+				if p.Contains(ip) {
+					score += 40
+				} else {
+					score -= 100
+				}
+			}
+		}
+		if ip6.IsValid() && d.Subnet6 != "" {
+			if p, err := netip.ParsePrefix(d.Subnet6); err == nil {
+				if p.Contains(ip6) {
+					score += 40
+				} else {
+					score -= 100
+				}
+			}
+		}
+		if hasHint(d.Name) {
+			score += 30
+		}
+		if d.For == "" || d.For == appjail.Descriptor.Name {
+			score += 5
+		}
+		if score > bestScore {
+			bestScore = score
+			bestIdx = i
+		}
+	}
+	return candidates[bestIdx].Name
 }
 
 func parseIfconfigAddr(rest string) (netip.Addr, bool) {
@@ -1037,4 +1163,168 @@ func mapDelete(n *yaml.Node, key string) {
 			return
 		}
 	}
+}
+
+// directorServiceNamesFromYAML lists service names in an appjail-director.yml document.
+func directorServiceNamesFromYAML(directorYML string) []string {
+	var doc yaml.Node
+	if yaml.Unmarshal([]byte(directorYML), &doc) != nil || len(doc.Content) == 0 {
+		return nil
+	}
+	return directorServiceNames(doc.Content[0])
+}
+
+// changedDirectorServices determines which director services need recreation
+// after a Save, preserving any compose-detected changes and marking all
+// services when project-level director keys, Makejail, or global .env vars change.
+func changedDirectorServices(oldDirector, oldEnv, oldMakejail, newDirector, newEnv, newMakejail string, composeChanged []string) []string {
+	var newDoc yaml.Node
+	if yaml.Unmarshal([]byte(newDirector), &newDoc) != nil || len(newDoc.Content) == 0 || newDoc.Content[0].Kind != yaml.MappingNode {
+		return composeChanged
+	}
+	newRoot := newDoc.Content[0]
+	newNames := directorServiceNames(newRoot)
+	if len(newNames) == 0 {
+		return composeChanged
+	}
+	if oldMakejail != newMakejail {
+		return newNames
+	}
+	var oldDoc yaml.Node
+	if strings.TrimSpace(oldDirector) == "" || yaml.Unmarshal([]byte(oldDirector), &oldDoc) != nil ||
+		len(oldDoc.Content) == 0 || oldDoc.Content[0].Kind != yaml.MappingNode {
+		return newNames
+	}
+	oldRoot := oldDoc.Content[0]
+	if !directorTopLevelEqual(oldRoot, newRoot) {
+		return newNames
+	}
+	changedKeys := diffEnvKeys(envMap(oldEnv), envMap(newEnv))
+	if slices.Contains(changedKeys, "DIRECTOR_PROJECT") {
+		return newNames
+	}
+	if len(changedKeys) > 0 && (nodeMentionsAnyEnv(oldRoot, changedKeys, true) || nodeMentionsAnyEnv(newRoot, changedKeys, true)) {
+		return newNames
+	}
+	var out []string
+	for _, svc := range newNames {
+		oldSvc := directorService(oldRoot, svc)
+		newSvc := directorService(newRoot, svc)
+		if oldSvc == nil || !yamlNodeEqual(oldSvc, newSvc) || slices.Contains(composeChanged, svc) ||
+			(len(changedKeys) > 0 && (nodeMentionsAnyEnv(oldSvc, changedKeys, false) || nodeMentionsAnyEnv(newSvc, changedKeys, false))) {
+			out = append(out, svc)
+		}
+	}
+	return out
+}
+
+func directorTopLevelEqual(a, b *yaml.Node) bool {
+	topMap := func(root *yaml.Node) map[string][]byte {
+		m := map[string][]byte{}
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			k := root.Content[i].Value
+			if k == "services" {
+				continue
+			}
+			raw, _ := yaml.Marshal(root.Content[i+1])
+			m[k] = raw
+		}
+		return m
+	}
+	ma, mb := topMap(a), topMap(b)
+	if len(ma) != len(mb) {
+		return false
+	}
+	for k, va := range ma {
+		vb, ok := mb[k]
+		if !ok || !bytes.Equal(va, vb) {
+			return false
+		}
+	}
+	return true
+}
+
+func yamlNodeEqual(a, b *yaml.Node) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	ra, errA := yaml.Marshal(a)
+	rb, errB := yaml.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ra, rb)
+}
+
+func diffEnvKeys(a, b map[string]string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for k, va := range a {
+		if vb, ok := b[k]; !ok || va != vb {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	for k := range b {
+		if !seen[k] {
+			if _, ok := a[k]; !ok {
+				seen[k] = true
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
+func nodeMentionsAnyEnv(n *yaml.Node, keys []string, skipServices bool) bool {
+	if n == nil || len(keys) == 0 {
+		return false
+	}
+	if skipServices && n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == "services" {
+				continue
+			}
+			if nodeMentionsAnyEnv(n.Content[i+1], keys, false) {
+				return true
+			}
+		}
+		return false
+	}
+	raw, err := yaml.Marshal(n)
+	if err != nil {
+		return true
+	}
+	text := string(raw)
+	for _, k := range keys {
+		if mentionsEnvVar(text, k) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionsEnvVar(text, key string) bool {
+	if key == "" {
+		return false
+	}
+	for _, pat := range []string{"${" + key + "}", "${" + key + ":", "${" + key + "-", "${" + key + "?", "${" + key + "+"} {
+		if strings.Contains(text, pat) {
+			return true
+		}
+	}
+	needle := "$" + key
+	for off := 0; off < len(text); {
+		i := strings.Index(text[off:], needle)
+		if i < 0 {
+			return false
+		}
+		end := off + i + len(needle)
+		if end == len(text) || !isEnvNameByte(text[end]) {
+			return true
+		}
+		off += i + 1
+	}
+	return false
+}
+
+func isEnvNameByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }

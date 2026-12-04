@@ -2,6 +2,7 @@ package appjail
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -195,16 +196,33 @@ func recordedImage(ctx context.Context, name string) string {
 	return ""
 }
 
+const (
+	exNoInput     = 66 // sysexits(3) EX_NOINPUT: unset optional OCI field
+	exUnavailable = 69 // sysexits(3) EX_UNAVAILABLE: RACCT disabled in kernel
+)
+
+func isExitCode(err error, code int) bool {
+	var exit interface{ ExitCode() int }
+	return errors.As(err, &exit) && exit.ExitCode() == code
+}
+
 // inspectJail gathers a jail's settings with the appjail CLI.
 func inspectJail(ctx context.Context, name string) (jailInfo, error) {
 	var firstErr error
-	run := func(args ...string) string {
-		out, err := exec.CommandContext(ctx, args[0], args[1:]...).Output()
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("%s: %w", strings.Join(args, " "), err)
+	runAllow := func(allowCode int, args ...string) string {
+		out, err := execRuns.Output(ctx, args[0], args[1:]...)
+		if err != nil {
+			if allowCode != 0 && isExitCode(err, allowCode) {
+				return ""
+			}
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", strings.Join(args, " "), err)
+			}
+			return ""
 		}
 		return strings.TrimSpace(string(out))
 	}
+	run := func(args ...string) string { return runAllow(0, args...) }
 	info := jailInfo{Name: name, Env: map[string]string{}}
 	// No -H here: on `jail get` it ADDS the header, where on the list
 	// commands below it takes it away.
@@ -232,17 +250,17 @@ func inspectJail(ctx context.Context, name string) (jailInfo, error) {
 	for _, k := range strings.Fields(run("appjail", "oci", "ls-env", name)) {
 		info.Env[k] = run("appjail", "oci", "get-env", name, k)
 	}
-	info.User = run("appjail", "oci", "get-user", name)
+	info.User = runAllow(exNoInput, "appjail", "oci", "get-user", name)
 	info.Entrypoint = run("appjail", "oci", "get-entrypoint", name)
 	info.Args = run("appjail", "oci", "get-args", name)
-	info.Workdir = run("appjail", "oci", "get-workdir", name)
+	info.Workdir = runAllow(exNoInput, "appjail", "oci", "get-workdir", name)
 	for _, line := range strings.Split(run("appjail-config", "getAll", "-j", name), "\n") {
 		if strings.TrimSpace(line) != "" {
 			info.Params = append(info.Params, line)
 		}
 	}
 	info.NAT = strings.Contains(strings.Join(info.Params, "\n"), "appjail nat on")
-	info.HasLimits = run("appjail", "limits", "list", "-HIpt", name) != ""
+	info.HasLimits = runAllow(exUnavailable, "appjail", "limits", "list", "-HIpt", name) != ""
 	info.HasDevfs = run("appjail", "devfs", "list", "-HIpt", name) != ""
 	return info, firstErr
 }

@@ -83,8 +83,14 @@ func (s *server) pendingFor(st *stack.Stack) []string {
 		return nil
 	}
 	have := map[string]bool{}
-	for _, svc := range composepkg.ParseServices(st.Compose, st.EnvMap()) {
-		have[svc.Name] = true
+	if st.Director != "" {
+		for _, svc := range directorServiceNamesFromYAML(st.Director) {
+			have[svc] = true
+		}
+	} else {
+		for _, svc := range composepkg.ParseServices(st.Compose, st.EnvMap()) {
+			have[svc.Name] = true
+		}
 	}
 	var out []string
 	for _, svc := range state.PendingServices {

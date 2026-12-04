@@ -71,11 +71,19 @@ func forceUnmountJail(ctx context.Context, jail string) ([]string, error) {
 // uncreated service in director's state. Retriable attempts suppress `[error]`
 // so a recovered teardown reports cleanly.
 func downDestroy(ctx context.Context, s stackDirs, w io.Writer) error {
+	return downDestroyProject(ctx, s, "", w)
+}
+
+func downDestroyProject(ctx context.Context, s stackDirs, project string, w io.Writer) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	baseArgs := []string{"down", "--destroy"}
+	if project != "" {
+		baseArgs = []string{"down", "-p", project, "--destroy"}
+	}
 	start := time.Now()
-	out, err := runDirectorResult(ctx, w, s.Dir(), true, true, "down", "--destroy")
+	out, err := runDirectorResult(ctx, w, s.Dir(), true, true, baseArgs...)
 	if err == nil {
 		return nil
 	}
@@ -101,7 +109,7 @@ func downDestroy(ctx context.Context, s stackDirs, w io.Writer) error {
 		}
 		fmt.Fprintf(w, "[fjord] a volume was still mounted and would not come off; forced it and retrying: %s\n",
 			strings.Join(cleared, ", "))
-		_, err = runDirectorResult(ctx, w, s.Dir(), true, true, "down", "--destroy")
+		_, err = runDirectorResult(ctx, w, s.Dir(), true, true, baseArgs...)
 		if err == nil {
 			return nil
 		}
@@ -114,7 +122,8 @@ func downDestroy(ctx context.Context, s stackDirs, w io.Writer) error {
 		}
 	}
 	fmt.Fprintf(w, "[fjord] appjail-director down failed (%v); retrying with --ignore-failed to clean up a partial project\n", err)
-	return runDirector(ctx, w, s.Dir(), true, "down", "--destroy", "--ignore-failed")
+	retryArgs := append(append([]string(nil), baseArgs...), "--ignore-failed")
+	return runDirector(ctx, w, s.Dir(), true, retryArgs...)
 }
 
 // jailsInOutput pulls the jail names appjail named in its own warnings, which

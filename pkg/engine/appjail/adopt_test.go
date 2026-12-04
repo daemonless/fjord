@@ -2,13 +2,15 @@ package appjail
 
 import (
 	"context"
-	"gopkg.in/yaml.v3"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
+	"gopkg.in/yaml.v3"
 )
 
 // Fixture: uptime-kuma on saturn, made by a director project outside fjord.
@@ -211,5 +213,91 @@ func TestConvertJailEnvRoundTripsAwkwardValues(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("%s: got %q, want %q", k, got[k], v)
 		}
+	}
+}
+
+type fakeExitError int
+
+func (e fakeExitError) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e fakeExitError) ExitCode() int { return int(e) }
+
+// Unset OCI user/workdir exit 66 (EX_NOINPUT) and disabled RACCT exits 69
+// (EX_UNAVAILABLE); neither is an error when inspecting a jail for adoption.
+func TestInspectJailAllowsUnsetOCIAndDisabledRACCT(t *testing.T) {
+	old := execRuns
+	t.Cleanup(func() { execRuns = old })
+
+	// Real os/exec ExitError must match isExitCode too.
+	if err := exec.Command("sh", "-c", "exit 66").Run(); !isExitCode(err, exNoInput) {
+		t.Fatalf("isExitCode missed real exit 66: %v", err)
+	}
+
+	execRuns = &scriptedRunner{
+		fn: func(name string, args ...string) ([]byte, error) {
+			cmd := name + " " + strings.Join(args, " ")
+			switch cmd {
+			case "appjail jail get -Ipt -- web networks network_ip4":
+				return []byte("ajnet 10.0.0.8\n"), nil
+			case "appjail expose list -HIpt web hport jport protocol":
+				return []byte("8080\t80\ttcp\n"), nil
+			case "appjail fstab jail web list -HIpt device mountpoint type options":
+				return []byte("/srv/web/html\t/usr/local/www\tnullfs\trw\n"), nil
+			case "appjail oci ls-env web":
+				return []byte("TZ\n"), nil
+			case "appjail oci get-env web TZ":
+				return []byte("UTC\n"), nil
+			case "appjail oci get-user web":
+				return nil, fakeExitError(exNoInput)
+			case "appjail oci get-entrypoint web":
+				return nil, nil
+			case "appjail oci get-args web":
+				return nil, nil
+			case "appjail oci get-workdir web":
+				return nil, fakeExitError(exNoInput)
+			case "appjail-config getAll -j web":
+				return []byte("persist\nexec.prestart+: \"appjail nat on jail \\\"${name}\\\"\"\n"), nil
+			case "appjail limits list -HIpt web":
+				return []byte("RACCT disabled\n"), fakeExitError(exUnavailable)
+			case "appjail devfs list -HIpt web":
+				return nil, nil
+			default:
+				t.Fatalf("unexpected command: %s", cmd)
+				return nil, nil
+			}
+		},
+	}
+
+	info, err := inspectJail(context.Background(), "web")
+	if err != nil {
+		t.Fatalf("inspectJail failed on exit 66/69: %v", err)
+	}
+	if info.User != "" || info.Workdir != "" || info.HasLimits {
+		t.Fatalf("got User=%q Workdir=%q HasLimits=%v, want empty/false", info.User, info.Workdir, info.HasLimits)
+	}
+	if info.Network != "ajnet" || info.Address != "10.0.0.8" || !info.NAT {
+		t.Fatalf("network/nat = %+v", info)
+	}
+	if len(info.Exposes) != 1 || info.Exposes[0] != (exposeEntry{"8080", "80", "tcp"}) {
+		t.Fatalf("exposes = %+v", info.Exposes)
+	}
+	if info.Env["TZ"] != "UTC" {
+		t.Fatalf("env = %+v", info.Env)
+	}
+
+	// Unexpected exit codes still fail inspection.
+	execRuns = &scriptedRunner{
+		fn: func(name string, args ...string) ([]byte, error) {
+			cmd := name + " " + strings.Join(args, " ")
+			if cmd == "appjail oci get-user web" {
+				return nil, fakeExitError(65)
+			}
+			if cmd == "appjail jail get -Ipt -- web networks network_ip4" {
+				return []byte("ajnet 10.0.0.8\n"), nil
+			}
+			return nil, nil
+		},
+	}
+	if _, err := inspectJail(context.Background(), "web"); err == nil {
+		t.Fatal("expected error when get-user exits 65")
 	}
 }
