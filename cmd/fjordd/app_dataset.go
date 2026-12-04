@@ -14,19 +14,60 @@ import (
 	"github.com/daemonless/fjord/pkg/stack"
 )
 
-// snapshotBeforeUpdateFn and pruneAutomaticSnapshotsFn are the dataset hooks
-// snapshotBeforeUpdate calls; tests replace them.
+// Dataset hooks replaced by tests.
 var (
 	snapshotBeforeUpdateFn    = dataset.Snapshot
 	pruneAutomaticSnapshotsFn = dataset.PruneAutomaticSnapshots
+	setSnapshotKeepFn         = dataset.SetSnapshotKeep
+	liveDatasetByTagFn        = dataset.LiveByTag
 )
+
+// resolveStackDataset returns the stack's live ZFS dataset from state.json,
+// falling back to the ZFS fjord:stack tag for adopted datasets whose state
+// does not yet record the dataset name.
+func resolveStackDataset(ctx context.Context, name string, state *stack.State) string {
+	if state != nil && state.Dataset != "" {
+		return state.Dataset
+	}
+	if ds, ok := liveDatasetByTagFn(ctx, name); ok {
+		return ds
+	}
+	return ""
+}
+
+// shouldSkipSnapshotPrune reports whether automatic snapshot pruning should be
+// paused for name so a failing stack never ages out its last good snapshot.
+func (s *server) shouldSkipSnapshotPrune(name string, state *stack.State) bool {
+	if state == nil || state.LastFailure != nil || state.AutoRollback != nil || state.HasFailureNotice(stack.NoticeAutoUpdate) {
+		return true
+	}
+	return s != nil && s.health.hasActiveFailure(name)
+}
+
+// pinUpdateSnapshotOnFailure marks state.UpdateSnapshot with fjord:keep=1 so a
+// failed update's pre-update snapshot stays protected from retention pruning.
+func (s *server) pinUpdateSnapshotOnFailure(ctx context.Context, name string, state *stack.State) {
+	if state == nil || state.UpdateSnapshot == "" {
+		return
+	}
+	ds := resolveStackDataset(ctx, name, state)
+	if ds == "" {
+		ds, _, _ = strings.Cut(state.UpdateSnapshot, "@")
+	}
+	if ds == "" {
+		return
+	}
+	if err := setSnapshotKeepFn(ctx, ds, state.UpdateSnapshot, name, true); err != nil {
+		log.Printf("pin failed update snapshot %s: %v", state.UpdateSnapshot, err)
+	}
+}
 
 // snapshotBeforeUpdate takes an automatic pre-update ZFS restore point of a
 // stack's own dataset and records it in state.json. Plain-folder stacks and
 // stacks whose restore point policy is "off" are skipped. Returns an error
 // when snapshotting an eligible stack fails so automatic updates abort safely.
 func (s *server) snapshotBeforeUpdate(ctx context.Context, st *stack.Stack) (string, error) {
-	if st == nil || st.State == nil || st.State.Dataset == "" {
+	if st == nil || st.State == nil {
 		return "", nil
 	}
 	if effectiveRestorePointPolicy(st.State) == rpPolicyOff {
@@ -34,15 +75,21 @@ func (s *server) snapshotBeforeUpdate(ctx context.Context, st *stack.Stack) (str
 	}
 	snapCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
+	ds := resolveStackDataset(snapCtx, st.Name, st.State)
+	if ds == "" {
+		return "", nil
+	}
 	_, retDays, _ := restorePointSettingsOf(loadSettings(s.fjordRoot))
 	now := time.Now()
 	_, imagesJSON := currentStackVersionImage(snapCtx, s, st)
-	snap, err := snapshotBeforeUpdateFn(snapCtx, st.State.Dataset, now, -1, imagesJSON)
+	snap, err := snapshotBeforeUpdateFn(snapCtx, ds, now, -1, imagesJSON)
 	if err != nil {
-		log.Printf("update %s: snapshot %s: %v", st.Name, st.State.Dataset, err)
+		log.Printf("update %s: snapshot %s: %v", st.Name, ds, err)
 		return "[fjord] no snapshot of its data before this update: " + err.Error() + "\n", err
 	}
-	_, _ = pruneAutomaticSnapshotsFn(snapCtx, st.State.Dataset, time.Duration(retDays)*24*time.Hour, now.UTC())
+	if !s.shouldSkipSnapshotPrune(st.Name, st.State) {
+		_, _ = pruneAutomaticSnapshotsFn(snapCtx, ds, time.Duration(retDays)*24*time.Hour, now.UTC())
+	}
 	if err := s.manager.UpdateState(st.Name, func(state *stack.State) *stack.State {
 		if state == nil {
 			return nil

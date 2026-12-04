@@ -2,8 +2,12 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { isoDate, isoDateTime } from './when';
   import {
+    canRestoreAppOnly,
     canToggleRestorePointKeep,
+    historyEntryKey,
+    isFreshInstallCopy,
     isRestorePointKeptForever,
+    matchSnapshotsToEntries,
     notCoveredParts,
     zfsHintMountpoint,
   } from './restorePoints';
@@ -130,54 +134,15 @@
   }
 
   function entryKey(e: HistoryEntry, idx: number): string {
-    return `${idx}:${e.at}:${e.action}`;
-  }
-
-  // Pair each snapshot 1-to-1 with at most one History entry so two back-to-back
-  // updates never claim the same snapshot.
-  function matchSnapshotsToEntries(list: HistoryEntry[], snaps: RestoreSnapshot[]): Map<string, RestoreSnapshot> {
-    const out = new Map<string, RestoreSnapshot>();
-    if (list.length === 0 || snaps.length === 0) return out;
-
-    type Candidate = { key: string; snap: RestoreSnapshot; diff: number };
-    const candidates: Candidate[] = [];
-    list.forEach((e, idx) => {
-      if (e.result !== 'ok') return;
-      const isUpdate = e.action === 'update';
-      const isManualEntry = e.action === 'snapshot' || (e.action === 'apply' && (e.message ?? '').startsWith('Saved restore point'));
-      if (!isUpdate && !isManualEntry) return;
-      const t = Date.parse(e.at);
-      if (Number.isNaN(t)) return;
-      const maxWindow = isManualEntry ? 60 * 1000 : 20 * 60 * 1000;
-      for (const s of snaps) {
-        if (isManualEntry && s.kind !== 'manual') continue;
-        if (isUpdate && s.kind !== 'update') continue;
-        const st = Date.parse(s.createdAt);
-        if (Number.isNaN(st)) continue;
-        // Pre-update snapshots are taken before the update finishes (allow 5s clock/write jitter).
-        if (isUpdate && st > t + 5000) continue;
-        const diff = Math.abs(t - st);
-        if (diff <= maxWindow) {
-          candidates.push({ key: entryKey(e, idx), snap: s, diff });
-        }
-      }
-    });
-
-    candidates.sort((a, b) => a.diff - b.diff);
-    const usedSnaps = new Set<string>();
-    for (const c of candidates) {
-      if (out.has(c.key) || usedSnaps.has(c.snap.name)) continue;
-      out.set(c.key, c.snap);
-      usedSnaps.add(c.snap.name);
-    }
-    return out;
+    return historyEntryKey(e, idx);
   }
 
   function keptCopyForEntry(e: HistoryEntry, copies: KeptCopy[]): KeptCopy | null {
-    if (e.action !== 'rollback' || copies.length === 0) return null;
+    const rollbackOnly = copies.filter((c) => !isFreshInstallCopy(c));
+    if (e.action !== 'rollback' || rollbackOnly.length === 0) return null;
     const msg = e.message ?? '';
     // Direct match by kept dataset basename in the history message if present.
-    for (const c of copies) {
+    for (const c of rollbackOnly) {
       const base = c.dataset.split('/').pop() ?? '';
       if (base && msg.includes(base)) return c;
     }
@@ -185,7 +150,7 @@
     if (Number.isNaN(t)) return null;
     let best: KeptCopy | null = null;
     let bestDiff = 2 * 60 * 1000;
-    for (const c of copies) {
+    for (const c of rollbackOnly) {
       const ct = Date.parse(c.createdAt);
       if (Number.isNaN(ct)) continue;
       const diff = Math.abs(t - ct);
@@ -248,7 +213,8 @@
   $: snapshots = rp?.snapshots ?? [];
   $: entrySnapMap = stack ? matchSnapshotsToEntries(entries, snapshots) : new Map<string, RestoreSnapshot>();
   $: keptCopies = rp?.keptCopies ?? [];
-  $: latestKept = keptCopies.length > 0 ? keptCopies[0] : null;
+  $: rollbackCopies = keptCopies.filter((c) => !isFreshInstallCopy(c));
+  $: latestKept = rollbackCopies.length > 0 ? rollbackCopies[0] : null;
   $: totalPointCount = snapshots.length + keptCopies.length;
   $: totalPointBytes =
     snapshots.reduce((sum, s) => sum + (s.usedBytes || 0), 0) +
@@ -281,7 +247,7 @@
     openMenuFor = '';
     actionError = '';
     restoreSnap = s;
-    restoreMode = s.kind === 'manual' ? 'both' : '';
+    restoreMode = canRestoreAppOnly(s) ? '' : 'both';
     restoreKeepCopy = true;
   }
 
@@ -552,9 +518,13 @@
   {#if stack && rp && (rp.pinned || isPlainOnZfs)}
     <div class="mb-4 flex flex-col gap-2.5" data-active-strip>
       {#if rp.pinned}
-        <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 px-3.5 py-2.5 text-sm text-fjord-fg-body">
           <span>
-            Pinned{rp.currentVersion ? ` to ${rp.currentVersion}` : ''}. Automatic updates are paused.{#if latestKept} Your {latestKept.version ? `${latestKept.version} ` : ''}data is {latestKept.until ? `kept until ${isoDate(latestKept.until)}` : 'kept forever'}.{/if}
+            {#if latestKept}
+              Pinned{rp.currentVersion ? ` to ${rp.currentVersion}` : ''}. Automatic updates are paused. Your {latestKept.version ? `${latestKept.version} ` : ''}data is {latestKept.until ? `kept until ${isoDate(latestKept.until)}` : 'kept forever'}.
+            {:else}
+              Pinned{rp.currentVersion ? ` to ${rp.currentVersion}` : ''}. Automatic updates are paused.
+            {/if}
           </span>
           <button
             class="rounded-md border border-fjord-border bg-fjord-card px-2.5 py-1 text-xs font-medium hover:bg-fjord-border"
@@ -660,6 +630,18 @@
   {/if}
 
   {#if filter === 'restore' && stack && rp?.dataset}
+    {#if notCovered}
+      <div
+        class="mb-3 rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 px-3.5 py-2.5 text-xs text-fjord-fg-body"
+        data-not-covered-banner
+      >
+        {#if notCovered.extra > 0}
+          Not included: {notCovered.shown} and {notCovered.extra} more. These folders stay as they are.
+        {:else}
+          Not included: {notCovered.shown}. These folders stay as they are.
+        {/if}
+      </div>
+    {/if}
     {#if unifiedPoints.length === 0}
       <p class="text-sm text-fjord-fg-muted">No saved restore points yet.</p>
     {:else}
@@ -670,8 +652,8 @@
             <li class="px-4 py-3 flex items-center justify-between gap-4">
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2 text-fjord-fg font-medium">
-                  <span>{c.kind === 'fresh' ? (c.version ? `${c.version} set aside on fresh install` : 'Set aside on fresh install') : (c.version ? `${c.version} saved before restore` : 'Saved before restore')}</span>
-                  <span class="rounded-full border border-fjord-border px-2 py-0.5 text-[11px] font-medium text-fjord-fg-muted">{c.kind === 'fresh' ? 'Set aside' : 'Before restore'}</span>
+                  <span>{isFreshInstallCopy(c) ? (c.version ? `${c.version} set aside on fresh install` : 'Set aside on fresh install') : (c.version ? `${c.version} saved before restore` : 'Saved before restore')}</span>
+                  <span class="rounded-full border border-fjord-border px-2 py-0.5 text-[11px] font-medium text-fjord-fg-muted">{isFreshInstallCopy(c) ? 'Set aside' : 'Before restore'}</span>
                 </div>
                 <div class="text-xs text-fjord-fg-muted mt-0.5 tabular-nums">
                   <span title={isoDateTime(c.createdAt, true)}>{whenLabel(c.createdAt)}</span>
@@ -985,6 +967,15 @@
       <p class="text-xs text-fjord-fg-muted">
         Saves a snapshot of {stack}'s data right now. The app keeps running with no interruption.
       </p>
+      {#if notCovered}
+        <p class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 px-3 py-2 text-xs text-fjord-fg-body" data-save-not-covered>
+          {#if notCovered.extra > 0}
+            Not included: {notCovered.shown} and {notCovered.extra} more. These folders stay as they are.
+          {:else}
+            Not included: {notCovered.shown}. These folders stay as they are.
+          {/if}
+        </p>
+      {/if}
       <div class="flex flex-col gap-1.5 text-xs">
         <div class="flex items-center justify-between gap-2">
           <label for="rp-save-note" class="text-fjord-fg-muted">Note (optional)</label>
@@ -1054,11 +1045,11 @@
     <div class="w-full max-w-lg rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
       <h2 class="text-base font-semibold text-fjord-fg">Restore {stack} to {whenLabel(restoreSnap.createdAt)}?</h2>
 
-      <div class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+      <div class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 px-3 py-2 text-xs text-fjord-fg-body">
         {stack} stops briefly while this runs, and automatic updates pause until you resume them.
       </div>
 
-      {#if restoreSnap.kind !== 'manual'}
+      {#if canRestoreAppOnly(restoreSnap)}
         <label class="flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer {restoreMode === 'app' ? 'border-fjord-accent bg-fjord-bg' : 'border-fjord-border bg-fjord-bg/50'}">
           <input type="radio" name="restore-mode" value="app" bind:group={restoreMode} class="mt-0.5" />
           <div class="flex flex-col gap-1">
@@ -1138,7 +1129,7 @@
       <p class="text-xs text-fjord-fg-muted">
         Restores {stack}{restoreCopyTarget.version ? ` to ${restoreCopyTarget.version}` : ''} along with the data saved before your rollback.
       </p>
-      <div class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+      <div class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 px-3 py-2 text-xs text-fjord-fg-body">
         {stack} stops briefly while this runs. Automatic updates stay paused until you resume them.
       </div>
       <label class="flex items-center gap-2 text-xs text-fjord-fg cursor-pointer">
@@ -1170,7 +1161,7 @@
     <div class="w-full max-w-md rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
       <h2 class="text-base font-semibold text-fjord-fg">Delete restore point?</h2>
       <p class="text-xs text-fjord-fg-muted">
-        {#if deleteCopyTarget.kind === 'fresh'}
+        {#if isFreshInstallCopy(deleteCopyTarget)}
           Permanently removes the data set aside on fresh install on {whenLabel(deleteCopyTarget.createdAt)} ({fmtBytes(deleteCopyTarget.usedBytes)}). Running data is not affected.
         {:else}
           Permanently removes the data saved before restore on {whenLabel(deleteCopyTarget.createdAt)} ({fmtBytes(deleteCopyTarget.usedBytes)}). Running data is not affected.

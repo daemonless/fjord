@@ -542,10 +542,16 @@ func TestSnapshotBeforeUpdatePolicyAndRetention(t *testing.T) {
 		t.Fatalf("policy=daily fail snapCalls=%d updateCalls=%d, want 1 and 1", snapCalls, be.updateCalls)
 	}
 
-	// 3. Policy "updates" with working snapshot: passes keep=-1 (no 3-snap cap)
-	// and prunes by configured retentionDays (14d).
+	// 3. Policy "updates" with working snapshot on a healthy stack: passes
+	// keep=-1 (no 3-snap cap) and prunes by configured retentionDays (14d).
 	snapErr = nil
 	if err := s.manager.SetRestorePointPolicy("app", "updates"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.manager.UpdateState("app", func(st *stack.State) *stack.State {
+		st.LastFailure = nil
+		return st
+	}); err != nil {
 		t.Fatal(err)
 	}
 	st, err := s.manager.Get("app")

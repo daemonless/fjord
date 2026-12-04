@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log"
 	"slices"
@@ -239,6 +240,7 @@ func (s *server) settleOutcome(name, action string, note *histNote, failed bool,
 	if failed {
 		log.Printf("%s %s failed: %s", action, name, msg)
 	}
+	var failedUpdateState *stack.State
 	err := s.manager.UpdateState(name, func(st *stack.State) *stack.State {
 		if st == nil {
 			return nil
@@ -247,6 +249,10 @@ func (s *server) settleOutcome(name, action string, note *histNote, failed bool,
 		if failed {
 			st.LastFailure = &stack.Failure{Action: action, At: time.Now(), Message: msg}
 			changed = true
+			if action == "update" {
+				cp := *st
+				failedUpdateState = &cp
+			}
 		} else {
 			if st.LastFailure != nil {
 				st.LastFailure = nil
@@ -268,6 +274,11 @@ func (s *server) settleOutcome(name, action string, note *histNote, failed bool,
 	})
 	if err != nil {
 		log.Printf("%s %s: record outcome: %v", action, name, err)
+	}
+	if failed && action == "update" {
+		pinCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		s.pinUpdateSnapshotOnFailure(pinCtx, name, failedUpdateState)
+		cancel()
 	}
 	s.writeHistory(name, note, failed, msg)
 }

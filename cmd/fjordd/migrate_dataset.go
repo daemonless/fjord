@@ -263,19 +263,38 @@ func (s *server) firstDatasetLocation(ctx context.Context) (loc, ds string, ok b
 }
 
 // stackHasRewritablePath reports whether st's compose, .env, or AppJail
-// director bundle references srcDir on a clean path boundary.
+// director bundle references srcDir on a clean path boundary and leaves no
+// bind mounts inside srcDir after rewriting.
 func stackHasRewritablePath(st *stack.Stack, srcDir string) bool {
-	if _, ok := rewritePathPrefix(st.Compose, srcDir, srcDir+".check"); ok {
-		return true
-	}
-	if _, ok := rewritePathPrefix(st.Env, srcDir, srcDir+".check"); ok {
-		return true
-	}
-	if st.Dir != "" {
+	dstDir := filepath.Clean(srcDir) + ".check"
+	newCompose, cChanged := rewritePathPrefix(st.Compose, srcDir, dstDir)
+	newEnv, eChanged := rewritePathPrefix(st.Env, srcDir, dstDir)
+	origDirector := st.Director
+	if origDirector == "" && st.Dir != "" {
 		if b, err := os.ReadFile(filepath.Join(st.Dir, "appjail-director.yml")); err == nil {
-			if _, ok := rewritePathPrefix(string(b), srcDir, srcDir+".check"); ok {
-				return true
-			}
+			origDirector = string(b)
+		}
+	}
+	newDirector, dChanged := rewritePathPrefix(origDirector, srcDir, dstDir)
+	if !cChanged && !eChanged && !dChanged {
+		return false
+	}
+	return !stackStillBindsSource(st, newCompose, newEnv, newDirector, srcDir)
+}
+
+func stackStillBindsSource(st *stack.Stack, newCompose, newEnv, newDirector, srcDir string) bool {
+	rewritten := *st
+	rewritten.Compose = newCompose
+	rewritten.Env = newEnv
+	rewritten.Director = newDirector
+	if bindsInside(stackMounts(&rewritten), srcDir) {
+		return true
+	}
+	if strings.TrimSpace(rewritten.Director) != "" && strings.TrimSpace(rewritten.Compose) != "" {
+		composeOnly := rewritten
+		composeOnly.Director = ""
+		if bindsInside(stackMounts(&composeOnly), srcDir) {
+			return true
 		}
 	}
 	return false
@@ -750,13 +769,18 @@ func (s *server) migrateStackToDataset(ctx context.Context, name string, keepOld
 	if plan.CrossLocation {
 		newCompose, cChanged := rewritePathPrefix(origCompose, plan.SourceDir, dstDir)
 		newEnv, eChanged := rewritePathPrefix(origEnv, plan.SourceDir, dstDir)
-		newDirector := ""
+		newDirector := st.Director
 		dChanged := false
 		if directorPath != "" {
 			newDirector, dChanged = rewritePathPrefix(string(origDirector), plan.SourceDir, dstDir)
+		} else if newDirector != "" {
+			newDirector, dChanged = rewritePathPrefix(newDirector, plan.SourceDir, dstDir)
 		}
 		if !cChanged && !eChanged && !dChanged {
 			return rollbackMigration(true, fmt.Errorf("could not rewrite %s in stack configuration", plan.SourceDir))
+		}
+		if stackStillBindsSource(st, newCompose, newEnv, newDirector, plan.SourceDir) {
+			return rollbackMigration(true, fmt.Errorf("could not rewrite all mounts under %s in stack configuration", plan.SourceDir))
 		}
 		if cChanged || eChanged {
 			if _, err := s.manager.Update(name, func(cur *stack.Stack) error {
@@ -777,7 +801,7 @@ func (s *server) migrateStackToDataset(ctx context.Context, name string, keepOld
 	}
 
 	report("Saving restore point", plan.SizeBytes, plan.SizeBytes)
-	_, _ = dataset.SnapshotManual(ctx, createdDS, name, "Moved to dataset", now, imagesJSON)
+	_, _ = dataset.SnapshotManual(ctx, createdDS, name, "Moved to dataset", time.Now().UTC(), imagesJSON)
 
 	rpDef, _, _ := restorePointSettingsOf(loadSettings(s.fjordRoot))
 	_ = s.manager.UpdateState(name, func(state *stack.State) *stack.State {
