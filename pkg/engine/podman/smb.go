@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/daemonless/fjord/pkg/engine"
 )
 
 // SMBCredDir holds per-server credential files on Linux (cifs
@@ -45,10 +47,10 @@ var (
 
 func checkSMBIdentity(server, username string) error {
 	if !smbServerRe.MatchString(server) {
-		return fmt.Errorf("smb: invalid server %q: letters, digits, dot, dash and underscore only", server)
+		return fmt.Errorf("%w: smb: invalid server %q: letters, digits, dot, dash and underscore only", engine.ErrInvalidInput, server)
 	}
 	if !smbUserRe.MatchString(username) {
-		return fmt.Errorf("smb: invalid username %q: letters, digits, dot, dash, underscore, @ and backslash only", username)
+		return fmt.Errorf("%w: smb: invalid username %q: letters, digits, dot, dash, underscore, @ and backslash only", engine.ErrInvalidInput, username)
 	}
 	return nil
 }
@@ -65,14 +67,14 @@ func ensureSMBCredentials(server, username, password string) error {
 	}
 	// A newline would end the "password=" line and let whatever follows be
 	// read as another directive (a cifs option, an nsmb.conf section).
-	if strings.ContainsAny(password, "\n\r") {
-		return fmt.Errorf("smb: password must not contain a newline")
+	if strings.ContainsAny(password, "\n\r\x00") {
+		return fmt.Errorf("%w: smb: password must not contain a newline or NUL byte", engine.ErrInvalidInput)
 	}
 	if password == "" {
 		if strings.EqualFold(username, "guest") || hasSMBCredentials(server, username) {
 			return nil
 		}
-		return fmt.Errorf("smb: no stored password for %s@%s -- enter one", username, server)
+		return fmt.Errorf("%w: smb: no stored password for %s@%s -- enter one", engine.ErrInvalidInput, username, server)
 	}
 	if runtime.GOOS == "freebsd" {
 		return writeNsmbSection(server, username, password)

@@ -116,6 +116,7 @@ msgid "NFS"
 msgstr "NFS"
 
 #: src/AddMount.svelte
+#: src/Volumes.svelte
 msgid "SMB"
 msgstr "SMB"
 
@@ -3552,9 +3553,8 @@ msgstr "NFS a besoin d'un serveur et d'un chemin exporté"
 msgid "SMB needs a server and share name"
 msgstr "SMB a besoin d'un serveur et d'un nom de partage"
 
-#: src/Volumes.svelte
-msgid "Engine-managed storage — local and NFS shares. Attach one to a stack from that stack's <0>Resources</0> tab (podman stacks only)."
-msgstr "Stockage géré par le moteur — partages locaux et NFS. Attachez-en un à une pile depuis l'onglet <0>Ressources</0> de cette pile (piles podman seulement)."
+#~ msgid "Engine-managed storage — local and NFS shares. Attach one to a stack from that stack's <0>Resources</0> tab (podman stacks only)."
+#~ msgstr "Stockage géré par le moteur — partages locaux et NFS. Attachez-en un à une pile depuis l'onglet <0>Ressources</0> de cette pile (piles podman seulement)."
 
 #: src/Volumes.svelte
 msgid "<0/> New Volume…"
@@ -3573,9 +3573,8 @@ msgstr "Volumes indisponibles"
 msgid "No Volumes"
 msgstr "Aucun volume"
 
-#: src/Volumes.svelte
-msgid "Create a named volume to mount local or NFS storage into your stacks."
-msgstr "Créez un volume nommé pour monter du stockage local ou NFS dans vos piles."
+#~ msgid "Create a named volume to mount local or NFS storage into your stacks."
+#~ msgstr "Créez un volume nommé pour monter du stockage local ou NFS dans vos piles."
 
 #: src/Volumes.svelte
 msgid "New Volume…"
@@ -7206,3 +7205,11 @@ msgstr ""
 #: src/HistoryList.svelte
 msgid "Pinned{0}. Automatic updates are paused. Your {1}data is {2}."
 msgstr "Épinglé{0}. Les mises à jour automatiques sont en pause. Vos données {1}sont {2}."
+
+#: src/Volumes.svelte
+msgid "Engine-managed storage for local, NFS, and SMB shares. Attach one to a stack from that stack's <0>Services</0> tab (podman stacks only)."
+msgstr "Stockage géré par le moteur pour les partages locaux, NFS et SMB. Attachez-en un à une pile depuis l'onglet <0>Services</0> de cette pile (piles podman uniquement)."
+
+#: src/Volumes.svelte
+msgid "Create a named volume to mount local, NFS, or SMB storage into your stacks."
+msgstr "Créez un volume nommé pour monter du stockage local, NFS ou SMB dans vos piles."

@@ -116,6 +116,7 @@ msgid "NFS"
 msgstr "NFS"
 
 #: src/AddMount.svelte
+#: src/Volumes.svelte
 msgid "SMB"
 msgstr "SMB"
 
@@ -3561,9 +3562,8 @@ msgstr "NFS needs a server and export path"
 msgid "SMB needs a server and share name"
 msgstr "SMB needs a server and share name"
 
-#: src/Volumes.svelte
-msgid "Engine-managed storage — local and NFS shares. Attach one to a stack from that stack's <0>Resources</0> tab (podman stacks only)."
-msgstr "Engine-managed storage — local and NFS shares. Attach one to a stack from that stack's <0>Resources</0> tab (podman stacks only)."
+#~ msgid "Engine-managed storage — local and NFS shares. Attach one to a stack from that stack's <0>Resources</0> tab (podman stacks only)."
+#~ msgstr "Engine-managed storage — local and NFS shares. Attach one to a stack from that stack's <0>Resources</0> tab (podman stacks only)."
 
 #: src/Volumes.svelte
 msgid "<0/> New Volume…"
@@ -3582,9 +3582,8 @@ msgstr "Volumes Unavailable"
 msgid "No Volumes"
 msgstr "No Volumes"
 
-#: src/Volumes.svelte
-msgid "Create a named volume to mount local or NFS storage into your stacks."
-msgstr "Create a named volume to mount local or NFS storage into your stacks."
+#~ msgid "Create a named volume to mount local or NFS storage into your stacks."
+#~ msgstr "Create a named volume to mount local or NFS storage into your stacks."
 
 #: src/Volumes.svelte
 msgid "New Volume…"
@@ -7217,3 +7216,11 @@ msgstr "No matching timezone"
 #: src/HistoryList.svelte
 msgid "Pinned{0}. Automatic updates are paused. Your {1}data is {2}."
 msgstr "Pinned{0}. Automatic updates are paused. Your {1}data is {2}."
+
+#: src/Volumes.svelte
+msgid "Engine-managed storage for local, NFS, and SMB shares. Attach one to a stack from that stack's <0>Services</0> tab (podman stacks only)."
+msgstr "Engine-managed storage for local, NFS, and SMB shares. Attach one to a stack from that stack's <0>Services</0> tab (podman stacks only)."
+
+#: src/Volumes.svelte
+msgid "Create a named volume to mount local, NFS, or SMB storage into your stacks."
+msgstr "Create a named volume to mount local, NFS, or SMB storage into your stacks."

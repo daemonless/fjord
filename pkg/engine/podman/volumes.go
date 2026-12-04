@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -76,11 +77,14 @@ func (b *Backend) Volumes(ctx context.Context) ([]engine.Volume, error) {
 }
 
 // CreateVolume creates a named volume, translating the runtime-neutral spec
-// into this platform's mount options. This is where the FreeBSD-vs-Linux NFS
-// syntax difference lives: FreeBSD mount_nfs takes device="server:/path",
-// Linux takes o="addr=server,..." with device=":/path". Raw spec.Options, when
-// provided, override the translation (advanced escape hatch).
+// into this platform's mount options. Both FreeBSD mount_nfs and Linux
+// mount.nfs take device="server:/path"; Linux also passes addr=<ip> in o when
+// server is an IP literal. Raw spec.Options, when provided, override the
+// translation (advanced escape hatch).
 func (b *Backend) CreateVolume(ctx context.Context, spec engine.VolumeSpec) (engine.Volume, error) {
+	if !engine.ValidVolumeName(spec.Name) {
+		return engine.Volume{}, fmt.Errorf("%w: invalid volume name %q", engine.ErrInvalidInput, spec.Name)
+	}
 	driver := spec.Driver
 	if driver == "" {
 		driver = "local"
@@ -117,14 +121,24 @@ func (b *Backend) CreateVolume(ctx context.Context, spec engine.VolumeSpec) (eng
 			o = append(o, mode)
 			opts = map[string]string{"type": "smbfs", "device": "//" + username + "@" + spec.Server + "/" + share, "o": strings.Join(o, ",")}
 		} else {
+			smbOpts := "credentials=" + smbCredFile(spec.Server, username) + ",uid=1000,gid=1000,iocharset=utf8," + mode
+			if strings.EqualFold(username, "guest") && spec.Password == "" {
+				smbOpts = "guest,uid=1000,gid=1000,iocharset=utf8," + mode
+			}
 			opts = map[string]string{
 				"type":   "cifs",
 				"device": "//" + spec.Server + "/" + share,
-				"o":      "credentials=" + smbCredFile(spec.Server, username) + ",uid=1000,gid=1000,iocharset=utf8," + mode,
+				"o":      smbOpts,
 			}
 		}
 	}
 	if opts == nil && spec.Kind == "nfs" {
+		if err := engine.ValidateRemoteServer(spec.Server); err != nil {
+			return engine.Volume{}, err
+		}
+		if spec.Path == "" || strings.ContainsAny(spec.Path, "\x00\r\n,") {
+			return engine.Volume{}, fmt.Errorf("%w: nfs: invalid path %q", engine.ErrInvalidInput, spec.Path)
+		}
 		mode := "rw"
 		if spec.ReadOnly {
 			mode = "ro"
@@ -136,7 +150,11 @@ func (b *Backend) CreateVolume(ctx context.Context, spec engine.VolumeSpec) (eng
 		if runtime.GOOS == "freebsd" {
 			opts = map[string]string{"type": "nfs", "device": spec.Server + ":" + path, "o": mode}
 		} else {
-			opts = map[string]string{"type": "nfs", "device": ":" + path, "o": "addr=" + spec.Server + "," + mode}
+			nfsOpts := mode
+			if ip := net.ParseIP(strings.Trim(spec.Server, "[]")); ip != nil {
+				nfsOpts = "addr=" + ip.String() + "," + mode
+			}
+			opts = map[string]string{"type": "nfs", "device": spec.Server + ":" + path, "o": nfsOpts}
 		}
 	}
 	body, err := json.Marshal(map[string]any{
@@ -171,6 +189,9 @@ func (b *Backend) CreateVolume(ctx context.Context, spec engine.VolumeSpec) (eng
 // RemoveVolume deletes a named volume; force removes it even if a container
 // still references it.
 func (b *Backend) RemoveVolume(ctx context.Context, name string, force bool) error {
+	if !engine.ValidVolumeName(name) {
+		return fmt.Errorf("%w: invalid volume name %q", engine.ErrInvalidInput, name)
+	}
 	u := "http://d/v4.0.0/libpod/volumes/" + url.PathEscape(name)
 	if force {
 		u += "?force=true"

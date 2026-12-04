@@ -170,8 +170,8 @@ func AttachBindMount(composeYAML, service, hostPath, containerPath string, opts 
 }
 
 // RemoveMount drops service's short-form mounts whose container path equals
-// containerPath. The top-level named-volume declaration, if any, is left in
-// place -- harmless when unreferenced.
+// containerPath. Any top-level named volume no service references afterward is
+// removed as well so unmounted volumes do not stay marked in use.
 //
 // One service, not every service holding that path. Sweeping them all meant
 // unmounting /data from the app also unmounted whatever a sibling had at /data,
@@ -190,17 +190,73 @@ func RemoveMount(composeYAML, service, containerPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var removed []string
 	if vols := mapGet(svc, "volumes"); vols != nil && vols.Kind == yaml.SequenceNode {
 		kept := vols.Content[:0]
 		for _, it := range vols.Content {
 			if it.Kind == yaml.ScalarNode && mountDest(it.Value) == containerPath {
+				if src, _, ok := strings.Cut(it.Value, ":"); ok && src != "" {
+					removed = append(removed, src)
+				}
 				continue // drop it
 			}
 			kept = append(kept, it)
 		}
 		vols.Content = kept
+		if len(kept) == 0 {
+			deleteMapKey(svc, "volumes")
+		}
+	}
+	if topVols := mapGet(root, "volumes"); len(removed) > 0 && topVols != nil && topVols.Kind == yaml.MappingNode {
+		for _, name := range removed {
+			if !volumeReferenced(root, name) {
+				deleteMapKey(topVols, name)
+			}
+		}
+		if len(topVols.Content) == 0 {
+			deleteMapKey(root, "volumes")
+		}
 	}
 	return encodeRoot(root)
+}
+
+func deleteMapKey(m *yaml.Node, key string) {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			m.Content = append(m.Content[:i], m.Content[i+2:]...)
+			return
+		}
+	}
+}
+
+func volumeReferenced(root *yaml.Node, name string) bool {
+	services := mapGet(root, "services")
+	if services == nil || services.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 1; i < len(services.Content); i += 2 {
+		svc := deref(services.Content[i])
+		if svc == nil || svc.Kind != yaml.MappingNode {
+			continue
+		}
+		vols := mapGet(svc, "volumes")
+		if vols == nil || vols.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, it := range vols.Content {
+			switch it.Kind {
+			case yaml.ScalarNode:
+				if src, _, ok := strings.Cut(it.Value, ":"); ok && src == name {
+					return true
+				}
+			case yaml.MappingNode:
+				if src := mapGet(it, "source"); src != nil && src.Value == name {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // FolderMount is one host folder to mount under a variable's mount point, at
