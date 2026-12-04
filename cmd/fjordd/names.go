@@ -18,12 +18,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	composepkg "github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/manifest"
 	"github.com/daemonless/fjord/pkg/stack"
@@ -631,7 +633,7 @@ func (s *server) namesState(ctx context.Context) namesView {
 	}
 	v.Taken = takenNames(hosts)
 	v.HandMade = handMadeTargets(hosts)
-	v.HostAddrs = hostIPv4s()
+	v.HostAddrs = hostIPv4sFn()
 	return v
 }
 
@@ -742,6 +744,21 @@ type nameRequest struct {
 	ownOrigin bool
 	// icon is the stack's icon file, sent after the name is made.
 	icon string
+	// fallbacks are internal target candidates (such as an AppJail NAT
+	// jail's ajnet IP) tried when host-published candidates are unreachable.
+	fallbacks []targetCandidate
+}
+
+type targetCandidate struct {
+	Address string
+	Port    int
+}
+
+type probeResult struct {
+	Reachable     bool `json:"reachable"`
+	HTTPS         bool `json:"https"`
+	UntrustedCert bool `json:"untrustedCert"`
+	Self          bool `json:"self"` // the provider's own 80 or 443: a name there would loop
 }
 
 type nameResult struct {
@@ -770,10 +787,18 @@ func (s *server) addNames(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]nameResult, 0, len(req.Names))
 	for _, n := range req.Names {
-		stackName, _, _ := strings.Cut(n.Stack, "/")
+		stackName, svc, _ := strings.Cut(n.Stack, "/")
 		if st, err := s.manager.Get(stackName); err == nil {
 			n.ownOrigin = wantsOwnOrigin(st)
 			n.icon = stackIcon(st)
+			if strings.TrimSpace(st.Director) != "" {
+				if status, err := s.backendFor(st).Status(ctx, st); err == nil {
+					views := stackServices(st, status)
+					if linkHost(views, ownAddress) == "" {
+						n.fallbacks = directorFallbacks(st, views, svc)
+					}
+				}
+			}
 		}
 		res := p.name(ctx, n)
 		if res.Host != nil {
@@ -791,37 +816,50 @@ func cmpErr(err error, fallback string) string {
 	return fallback
 }
 
+func (p *provider) probeTarget(ctx context.Context, candidates []targetCandidate) (targetCandidate, probeResult, []string, int, error) {
+	var pr probeResult
+	var tried []string
+	for _, c := range candidates {
+		if c.Address == "" || c.Port <= 0 {
+			continue
+		}
+		pr = probeResult{}
+		q := url.Values{"address": {c.Address}, "port": {strconv.Itoa(c.Port)}}
+		if code, err := p.call(ctx, "GET", "/api/v1/probe?"+q.Encode(), nil, &pr); err != nil {
+			return targetCandidate{}, probeResult{}, tried, code, err
+		}
+		if pr.Reachable && !pr.Self {
+			return c, pr, tried, http.StatusOK, nil
+		}
+		pr.Reachable = false // reached only itself, the last try included
+		tried = append(tried, fmt.Sprintf("%s:%d", c.Address, c.Port))
+	}
+	return targetCandidate{}, pr, tried, http.StatusOK, nil
+}
+
 func (p *provider) name(ctx context.Context, n nameRequest) nameResult {
 	res := nameResult{Stack: n.Stack}
 	if !validNameKey(n.Stack) {
 		res.Error = "not an app"
 		return res
 	}
-	var pr struct {
-		Reachable     bool `json:"reachable"`
-		HTTPS         bool `json:"https"`
-		UntrustedCert bool `json:"untrustedCert"`
-		Self          bool `json:"self"` // the provider's own 80 or 443: a name there would loop
-	}
 	// The address is the one the browser reached fjord on. A provider on
 	// another machine may not reach it (a host on two networks, opened from
 	// the one the provider is not on): try this host's other addresses
 	// before giving up, and name every address tried when none works.
-	address := n.Address
-	tried := []string{}
-	for _, addr := range addressCandidates(n.Address, hostIPv4s()) {
-		pr.Reachable, pr.Self = false, false // self is left out when false; keep none from the last try
-		q := url.Values{"address": {addr}, "port": {strconv.Itoa(n.Port)}}
-		if _, err := p.call(ctx, "GET", "/api/v1/probe?"+q.Encode(), nil, &pr); err != nil {
-			res.Error = err.Error()
-			return res
+	var candidates []targetCandidate
+	for _, addr := range addressCandidates(n.Address, hostIPv4sFn()) {
+		candidates = append(candidates, targetCandidate{Address: addr, Port: n.Port})
+	}
+	for _, fb := range n.fallbacks {
+		if fb.Address != "" && fb.Port > 0 && !slices.Contains(candidates, fb) {
+			candidates = append(candidates, fb)
 		}
-		if pr.Reachable && !pr.Self {
-			address = addr
-			break
-		}
-		pr.Reachable = false // reached only itself, the last try included
-		tried = append(tried, fmt.Sprintf("%s:%d", addr, n.Port))
+	}
+	hit, pr, tried, _, err := p.probeTarget(ctx, candidates)
+	if err != nil {
+		res.Error = err.Error()
+		return res
 	}
 	if !pr.Reachable {
 		res.Error = fmt.Sprintf("%s cannot reach %s", p.Stack, strings.Join(tried, " or "))
@@ -829,7 +867,7 @@ func (p *provider) name(ctx context.Context, n nameRequest) nameResult {
 	}
 	body := map[string]any{
 		"name":   nameLabel(cmpStr(n.Label, n.Stack)),
-		"target": map[string]any{"address": address, "port": n.Port, "https": pr.HTTPS, "acceptUntrusted": pr.UntrustedCert},
+		"target": map[string]any{"address": hit.Address, "port": hit.Port, "https": pr.HTTPS, "acceptUntrusted": pr.UntrustedCert},
 		"access": "home",
 		"ref":    nameRef(n.Stack),
 	}
@@ -880,6 +918,9 @@ func (p *provider) sendIcon(ctx context.Context, h *providerHost, path string) {
 		h.Icon = out.Icon
 	}
 }
+
+// hostIPv4sFn is overridden in tests to supply deterministic host addresses.
+var hostIPv4sFn = hostIPv4s
 
 // hostIPv4s is this host's own IPv4 addresses, loopback left out.
 func hostIPv4s() []string {
@@ -1101,6 +1142,13 @@ func writeJSONValue(w http.ResponseWriter, v any) {
 // that moved, a stack put on another network, or a port changed on Apply
 // left them pointing at nothing. Called from the status loop whenever
 // where Open goes changed, with the stack's current status; best effort.
+var syncTargetRetryDelays = []time.Duration{
+	1 * time.Second,
+	2 * time.Second,
+	3 * time.Second,
+	5 * time.Second,
+}
+
 func (s *server) syncTargets(st *stack.Stack, status engine.StackStatus) {
 	s.syncMu.Lock()
 	if s.syncing == nil {
@@ -1120,7 +1168,23 @@ func (s *server) syncTargets(st *stack.Stack, status engine.StackStatus) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := s.syncTargetsNow(ctx, st, status); err != nil {
+		var err error
+		for try := 0; try <= len(syncTargetRetryDelays); try++ {
+			if try > 0 {
+				t := time.NewTimer(syncTargetRetryDelays[try-1])
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+				}
+			}
+			err = s.syncTargetsNow(ctx, st, status)
+			if err == nil || !strings.Contains(err.Error(), "cannot reach") {
+				break
+			}
+		}
+		if err != nil {
 			log.Printf("[names] %s: %v", st.Name, err)
 		}
 	}()
@@ -1191,13 +1255,52 @@ func (p *provider) syncStack(ctx context.Context, st *stack.Stack, status engine
 		// runs on fjordd's first look at every running stack.
 		p.sendIcon(ctx, &h, icon)
 		addr, port := currentTarget(st, views, svc, h.Target.Port, ownAddress)
-		if addr == "" {
-			addr = h.Target.Address
+		if port == 0 {
+			continue
 		}
-		if port == 0 || (addr == h.Target.Address && port == h.Target.Port) {
+		https, untrusted := h.Target.HTTPS, h.Target.AcceptUntrusted
+		if addr == "" {
+			ownIPs := hostIPv4sFn()
+			fallbacks := directorFallbacks(st, views, svc)
+			cur := targetCandidate{Address: h.Target.Address, Port: h.Target.Port}
+			switch {
+			case slices.Contains(ownIPs, h.Target.Address):
+				addr = h.Target.Address
+			case slices.Contains(fallbacks, cur):
+				addr, port = cur.Address, cur.Port
+			default:
+				var candidates []targetCandidate
+				for _, ip := range ownIPs {
+					candidates = append(candidates, targetCandidate{Address: ip, Port: port})
+				}
+				for _, fb := range fallbacks {
+					if !slices.Contains(candidates, fb) {
+						candidates = append(candidates, fb)
+					}
+				}
+				if len(candidates) == 0 {
+					addr = h.Target.Address
+				} else {
+					hit, pr, tried, code, err := p.probeTarget(ctx, candidates)
+					switch {
+					case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
+						addr = h.Target.Address
+					case err != nil:
+						return fmt.Errorf("%s is at port %d now, but probing failed: %v", key, port, err)
+					case !pr.Reachable:
+						return fmt.Errorf("%s cannot reach %s", p.Stack, strings.Join(tried, " or "))
+					default:
+						addr, port = hit.Address, hit.Port
+						https, untrusted = pr.HTTPS, pr.UntrustedCert
+					}
+				}
+			}
+		}
+		if addr == h.Target.Address && port == h.Target.Port && https == h.Target.HTTPS && untrusted == h.Target.AcceptUntrusted {
 			continue
 		}
 		h.Target.Address, h.Target.Port = addr, port
+		h.Target.HTTPS, h.Target.AcceptUntrusted = https, untrusted
 		if _, err := p.call(ctx, "PUT", "/api/v1/hosts/"+url.PathEscape(h.ID), h.input(), nil); err != nil {
 			return fmt.Errorf("%s is at %s:%d now, but its name was not updated: %v", key, addr, port, err)
 		}
@@ -1207,26 +1310,166 @@ func (p *provider) syncStack(ctx context.Context, st *stack.Stack, status engine
 }
 
 // currentTarget is where a browser opens the app now, by the same rule as
-// Open: its own address on a reachable network and the port it answers on
-// there (unchanged), else "" for the address, which is this host's and
+// Open: its own address on a reachable network and the container port it
+// answers on there, else "" for the address, which is this host's and
 // which only a browser knows, and the port its page is published on
-// (x-fjord.web_port). A port of 0 means nothing is known: a stack still
-// coming up, or one with no page.
+// (x-fjord.web_port, or container port when host-networked). A port of 0
+// means nothing is known: a stack still coming up, or one with no page.
 func currentTarget(st *stack.Stack, views []serviceView, svc string, port int, reachable func(string) bool) (string, int) {
 	if svc != "" {
 		for _, v := range views {
 			if v.Name == svc {
 				if addr := linkHost([]serviceView{v}, reachable); addr != "" {
+					if cport := serviceContainerPort(st, svc, port); cport > 0 {
+						return addr, cport
+					}
 					return addr, port
 				}
+				return "", serviceHostPort(st, svc)
 			}
 		}
 		return "", 0
 	}
 	if addr := linkHost(views, reachable); addr != "" {
+		if cport := containerWebPort(st); cport > 0 {
+			return addr, cport
+		}
 		return addr, port
 	}
 	return "", hostWebPort(st)
+}
+
+func serviceContainerPort(st *stack.Stack, svcName string, curPort int) int {
+	web := webPortHint(st)
+	for _, svc := range composepkg.ParseServices(st.Compose, st.EnvMap()) {
+		if svc.Name != svcName {
+			continue
+		}
+		ports := append(append([]composepkg.PortMap{}, svc.Ports...), svc.Stashed...)
+		for _, m := range ports {
+			if web > 0 && m.Host == web && m.Container > 0 {
+				return m.Container
+			}
+		}
+		for _, m := range ports {
+			if curPort > 0 && m.Host == curPort && m.Container > 0 {
+				return m.Container
+			}
+		}
+		cport := 0
+		for _, m := range ports {
+			if m.Container <= 0 {
+				continue
+			}
+			if cport == 0 {
+				cport = m.Container
+			} else if cport != m.Container {
+				return 0
+			}
+		}
+		return cport
+	}
+	return 0
+}
+
+func serviceHostPort(st *stack.Stack, svcName string) int {
+	web := webPortHint(st)
+	for _, svc := range composepkg.ParseServices(st.Compose, st.EnvMap()) {
+		if svc.Name != svcName {
+			continue
+		}
+		if svc.NetworkHost {
+			for _, m := range svc.Stashed {
+				if web > 0 && m.Host == web && m.Container > 0 {
+					return m.Container
+				}
+			}
+			if len(svc.Stashed) == 1 && svc.Stashed[0].Container > 0 {
+				return svc.Stashed[0].Container
+			}
+			return web
+		}
+		for _, m := range svc.Ports {
+			if web > 0 && m.Host == web {
+				return m.Host
+			}
+		}
+		if len(svc.Ports) == 1 && svc.Ports[0].Host > 0 {
+			return svc.Ports[0].Host
+		}
+		return 0
+	}
+	return 0
+}
+
+func webPortService(st *stack.Stack) string {
+	web := webPortHint(st)
+	if web == 0 {
+		return ""
+	}
+	for _, svc := range composepkg.ParseServices(st.Compose, st.EnvMap()) {
+		for _, m := range append(append([]composepkg.PortMap{}, svc.Ports...), svc.Stashed...) {
+			if m.Host == web && m.Container > 0 {
+				return svc.Name
+			}
+		}
+	}
+	return ""
+}
+
+func directorFallbacks(st *stack.Stack, views []serviceView, svc string) []targetCandidate {
+	if st == nil || strings.TrimSpace(st.Director) == "" {
+		return nil
+	}
+	var cport int
+	targetSvc := svc
+	if targetSvc != "" {
+		cport = serviceContainerPort(st, targetSvc, 0)
+	} else {
+		cport = containerWebPort(st)
+		targetSvc = webPortService(st)
+	}
+	if cport <= 0 {
+		return nil
+	}
+	var out []targetCandidate
+	seen := map[string]bool{}
+	addIPs := func(v serviceView) {
+		if v.HostNet || v.NoNet {
+			return
+		}
+		var raw []string
+		if v.Address != "" {
+			raw = append(raw, v.Address)
+		}
+		for _, ip := range v.Live {
+			if ip != "" {
+				raw = append(raw, ip)
+			}
+		}
+		for _, a := range raw {
+			ip := net.ParseIP(a)
+			if ip == nil || ip.To4() == nil || ip.IsLoopback() {
+				continue
+			}
+			s := ip.String()
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, targetCandidate{Address: s, Port: cport})
+			}
+		}
+	}
+	for _, v := range views {
+		if targetSvc != "" && v.Name == targetSvc {
+			addIPs(v)
+		}
+	}
+	if svc == "" && len(out) == 0 {
+		for _, v := range views {
+			addIPs(v)
+		}
+	}
+	return out
 }
 
 // wantsOwnOrigin is the stack's x-fjord own_origin: its app checks Origin
