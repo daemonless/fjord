@@ -15,7 +15,11 @@ export function parseEnv(text: string): Record<string, string> {
     const eq = line.indexOf('=');
     if (eq <= 0) continue;
     let v = line.slice(eq + 1).trim();
-    if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) v = v.slice(1, -1);
+    if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') {
+      v = v.slice(1, -1).replace(/\\(["\\])/g, '$1');
+    } else if (v.length >= 2 && v[0] === "'" && v[v.length - 1] === "'") {
+      v = v.slice(1, -1);
+    }
     out[line.slice(0, eq).trim()] = v;
   }
   return out;
@@ -79,7 +83,7 @@ export const isSecret = (name: string) => /pass|secret|token|key|credential|auth
  * podman-compose strips again.
  */
 export function setEnvVar(text: string, name: string, value: string): string {
-  const v = /[\s#"']/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value;
+  const v = /[\s#"']/.test(value) ? `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : value;
   const lines = text.split('\n');
   const i = lines.findIndex((l) => {
     const t = l.trim();

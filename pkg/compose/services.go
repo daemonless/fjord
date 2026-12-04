@@ -1,6 +1,8 @@
 package compose
 
 import (
+	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -8,6 +10,26 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+// ValidateYAML verifies that composeYAML is non-empty, parses as valid YAML,
+// and defines a top-level mapping with a services map.
+func ValidateYAML(composeYAML string) error {
+	if strings.TrimSpace(composeYAML) == "" {
+		return errors.New("compose.yaml cannot be empty")
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(composeYAML), &doc); err != nil {
+		return fmt.Errorf("invalid compose YAML: %w", err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return errors.New("compose.yaml must be a YAML mapping")
+	}
+	services := mapGet(doc.Content[0], "services")
+	if services == nil || services.Kind != yaml.MappingNode {
+		return errors.New("compose.yaml must define a services map")
+	}
+	return nil
+}
 
 // Service is one compose service broken out for engines that run services
 // individually (e.g. appjail, which has no compose executor of its own). All

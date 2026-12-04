@@ -658,9 +658,18 @@ func (s *server) stackLogs(w http.ResponseWriter, r *http.Request, name string) 
 // network so the stack gets its own IP.
 func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) {
 	var payload saveRequest
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	if err := decodeNonNullJSON(r.Body, &payload); err != nil {
 		http.Error(w, "Invalid JSON payload", 400)
 		return
+	}
+	existingPre, existingPreErr := s.manager.Get(name)
+	isDirector := (existingPreErr == nil && existingPre.Director != "") ||
+		(existingPreErr != nil && payload.Engine == "appjail" && payload.Director != "")
+	if !isDirector || strings.TrimSpace(payload.Compose) != "" {
+		if err := composepkg.ValidateYAML(payload.Compose); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
 	}
 	// fjord writes the compose itself -- a rollback pins an image, a version
 	// change retags one, unpin restores one -- while the editor may still hold

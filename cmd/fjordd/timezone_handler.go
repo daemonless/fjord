@@ -50,7 +50,7 @@ func (s *server) handleTimezoneSettings(w http.ResponseWriter, r *http.Request) 
 		var body struct {
 			Timezone string `json:"timezone"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if err := decodeNonNullJSON(r.Body, &body); err != nil {
 			http.Error(w, "invalid json", http.StatusBadRequest)
 			return
 		}

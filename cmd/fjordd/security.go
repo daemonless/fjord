@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -86,6 +90,21 @@ func hasControlChars(s string) bool {
 		}
 	}
 	return false
+}
+
+// decodeNonNullJSON decodes a JSON request body into dst while rejecting empty
+// bodies and top-level JSON null (which encoding/json otherwise treats as a
+// no-op into a struct).
+func decodeNonNullJSON(r io.Reader, dst any) error {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return errors.New("JSON object required")
+	}
+	return json.Unmarshal(trimmed, dst)
 }
 
 // DNS rebinding: a page on evil.example points that name at this host, and
