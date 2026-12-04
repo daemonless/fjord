@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine/podman"
 	"github.com/daemonless/fjord/pkg/history"
 	"github.com/daemonless/fjord/pkg/hostnet"
@@ -273,6 +275,10 @@ func (s *server) runNetSwitch(out io.Writer, to string, stacks []string) string 
 	// What the notice of the backend it left says is no longer so.
 	if to == "cni" {
 		s.dropHostNotice(netavarkNotice)
+		if err := ensureCNIPf(ctx, s, out); err != nil {
+			say("Could not install CNI pf firewall rules: %v", err)
+			rep.Errors = append(rep.Errors, "CNI pf rules: "+err.Error())
+		}
 	} else {
 		s.dropHostNotice(cniNotice)
 	}
@@ -309,9 +315,43 @@ func (s *server) runNetSwitch(out io.Writer, to string, stacks []string) string 
 	return "ok"
 }
 
+// ensureCNIPf ensures CNI's pf anchors and <cni-nat> rules are present in
+// /etc/pf.conf and loaded when switching podman to CNI (hosts provisioned
+// directly on netavark lack cni-rdr/* and <cni-nat>). Swapped in tests.
+var ensureCNIPf = func(ctx context.Context, s *server, out io.Writer) error {
+	if runtime.GOOS != "freebsd" {
+		return nil
+	}
+	cfg := doctor.Config{Engines: s.engineNames(), FjordRoot: s.fjordRoot}
+	r, ok := doctor.RunOne(ctx, cfg, "pf")
+	if ok && r.Status == doctor.Unknown {
+		return nil
+	}
+	hadCNI := pfConfHasCNI()
+	if ok && r.Status == doctor.OK && hadCNI {
+		return nil
+	}
+	var pfOut bytes.Buffer
+	if err := doctor.Install(doctor.Unattended(ctx), cfg, "pf", &pfOut); err != nil {
+		return err
+	}
+	if hadCNI {
+		fmt.Fprintln(out, "Reloaded pf with CNI firewall rules.")
+	} else {
+		fmt.Fprintln(out, "Added CNI pf anchors to /etc/pf.conf and reloaded pf.")
+	}
+	s.triggerConditions()
+	return nil
+}
+
+func pfConfHasCNI() bool {
+	b, err := os.ReadFile("/etc/pf.conf")
+	return err == nil && strings.Contains(string(b), "cni-rdr") && strings.Contains(string(b), "<cni-nat>")
+}
+
 // migrateSwitch runs `netavark-migrate switch|back --json --no-start`, its
-// own log going to out as it happens.
-func migrateSwitch(ctx context.Context, cmd string, out io.Writer) (*migrateReport, int, error) {
+// own log going to out as it happens. Swapped in tests.
+var migrateSwitch = func(ctx context.Context, cmd string, out io.Writer) (*migrateReport, int, error) {
 	var stdout bytes.Buffer
 	c := exec.CommandContext(ctx, migrateTool, cmd, "--json", "--no-start")
 	c.Stdout, c.Stderr = &stdout, out

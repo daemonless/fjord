@@ -978,17 +978,49 @@ func anyServiceUsesNetwork(services *yaml.Node, netName string) bool {
 	}
 	target := fjordName(netName)
 	for i := 1; i < len(services.Content); i += 2 {
-		svc := services.Content[i]
+		svc := deref(services.Content[i])
 		if svc == nil || svc.Kind != yaml.MappingNode {
 			continue
 		}
-		for _, a := range serviceAttachments(mapGet(svc, "networks")) {
+		if hasDirectMerge(svc) {
+			svc = cloneResolved(svc)
+		}
+		for _, a := range serviceAttachments(deref(mapGet(svc, "networks"))) {
 			if a.Network == target {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// pruneUnreferencedTopNetworks drops top-level declarations of networks no
+// service joins any more: empty `default` mappings and `external` networks
+// fjord injected, leaving stack-internal networks intact.
+func pruneUnreferencedTopNetworks(root, services *yaml.Node) {
+	nets := mapGet(root, "networks")
+	if nets == nil || nets.Kind != yaml.MappingNode {
+		return
+	}
+	kept := nets.Content[:0]
+	for i := 0; i+1 < len(nets.Content); i += 2 {
+		name := nets.Content[i].Value
+		v := deref(nets.Content[i+1])
+		used := anyServiceUsesNetwork(services, name)
+		if name == composeDefault && !used && isEmptyMappingNode(v) {
+			continue
+		}
+		if v != nil && v.Kind == yaml.MappingNode {
+			if ext := mapGet(v, "external"); ext != nil && ext.Value != "false" && !used {
+				continue
+			}
+		}
+		kept = append(kept, nets.Content[i], nets.Content[i+1])
+	}
+	nets.Content = kept
+	if len(nets.Content) == 0 {
+		mapDelete(root, "networks")
+	}
 }
 
 func ensureDefaultTopNetwork(root, services *yaml.Node) {
@@ -1033,24 +1065,7 @@ func DetachNetworks(composeYAML string) (string, error) {
 
 	// Top-level declarations of networks nothing joins any more. Only the
 	// external ones -- an internal network is part of the stack's own design.
-	defaultUsed := anyServiceUsesNetwork(services, composeDefault)
-	if nets := mapGet(root, "networks"); nets != nil && nets.Kind == yaml.MappingNode {
-		kept := nets.Content[:0]
-		for i := 0; i+1 < len(nets.Content); i += 2 {
-			name := nets.Content[i].Value
-			v := nets.Content[i+1]
-			if name == composeDefault && !defaultUsed && isEmptyMappingNode(v) {
-				continue
-			}
-			if v == nil || v.Kind != yaml.MappingNode || mapGet(v, "external") == nil {
-				kept = append(kept, nets.Content[i], nets.Content[i+1])
-			}
-		}
-		nets.Content = kept
-		if len(nets.Content) == 0 {
-			mapDelete(root, "networks")
-		}
-	}
+	pruneUnreferencedTopNetworks(root, services)
 	ensureDefaultTopNetwork(root, services)
 
 	var buf bytes.Buffer
@@ -1321,6 +1336,7 @@ func setMode(composeYAML, mode string) (string, error) {
 			return "", err
 		}
 	}
+	pruneUnreferencedTopNetworks(root, services)
 	ensureDefaultTopNetwork(root, services)
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -1529,6 +1545,7 @@ func SetServiceModes(composeYAML string, modes map[string]string) (string, error
 			return "", err
 		}
 	}
+	pruneUnreferencedTopNetworks(root, services)
 	ensureDefaultTopNetwork(root, services)
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
