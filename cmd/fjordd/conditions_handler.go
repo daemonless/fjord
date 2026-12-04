@@ -328,6 +328,9 @@ func (s *server) runConditionsLoop() {
 			s.refreshConditions(daemonCtx)
 			lastFull = time.Now()
 		case <-tick.C:
+			if doctor.Installing() {
+				continue
+			}
 			mod := pkgDBModTime()
 			s.conds.mu.Lock()
 			prevMod := s.conds.pkgMod

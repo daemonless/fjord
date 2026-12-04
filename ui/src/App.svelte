@@ -134,6 +134,7 @@
     currentView = 'store';
     await selectStack(null);
     location.hash = '#/store';
+    loadVolumes();
   }
   let daemonVersion = ''; // shown under the sidebar
   let drawerOpen = true; // bottom panel — open by default
@@ -648,6 +649,7 @@
   let volPath = '';
   let volRO = false;
   async function loadVolumes(stackId?: string) {
+    if (setupOpen) return;
     try {
       const q = stackId ? '?stack=' + encodeURIComponent(stackId) : '';
       const res = await fetch('/api/volumes' + q);
@@ -724,7 +726,7 @@
       })
       .catch(() => {});
     loadAppIcons();
-    fetch('/api/setup/state')
+    const setupPromise = fetch('/api/setup/state')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d && !d.done) setupOpen = true; })
       .catch(() => {});
@@ -739,13 +741,14 @@
     loadEngines();
     loadConditions();
     loadNetworks();
-    loadVolumes();
     theme = currentTheme();
     unwatchTheme = watchSystem((t) => (theme = t));
     loadFleetUpdates();
     if (!document.hidden) subscribeEvents(); // opened in a background tab: on first view
     if (isStackDeepLink) await stacksPromise;
+    await setupPromise;
     await restoreFromHash();
+    if (!setupOpen && !selectedStack) loadVolumes();
     routeReady = true;
     window.addEventListener('hashchange', restoreFromHash);
     window.addEventListener(SIGNED_IN, signedInAgain);
