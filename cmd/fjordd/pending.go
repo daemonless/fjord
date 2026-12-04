@@ -238,6 +238,7 @@ func (s *server) recordOutcome(name, action string, note *histNote, stream io.Re
 // or cleared, and its History entry.
 func (s *server) settleOutcome(name, action string, note *histNote, failed bool, msg string) {
 	if failed {
+		msg = redactTextSecrets(history.FirstLine(msg), s.stackEnv(name))
 		log.Printf("%s %s failed: %s", action, name, msg)
 	}
 	var failedUpdateState *stack.State

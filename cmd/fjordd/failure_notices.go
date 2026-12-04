@@ -16,7 +16,7 @@ import (
 // Returns true when this failure starts a new notice (count == 1) and false
 // when it increments an existing ongoing notice.
 func (s *server) recordFailureNotice(name, kind, message string, at time.Time) bool {
-	msg := history.FirstLine(message)
+	msg := redactTextSecrets(history.FirstLine(message), s.stackEnv(name))
 	started := false
 	if err := s.manager.UpdateState(name, func(st *stack.State) *stack.State {
 		if st == nil {
