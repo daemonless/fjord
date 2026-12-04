@@ -138,18 +138,30 @@ func TestExcerptShortAndLong(t *testing.T) {
 func TestExcerptRedactsSecrets(t *testing.T) {
 	raw := strings.Join([]string{
 		"connecting to postgres://admin:s3cr3tPass@db:5432/app",
+		"redis dial failed: redis://:SuperSecretRedis999@127.0.0.1:6379/0",
+		"cloning https://ghp_SuperSecretToken888@github.com/org/repo.git",
+		"normal endpoint http://127.0.0.1:8080/api/v1?contact=ops@example.com stays intact",
 		"podman run -e DB_PASSWORD=topsecret -e API_TOKEN='tok123' -e PORT=8080 img",
 		"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
 		"normal error: image not found",
 	}, "\n")
 	got := Excerpt(raw)
-	for _, leaked := range []string{"s3cr3tPass", "topsecret", "tok123", "eyJhbGciOiJIUzI1NiJ9"} {
+	for _, leaked := range []string{"s3cr3tPass", "SuperSecretRedis999", "ghp_SuperSecretToken888", "topsecret", "tok123", "eyJhbGciOiJIUzI1NiJ9"} {
 		if strings.Contains(got, leaked) {
 			t.Errorf("secret %q leaked into excerpt:\n%s", leaked, got)
 		}
 	}
 	if !strings.Contains(got, "postgres://admin:[redacted]@db:5432/app") {
-		t.Errorf("expected redacted URL in excerpt:\n%s", got)
+		t.Errorf("expected redacted postgres URL in excerpt:\n%s", got)
+	}
+	if !strings.Contains(got, "redis://:[redacted]@127.0.0.1:6379/0") {
+		t.Errorf("expected redacted empty-username redis URL in excerpt:\n%s", got)
+	}
+	if !strings.Contains(got, "https://[redacted]@github.com/org/repo.git") {
+		t.Errorf("expected redacted single-token URL in excerpt:\n%s", got)
+	}
+	if !strings.Contains(got, "http://127.0.0.1:8080/api/v1?contact=ops@example.com") {
+		t.Errorf("normal host:port URL altered:\n%s", got)
 	}
 	if !strings.Contains(got, "PORT=8080") || !strings.Contains(got, "normal error: image not found") {
 		t.Errorf("non-secret output altered:\n%s", got)

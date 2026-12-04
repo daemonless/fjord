@@ -230,15 +230,32 @@ const (
 
 var (
 	ansiSeqRe      = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-	urlCredRe      = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^:@/\s]+):([^@/\s]+)@`)
+	urlCredRe      = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^@/?#\s'"` + "`" + `]+)@`)
 	authHeaderRe   = regexp.MustCompile(`(?i)(Authorization:\s*(?:Bearer|Basic|Token)\s+)(\S+)`)
 	secretAssignRe = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:PASS|PASSWORD|PASSWD|PWD|SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY|CREDENTIAL|AUTH)[A-Z0-9_]*)=("[^"]*"|'[^']*'|\S+)`)
 )
 
+func redactURLCreds(line string) string {
+	return urlCredRe.ReplaceAllStringFunc(line, func(m string) string {
+		sub := urlCredRe.FindStringSubmatch(m)
+		if len(sub) != 3 {
+			return m
+		}
+		scheme, userinfo := sub[1], sub[2]
+		if user, pass, ok := strings.Cut(userinfo, ":"); ok {
+			if pass == "" {
+				return m
+			}
+			return scheme + user + ":[redacted]@"
+		}
+		return scheme + "[redacted]@"
+	})
+}
+
 // RedactLine scrubs inline URL credentials, Authorization headers, and
 // secret KEY=value assignments from a single history line or message.
 func RedactLine(line string) string {
-	line = urlCredRe.ReplaceAllString(line, "${1}:[redacted]@")
+	line = redactURLCreds(line)
 	line = authHeaderRe.ReplaceAllString(line, "${1}[redacted]")
 	line = secretAssignRe.ReplaceAllString(line, "${1}=[redacted]")
 	return line

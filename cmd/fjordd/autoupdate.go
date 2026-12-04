@@ -560,7 +560,7 @@ func (s *server) autoUpdateStack(act autoAction) autoResult {
 			}
 			return nil
 		}); err != nil {
-			res.Result, res.Reason = "failed", "give back its tag: "+err.Error()
+			res.Result, res.Reason = "failed", redactTextSecrets(history.FirstLine("give back its tag: "+err.Error()), prevEnv)
 			if s.recordFailureNotice(act.Stack, stack.NoticeAutoUpdate, res.Reason, time.Now()) {
 				s.writeHistory(act.Stack, newNote(history.Update, history.ByAutomatic, act.Services...), true, res.Reason)
 			}
@@ -569,7 +569,7 @@ func (s *server) autoUpdateStack(act autoAction) autoResult {
 	}
 	for _, rt := range act.Retags {
 		if err := s.retagForUpdate(act.Stack, rt.service, rt.tag); err != nil {
-			res.Result, res.Reason = "failed", "retag "+rt.service+": "+err.Error()
+			res.Result, res.Reason = "failed", redactTextSecrets(history.FirstLine("retag "+rt.service+": "+err.Error()), prevEnv)
 			s.restoreCompose(act.Stack, prevCompose, prevEnv)
 			if s.recordFailureNotice(act.Stack, stack.NoticeAutoUpdate, res.Reason, time.Now()) {
 				s.writeHistory(act.Stack, newNote(history.Update, history.ByAutomatic, act.Services...), true, res.Reason)
@@ -586,7 +586,7 @@ func (s *server) autoUpdateStack(act autoAction) autoResult {
 		s.clearFailureNotice(act.Stack, stack.NoticeAutoUpdateNoSnapshot)
 		return res
 	}
-	why := history.FirstLine(state.LastFailure.Message)
+	why := redactTextSecrets(history.FirstLine(state.LastFailure.Message), prevEnv)
 	// Aborted before pulling or stopping containers because taking the
 	// pre-update restore point failed: put compose/.env back if retagged,
 	// leave the rollback record untouched, and report the failure without
@@ -600,6 +600,7 @@ func (s *server) autoUpdateStack(act autoAction) autoResult {
 		return res
 	}
 	back, backWhy := s.autoRollback(act, prevCompose, prevEnv, state)
+	backWhy = redactTextSecrets(history.FirstLine(backWhy), prevEnv)
 	tags := map[string]string{}
 	for _, rt := range act.Retags {
 		tags[rt.service] = rt.tag
@@ -657,11 +658,11 @@ func (s *server) autoRollback(act autoAction, prevCompose, prevEnv string, state
 		}
 		return directorFollowsCompose(fresh, act.Services)
 	}); err != nil {
-		return false, err.Error()
+		return false, redactTextSecrets(history.FirstLine(err.Error()), prevEnv)
 	}
 	st, err := s.manager.Get(act.Stack)
 	if err != nil {
-		return false, err.Error()
+		return false, redactTextSecrets(history.FirstLine(err.Error()), prevEnv)
 	}
 	rec, ok := s.backendFor(st).(engine.Recreator)
 	if !ok {
