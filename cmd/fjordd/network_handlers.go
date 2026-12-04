@@ -286,7 +286,7 @@ func stackAttachments(st *stack.Stack) []composepkg.Attachment {
 		return nil
 	}
 	if st.Director != "" {
-		return directorAttachments(st.Director)
+		return directorAttachmentsWithCompose(st.Director, st.Compose)
 	}
 	atts := composepkg.AttachedNetworks(st.Compose)
 	if len(atts) == 0 {
@@ -1125,7 +1125,7 @@ func (s *server) stackNetworkUsers() map[string][]string {
 			}
 		}
 		if st.Director != "" {
-			atts = directorAttachments(st.Director)
+			atts = directorAttachmentsWithCompose(st.Director, st.Compose)
 		}
 		seen := map[string]bool{}
 		for _, a := range atts {

@@ -281,7 +281,28 @@ func directorDown(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
 	})
 }
 
-const directorCreatedJailsFile = ".director-jails"
+const (
+	directorCreatedJailsFile  = ".director-jails"
+	directorActiveProjectFile = ".director-project"
+)
+
+func readActiveProject(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, directorActiveProjectFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func writeActiveProject(dir, project string) error {
+	if dir == "" || project == "" {
+		return nil
+	}
+	return stack.WriteFileAtomic(filepath.Join(dir, directorActiveProjectFile), []byte(project+"\n"), 0o644)
+}
 
 func readCreatedJails(dir string) map[string]bool {
 	out := make(map[string]bool)
@@ -305,7 +326,7 @@ func writeCreatedJails(dir string, jails map[string]bool) error {
 		return nil
 	}
 	if len(jails) == 0 {
-		clearCreatedJails(dir)
+		_ = os.Remove(filepath.Join(dir, directorCreatedJailsFile))
 		return nil
 	}
 	keys := make([]string, 0, len(jails))
@@ -315,7 +336,7 @@ func writeCreatedJails(dir string, jails map[string]bool) error {
 		}
 	}
 	if len(keys) == 0 {
-		clearCreatedJails(dir)
+		_ = os.Remove(filepath.Join(dir, directorCreatedJailsFile))
 		return nil
 	}
 	sort.Strings(keys)
@@ -368,6 +389,7 @@ func clearCreatedJails(dir string) {
 		return
 	}
 	_ = os.Remove(filepath.Join(dir, directorCreatedJailsFile))
+	_ = os.Remove(filepath.Join(dir, directorActiveProjectFile))
 }
 
 var lookupDirectorProjects = directorProjects
@@ -378,15 +400,32 @@ func downDestroyAll(ctx context.Context, s stackDirs, w io.Writer, jails []svcJa
 		return ctx.Err()
 	}
 	project := directorProjectName(s.Dir())
+	prevProject := readActiveProject(s.Dir())
+	ownedProjects := map[string]bool{project: true}
+	if prevProject != "" {
+		ownedProjects[prevProject] = true
+	}
 	owners := lookupDirectorProjects()
 	created := readCreatedJails(s.Dir())
 	var ownedFromState []string
 	for jail, owner := range owners {
-		if owner == project {
+		if ownedProjects[owner] {
 			ownedFromState = append(ownedFromState, jail)
 		}
 	}
 	sort.Strings(ownedFromState)
+
+	var prevErr error
+	if prevProject != "" && prevProject != project {
+		prevErr = downDestroyProject(ctx, s, prevProject, w)
+		if ctx.Err() != nil {
+			fmt.Fprintf(w, "[error] teardown stopped: %v\n", ctx.Err())
+			return ctx.Err()
+		}
+		if errors.Is(prevErr, errProjectLocked) {
+			return prevErr
+		}
+	}
 
 	downErr := downDestroy(ctx, s, w)
 	if ctx.Err() != nil {
@@ -396,18 +435,21 @@ func downDestroyAll(ctx context.Context, s stackDirs, w io.Writer, jails []svcJa
 	if errors.Is(downErr, errProjectLocked) {
 		return downErr
 	}
-	remErr := destroyRemainingJails(ctx, w, project, owners, jails, ownedFromState, created)
+	remErr := destroyRemainingJails(ctx, w, ownedProjects, owners, jails, ownedFromState, created)
 	if ctx.Err() != nil {
 		fmt.Fprintf(w, "[error] teardown stopped: %v\n", ctx.Err())
 		return ctx.Err()
 	}
-	if downErr == nil && remErr == nil {
+	if prevErr == nil && downErr == nil && remErr == nil {
 		clearCreatedJails(s.Dir())
 	}
 	if remErr != nil {
 		return remErr
 	}
-	return downErr
+	if downErr != nil {
+		return downErr
+	}
+	return prevErr
 }
 
 // directorRestart stops then starts in place. Plain `down` (no --destroy) keeps
@@ -462,21 +504,59 @@ func directorUpdateStopped(ctx context.Context, s *stack.Stack, jails []svcJail)
 func directorUpdateServices(ctx context.Context, s *stack.Stack, jails []svcJail) (io.ReadCloser, error) {
 	return directorOp(ctx, s,
 		func(w io.Writer) error { return pullNamedImages(ctx, w, jails) },
-		func(w io.Writer) error {
-			for _, sj := range jails {
-				if err := destroyJail(ctx, w, sj.jail); err != nil {
-					fmt.Fprintf(w, "[error] %s: could not remove its jail %s: %v\n", sj.svc.Name, sj.jail, err)
-					return err
-				}
-			}
-			return nil
-		},
+		func(w io.Writer) error { return destroyOwnedSubsetJails(ctx, w, s, jails) },
 		directorUpStep(ctx, s),
 		func(w io.Writer) error { return checkJailsUp(ctx, w, jails) },
 		func(w io.Writer) error { return watchJails(ctx, w, jails, healthWindow, "the update") })
 }
 
+// directorRecreate tears down and recreates either the whole director project
+// (when fullProject is true, so project-level virtualnet/nat/options take
+// effect) or only the named jails, without pulling images.
+func directorRecreate(ctx context.Context, s *stack.Stack, jails []svcJail, fullProject bool) (io.ReadCloser, error) {
+	names := make([]string, 0, len(jails))
+	for _, sj := range jails {
+		names = append(names, sj.svc.Name)
+	}
+	return directorOp(ctx, s,
+		func(w io.Writer) error {
+			if len(names) > 0 {
+				fmt.Fprintf(w, "[fjord] applying the saved changes: recreating %s\n", strings.Join(names, ", "))
+			}
+			if fullProject {
+				return downDestroyAll(ctx, stackDir(s.Dir), w, jails)
+			}
+			return destroyOwnedSubsetJails(ctx, w, s, jails)
+		},
+		directorUpStep(ctx, s),
+		func(w io.Writer) error { return checkJailsUpAfter(ctx, w, jails, "applying changes") },
+		func(w io.Writer) error { return watchJails(ctx, w, jails, healthWindow, "applying changes") })
+}
+
+// destroyOwnedSubsetJails removes each target jail unless director state shows
+// another project owns it and this stack did not record creating it.
+func destroyOwnedSubsetJails(ctx context.Context, w io.Writer, s *stack.Stack, jails []svcJail) error {
+	owners := lookupDirectorProjects()
+	created := readCreatedJails(s.Dir)
+	project := directorProjectName(s.Dir)
+	for _, sj := range jails {
+		if owner := owners[sj.jail]; owner != "" && owner != project && !created[sj.jail] {
+			fmt.Fprintf(w, "[warn] %s: skipping %s (owned by director project %s)\n", sj.svc.Name, sj.jail, owner)
+			continue
+		}
+		if err := destroyJail(ctx, w, sj.jail); err != nil {
+			fmt.Fprintf(w, "[error] %s: could not remove its jail %s: %v\n", sj.svc.Name, sj.jail, err)
+			return err
+		}
+	}
+	return nil
+}
+
 func checkJailsUp(ctx context.Context, w io.Writer, jails []svcJail) error {
+	return checkJailsUpAfter(ctx, w, jails, "the update")
+}
+
+func checkJailsUpAfter(ctx context.Context, w io.Writer, jails []svcJail, after string) error {
 	// Director exits 0 on "Nothing to do." as well; ask the jails.
 	var down []string
 	for _, sj := range jails {
@@ -485,7 +565,7 @@ func checkJailsUp(ctx context.Context, w io.Writer, jails []svcJail) error {
 		}
 	}
 	if len(down) > 0 {
-		fmt.Fprintf(w, "[error] not running after the update: %s\n", strings.Join(down, ", "))
+		fmt.Fprintf(w, "[error] not running after %s: %s\n", after, strings.Join(down, ", "))
 		return fmt.Errorf("not running: %s", strings.Join(down, ", "))
 	}
 	return nil
@@ -542,7 +622,7 @@ func jailsOf(all []svcJail, services []string) ([]svcJail, error) {
 // `down --destroy`, and clears its log directory. Jails attributed to another
 // director project, services without an explicit `name:`, and unmanaged or
 // `adopt replace: false` jails with no ownership evidence are skipped.
-func destroyRemainingJails(ctx context.Context, w io.Writer, project string, owners map[string]string, jails []svcJail, ownedFromState []string, created map[string]bool) error {
+func destroyRemainingJails(ctx context.Context, w io.Writer, ownedProjects map[string]bool, owners map[string]string, jails []svcJail, ownedFromState []string, created map[string]bool) error {
 	type cleanupTarget struct {
 		svcName string
 		jail    string
@@ -554,11 +634,11 @@ func destroyRemainingJails(ctx context.Context, w io.Writer, project string, own
 			continue
 		}
 		seen[sj.jail] = true
-		if owner, ok := owners[sj.jail]; ok && owner != project {
+		if owner, ok := owners[sj.jail]; ok && !ownedProjects[owner] {
 			fmt.Fprintf(w, "[fjord] skipping jail %s (owned by director project %s)\n", sj.jail, owner)
 			continue
 		}
-		if owners[sj.jail] != project && !created[sj.jail] {
+		if !ownedProjects[owners[sj.jail]] && !created[sj.jail] {
 			continue
 		}
 		targets = append(targets, cleanupTarget{svcName: sj.svc.Name, jail: sj.jail})
@@ -580,7 +660,7 @@ func destroyRemainingJails(ctx context.Context, w io.Writer, project string, own
 			continue
 		}
 		seen[jail] = true
-		if owner, ok := owners[jail]; ok && owner != project {
+		if owner, ok := owners[jail]; ok && !ownedProjects[owner] {
 			fmt.Fprintf(w, "[fjord] skipping jail %s (owned by director project %s)\n", jail, owner)
 			continue
 		}
@@ -592,7 +672,7 @@ func destroyRemainingJails(ctx context.Context, w io.Writer, project string, own
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if owner, ok := owners[t.jail]; ok && owner != project {
+		if owner, ok := owners[t.jail]; ok && !ownedProjects[owner] {
 			fmt.Fprintf(w, "[fjord] skipping jail %s (owned by director project %s)\n", t.jail, owner)
 			continue
 		}

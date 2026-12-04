@@ -116,7 +116,7 @@ func (s *server) handleStacksList(w http.ResponseWriter, r *http.Request) {
 		// a host URL that times out.
 		atts := composepkg.AttachedNetworks(st.Compose)
 		if st.Director != "" {
-			atts = directorAttachments(st.Director)
+			atts = directorAttachmentsWithCompose(st.Director, st.Compose)
 		} else {
 			nameIfaces(atts)
 		}
@@ -307,7 +307,7 @@ func (s *server) stackDetail(w http.ResponseWriter, r *http.Request, name string
 	// Reporting the wish showed four interfaces for a jail that had one.
 	atts := composepkg.AttachedNetworks(st.Compose)
 	if st.Director != "" {
-		atts = directorAttachments(st.Director)
+		atts = directorAttachmentsWithCompose(st.Director, st.Compose)
 	} else {
 		nameIfaces(atts)
 	}
@@ -847,10 +847,10 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 	// If it's a new stack it might not exist on disk yet; use the payload.
 	st := &stack.Stack{Name: name, Compose: composeYAML, Env: payload.Env}
 	created := false
-	var oldCompose, oldEnv string
+	var oldCompose, oldEnv, oldDirector, oldMakejail string
 	base := payload.BaseHash // what this save edited; else what it read here
 	if existing, err := s.manager.Get(name); err == nil {
-		oldCompose, oldEnv = existing.Compose, existing.Env
+		oldCompose, oldEnv, oldDirector, oldMakejail = existing.Compose, existing.Env, existing.Director, existing.Makejail
 		if base == "" {
 			base = composeHash(existing)
 		}
@@ -936,10 +936,13 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 	if err := s.manager.EnsureState(name); err != nil {
 		log.Printf("save %s: persist state: %v", name, err)
 	}
-	// What this Save changed, for the next start or Apply to recreate. Director
-	// stacks come up whole, so there is nothing to name.
-	if !created && st.Director == "" {
-		s.recordPending(name, composepkg.ChangedServices(oldCompose, envMap(oldEnv), st.Compose, st.EnvMap()))
+	// What this Save changed, for the next start or Apply to recreate.
+	if !created {
+		changed := composepkg.ChangedServices(oldCompose, envMap(oldEnv), st.Compose, st.EnvMap())
+		if st.Director != "" {
+			changed = changedDirectorServices(oldDirector, oldEnv, oldMakejail, st.Director, st.Env, st.Makejail, changed)
+		}
+		s.recordPending(name, changed)
 	}
 	// Bind a new stack to its chosen engine, or the default when none was
 	// named. Existing stacks keep theirs -- switching runtimes is a recreate,
