@@ -5649,9 +5649,11 @@ msgid "Keep"
 msgstr "Keep"
 
 #. 0: rp.currentVersion
+#. 0: rp.currentVersion
 #. 0: restoreCopyTarget.version
 #. 0: ar.to
 #. 0: ar.to
+#: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/StackDetail.svelte
@@ -5720,8 +5722,10 @@ msgstr "Path copied."
 msgid "Loading..."
 msgstr "Loading..."
 
-#~ msgid "Pinned{0}. Automatic updates are paused."
-#~ msgstr "Pinned{0}. Automatic updates are paused."
+#. 0: rp.currentVersion ? ` to ${rp.currentVersion}` \\: ''
+#: src/HistoryList.svelte
+msgid "Pinned{0}. Automatic updates are paused."
+msgstr "Pinned{0}. Automatic updates are paused."
 
 #: src/HistoryList.svelte
 msgid "Resume updates"
@@ -5776,9 +5780,8 @@ msgstr "Restore points ({0}{1})"
 msgid "No saved restore points yet."
 msgstr "No saved restore points yet."
 
-#: src/HistoryList.svelte
-msgid "Saved restore point"
-msgstr "Saved restore point"
+#~ msgid "Saved restore point"
+#~ msgstr "Saved restore point"
 
 #~ msgid "Pre-update snapshot"
 #~ msgstr "Pre-update snapshot"
@@ -5962,15 +5965,11 @@ msgstr "kept until {0}"
 msgid "kept forever"
 msgstr "kept forever"
 
-#. 0: latestKept.version ? `${latestKept.version} ` \\: ''; 1: latestKept.until ? `kept until ${isoDate(latestKept.until)}` \\: 'kept forever'
-#: src/HistoryList.svelte
-msgid "Your {0}data is {1}."
-msgstr "Your {0}data is {1}."
+#~ msgid "Your {0}data is {1}."
+#~ msgstr "Your {0}data is {1}."
 
-#. 0: rp.currentVersion ? ` to ${rp.currentVersion}` \\: ''
-#: src/HistoryList.svelte
-msgid "Pinned{0}. Automatic updates are paused.<0/>"
-msgstr "Pinned{0}. Automatic updates are paused.<0/>"
+#~ msgid "Pinned{0}. Automatic updates are paused.<0/>"
+#~ msgstr "Pinned{0}. Automatic updates are paused.<0/>"
 
 #~ msgid "{0} data"
 #~ msgstr "{0} data"
@@ -6677,11 +6676,19 @@ msgid "Applies to apps set to Daily ({0} of {1} {2} with a dataset)."
 msgstr "Applies to apps set to Daily ({0} of {1} {2} with a dataset)."
 
 #. 0: notCovered.shown; 1: notCovered.extra
+#. 0: notCovered.shown; 1: notCovered.extra
+#. 0: notCovered.shown; 1: notCovered.extra
+#: src/HistoryList.svelte
+#: src/HistoryList.svelte
 #: src/HistoryList.svelte
 msgid "Not included: {0} and {1} more. These folders stay as they are."
 msgstr "Not included: {0} and {1} more. These folders stay as they are."
 
 #. 0: notCovered.shown
+#. 0: notCovered.shown
+#. 0: notCovered.shown
+#: src/HistoryList.svelte
+#: src/HistoryList.svelte
 #: src/HistoryList.svelte
 msgid "Not included: {0}. These folders stay as they are."
 msgstr "Not included: {0}. These folders stay as they are."
@@ -7205,3 +7212,8 @@ msgstr "Automatic (UTC)"
 #: src/TimezoneField.svelte
 msgid "No matching timezone"
 msgstr "No matching timezone"
+
+#. 0: rp.currentVersion ? ` to ${rp.currentVersion}` \\: ''; 1: latestKept.version ? `${latestKept.version} ` \\: ''; 2: latestKept.until ? `kept until ${isoDate(latestKept.until)}` \\: 'kept forever'
+#: src/HistoryList.svelte
+msgid "Pinned{0}. Automatic updates are paused. Your {1}data is {2}."
+msgstr "Pinned{0}. Automatic updates are paused. Your {1}data is {2}."

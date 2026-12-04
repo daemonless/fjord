@@ -143,13 +143,15 @@ func (s *server) restorePointCounts() (ready, daily, total int) {
 	if err != nil {
 		return 0, 0, 0
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	for _, st := range stacks {
 		state, _ := s.manager.LoadState(st.Name)
 		if state != nil && state.DesiredState == "deleting" {
 			continue
 		}
 		total++
-		if state != nil && state.Dataset != "" {
+		if ds := resolveStackDataset(ctx, st.Name, state); ds != "" {
 			ready++
 			if effectiveRestorePointPolicy(state) == rpPolicyDaily {
 				daily++
@@ -378,6 +380,7 @@ func (s *server) runDailyRestorePointsPass(trigger string, now time.Time) rpRunR
 	type rpTarget struct {
 		st    *stack.Stack
 		state *stack.State
+		ds    string
 	}
 	var targets []rpTarget
 	for _, st := range stacks {
@@ -385,13 +388,17 @@ func (s *server) runDailyRestorePointsPass(trigger string, now time.Time) rpRunR
 			continue
 		}
 		state, _ := s.manager.LoadState(st.Name)
-		if state == nil || state.Dataset == "" || state.DesiredState == "deleting" {
+		if state == nil || state.DesiredState == "deleting" {
 			continue
 		}
 		if effectiveRestorePointPolicy(state) != rpPolicyDaily {
 			continue
 		}
-		targets = append(targets, rpTarget{st: st, state: state})
+		ds := resolveStackDataset(ctx, st.Name, state)
+		if ds == "" {
+			continue
+		}
+		targets = append(targets, rpTarget{st: st, state: state, ds: ds})
 	}
 
 	var jobID string
@@ -405,7 +412,7 @@ func (s *server) runDailyRestorePointsPass(trigger string, now time.Time) rpRunR
 
 	passFailed := 0
 	for _, tgt := range targets {
-		st, state := tgt.st, tgt.state
+		st, state, ds := tgt.st, tgt.state, tgt.ds
 		s.jobs.setPhase(jobID, st.Name, "Checking changes", 0, 0)
 		unlock, ok := lockStackAs(st.Name, "snapshot")
 		if !ok {
@@ -419,16 +426,16 @@ func (s *server) runDailyRestorePointsPass(trigger string, now time.Time) rpRunR
 		skipped := false
 		alreadyExists := false
 		if trigger == history.ByAutomatic {
-			expectedSnap := fmt.Sprintf("%s@%s%d", state.Dataset, dataset.ScheduledSnapPrefix, snapAt.Unix())
+			expectedSnap := fmt.Sprintf("%s@%s%d", ds, dataset.ScheduledSnapPrefix, snapAt.Unix())
 			if snapshotExistsFn(ctx, expectedSnap) {
 				alreadyExists = true
 			}
 		}
 
 		if !alreadyExists {
-			if snaps, lerr := listSnapshotsFn(ctx, state.Dataset, false); lerr == nil && len(snaps) > 0 {
+			if snaps, lerr := listSnapshotsFn(ctx, ds, false); lerr == nil && len(snaps) > 0 {
 				newest := snaps[len(snaps)-1].Name
-				if written, werr := writtenSinceFn(ctx, state.Dataset, newest); werr == nil && written == 0 {
+				if written, werr := writtenSinceFn(ctx, ds, newest); werr == nil && written == 0 {
 					skipped = true
 				}
 			}
@@ -437,10 +444,10 @@ func (s *server) runDailyRestorePointsPass(trigger string, now time.Time) rpRunR
 		if !alreadyExists && !skipped {
 			s.jobs.setPhase(jobID, st.Name, "Saving restore point", 0, 0)
 			_, imagesJSON := currentStackVersionImage(ctx, s, st)
-			_, snapErr = snapshotScheduledFn(ctx, state.Dataset, snapAt, imagesJSON)
+			_, snapErr = snapshotScheduledFn(ctx, ds, snapAt, imagesJSON)
 		}
-		if snapErr == nil {
-			_, _ = pruneAutomaticSnapshotsFn(ctx, state.Dataset, maxAge, now.UTC())
+		if snapErr == nil && !s.shouldSkipSnapshotPrune(st.Name, state) {
+			_, _ = pruneAutomaticSnapshotsFn(ctx, ds, maxAge, now.UTC())
 		}
 		unlock()
 

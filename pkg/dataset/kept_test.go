@@ -294,3 +294,27 @@ func TestOwnedRejectsFlagInjection(t *testing.T) {
 		t.Fatalf("zfs should not have been invoked for invalid dataset names, ran=%v", f.ran)
 	}
 }
+
+func TestSnapshotManualResolvesSameSecondTimestampCollision(t *testing.T) {
+	ds := "zroot/containers/app"
+	now := time.Unix(1795774600, 0).UTC()
+	first := ds + "@fjord-manual-1795774600"
+	second := ds + "@fjord-manual-1795774601"
+
+	f := &fake{answers: map[string]string{
+		"list -H -r -o name,fjord:stack": ds + "\tapp\n",
+		"snapshot " + first:              "ERR cannot create snapshot '" + first + "': dataset already exists",
+	}}
+	f.install(t)
+
+	got, err := SnapshotManual(context.Background(), ds, "app", "", now)
+	if err != nil {
+		t.Fatalf("SnapshotManual on 1s collision: %v", err)
+	}
+	if got != second {
+		t.Fatalf("got %q, want %q", got, second)
+	}
+	if !IsManualSnap(ds, got) {
+		t.Fatalf("%q did not match IsManualSnap", got)
+	}
+}

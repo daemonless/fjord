@@ -5638,9 +5638,11 @@ msgid "Keep"
 msgstr "Garder"
 
 #. 0: rp.currentVersion
+#. 0: rp.currentVersion
 #. 0: restoreCopyTarget.version
 #. 0: ar.to
 #. 0: ar.to
+#: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/StackDetail.svelte
@@ -5709,8 +5711,10 @@ msgstr ""
 msgid "Loading..."
 msgstr ""
 
-#~ msgid "Pinned{0}. Automatic updates are paused."
-#~ msgstr ""
+#. 0: rp.currentVersion ? ` to ${rp.currentVersion}` \\: ''
+#: src/HistoryList.svelte
+msgid "Pinned{0}. Automatic updates are paused."
+msgstr "Épinglé{0}. Les mises à jour automatiques sont en pause."
 
 #: src/HistoryList.svelte
 msgid "Resume updates"
@@ -5765,9 +5769,8 @@ msgstr ""
 msgid "No saved restore points yet."
 msgstr ""
 
-#: src/HistoryList.svelte
-msgid "Saved restore point"
-msgstr ""
+#~ msgid "Saved restore point"
+#~ msgstr ""
 
 #~ msgid "Pre-update snapshot"
 #~ msgstr ""
@@ -5951,15 +5954,11 @@ msgstr ""
 msgid "kept forever"
 msgstr ""
 
-#. 0: latestKept.version ? `${latestKept.version} ` \\: ''; 1: latestKept.until ? `kept until ${isoDate(latestKept.until)}` \\: 'kept forever'
-#: src/HistoryList.svelte
-msgid "Your {0}data is {1}."
-msgstr ""
+#~ msgid "Your {0}data is {1}."
+#~ msgstr ""
 
-#. 0: rp.currentVersion ? ` to ${rp.currentVersion}` \\: ''
-#: src/HistoryList.svelte
-msgid "Pinned{0}. Automatic updates are paused.<0/>"
-msgstr ""
+#~ msgid "Pinned{0}. Automatic updates are paused.<0/>"
+#~ msgstr ""
 
 #~ msgid "{0} data"
 #~ msgstr ""
@@ -6666,11 +6665,19 @@ msgid "Applies to apps set to Daily ({0} of {1} {2} with a dataset)."
 msgstr "S'applique aux applications réglées sur Quotidien ({0} sur {1} {2} avec un jeu de données)."
 
 #. 0: notCovered.shown; 1: notCovered.extra
+#. 0: notCovered.shown; 1: notCovered.extra
+#. 0: notCovered.shown; 1: notCovered.extra
+#: src/HistoryList.svelte
+#: src/HistoryList.svelte
 #: src/HistoryList.svelte
 msgid "Not included: {0} and {1} more. These folders stay as they are."
 msgstr "Non inclus : {0} et {1} de plus. Ces dossiers restent tels quels."
 
 #. 0: notCovered.shown
+#. 0: notCovered.shown
+#. 0: notCovered.shown
+#: src/HistoryList.svelte
+#: src/HistoryList.svelte
 #: src/HistoryList.svelte
 msgid "Not included: {0}. These folders stay as they are."
 msgstr "Non inclus : {0}. Ces dossiers restent tels quels."
@@ -7194,3 +7201,8 @@ msgstr ""
 #: src/TimezoneField.svelte
 msgid "No matching timezone"
 msgstr ""
+
+#. 0: rp.currentVersion ? ` to ${rp.currentVersion}` \\: ''; 1: latestKept.version ? `${latestKept.version} ` \\: ''; 2: latestKept.until ? `kept until ${isoDate(latestKept.until)}` \\: 'kept forever'
+#: src/HistoryList.svelte
+msgid "Pinned{0}. Automatic updates are paused. Your {1}data is {2}."
+msgstr "Épinglé{0}. Les mises à jour automatiques sont en pause. Vos données {1}sont {2}."

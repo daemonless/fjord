@@ -46,12 +46,13 @@ type containerRestarts struct {
 }
 
 type stackHealthState struct {
-	unhealthyChecks int
-	healthySince    time.Time
-	reportedWhy     string
-	attempts        int
-	lastAttempt     time.Time
-	exhausted       bool
+	unhealthyChecks  int
+	healthySince     time.Time
+	reportedWhy      string
+	attempts         int
+	lastAttempt      time.Time
+	exhausted        bool
+	pinnedUpdateSnap string
 }
 
 type healthMonitor struct {
@@ -80,6 +81,18 @@ func (h *healthMonitor) ensure() {
 	if h.run == nil {
 		h.run = func(fn func()) { go fn() }
 	}
+}
+
+// hasActiveFailure reports whether name currently has an unrecovered health
+// check failure or exhausted recovery state.
+func (h *healthMonitor) hasActiveFailure(name string) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sh := h.stacks[name]
+	return sh != nil && (sh.unhealthyChecks > 0 || sh.exhausted || sh.reportedWhy != "")
 }
 
 // reset clears a stack's recovery episode state (after a manual lifecycle
@@ -375,6 +388,7 @@ func (s *server) observeStackHealth(st *stack.Stack, status engine.StackStatus, 
 		}
 		hs.unhealthyChecks = 0
 		hs.reportedWhy = ""
+		hs.pinnedUpdateSnap = ""
 		if hs.healthySince.IsZero() {
 			hs.healthySince = now
 		}
@@ -406,6 +420,15 @@ func (s *server) observeStackHealth(st *stack.Stack, status engine.StackStatus, 
 	policy := recoveryPolicyOf(st)
 	run := s.health.run
 	normWhy := normalizeHealthReason(why)
+	if st.State.UpdateSnapshot != "" && hs.pinnedUpdateSnap != st.State.UpdateSnapshot {
+		hs.pinnedUpdateSnap = st.State.UpdateSnapshot
+		stCopy := *st.State
+		defer func() {
+			pinCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			s.pinUpdateSnapshotOnFailure(pinCtx, st.Name, &stCopy)
+			cancel()
+		}()
+	}
 
 	switch policy.Action {
 	case stack.RecoveryNone:

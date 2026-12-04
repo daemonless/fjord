@@ -461,7 +461,6 @@ func SnapshotManual(ctx context.Context, name, stack, note string, at time.Time,
 	if err := Owned(ctx, name, stack); err != nil {
 		return "", err
 	}
-	snap := fmt.Sprintf("%s@%s%d", name, ManualSnapPrefix, at.Unix())
 	// Strip tabs and all ASCII control characters so fjord:note can never
 	// split tab-delimited `zfs list -H` fields when parsed back.
 	note = strings.TrimSpace(strings.Map(func(r rune) rune {
@@ -480,11 +479,22 @@ func SnapshotManual(ctx context.Context, name, stack, note string, at time.Time,
 	if len(imagesJSON) > 0 && imagesJSON[0] != "" {
 		args = append(args, "-o", PropImages+"="+imagesJSON[0])
 	}
-	args = append(args, snap)
-	if _, err := run(ctx, args...); err != nil {
-		return "", fmt.Errorf("zfs snapshot %s: %w", snap, err)
+	baseSec := at.Unix()
+	var snap string
+	var lastErr error
+	for offset := int64(0); offset < 5; offset++ {
+		snap = fmt.Sprintf("%s@%s%d", name, ManualSnapPrefix, baseSec+offset)
+		callArgs := append(append([]string(nil), args...), snap)
+		_, lastErr = run(ctx, callArgs...)
+		if lastErr == nil {
+			return snap, nil
+		}
+		lower := strings.ToLower(lastErr.Error())
+		if !strings.Contains(lower, "already exists") && !strings.Contains(lower, "dataset exists") {
+			break
+		}
 	}
-	return snap, nil
+	return "", fmt.Errorf("zfs snapshot %s: %w", snap, lastErr)
 }
 
 // DestroyManualSnapshot removes a manual restore point on name using deferred

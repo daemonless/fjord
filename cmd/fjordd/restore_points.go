@@ -21,9 +21,6 @@ import (
 
 const keptCopyTTL = 30 * 24 * time.Hour
 
-// setSnapshotKeepFn is the dataset hook used by PATCH /api/stacks/<name>/snapshots; tests replace it.
-var setSnapshotKeepFn = dataset.SetSnapshotKeep
-
 type restorePointView struct {
 	Name        string    `json:"name"`
 	Kind        string    `json:"kind"`
@@ -130,14 +127,9 @@ func (s *server) stackRestorePoints(w http.ResponseWriter, r *http.Request, name
 	}
 
 	if st.State != nil {
-		resp.Dataset = st.State.Dataset
 		resp.CurrentVersion = st.State.AppVersion
 	}
-	if resp.Dataset == "" {
-		if ds, ok := dataset.LiveByTag(ctx, st.Name); ok {
-			resp.Dataset = ds
-		}
-	}
+	resp.Dataset = resolveStackDataset(ctx, st.Name, st.State)
 
 	if list, err := composepkg.ServiceImageList(st.Compose); err == nil {
 		var vers []string
@@ -310,6 +302,24 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 	}
 
 	if req.Mode == "app" {
+		if req.Snapshot != "" {
+			dsName := resolveStackDataset(r.Context(), name, st.State)
+			var kind string
+			if dsName != "" {
+				if snaps, serr := listSnapshotsFn(r.Context(), dsName, true); serr == nil {
+					for _, sn := range snaps {
+						if sn.Name == req.Snapshot {
+							kind = sn.Kind
+							break
+						}
+					}
+				}
+			}
+			if kind != "update" && kind != "pre-update" {
+				http.Error(w, "only pre-update restore points can roll back the app without its data; choose App and data to restore", http.StatusBadRequest)
+				return
+			}
+		}
 		svcs := req.Services
 		if len(svcs) == 0 && st.State != nil {
 			for svc := range st.State.Rollback {
@@ -332,15 +342,7 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 	defer cancel()
 
-	dsName := ""
-	if st.State != nil {
-		dsName = st.State.Dataset
-	}
-	if dsName == "" {
-		if ds, ok := dataset.LiveByTag(ctx, name); ok {
-			dsName = ds
-		}
-	}
+	dsName := resolveStackDataset(ctx, name, st.State)
 	if dsName == "" {
 		http.Error(w, name+" does not have its own ZFS dataset", http.StatusBadRequest)
 		return
@@ -454,7 +456,10 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 	if fresh, gerr := s.manager.Get(name); gerr == nil {
 		st = fresh
 	}
-	startWhy, startOut := restartAfterRestore(ctx, be, st)
+	var startWhy, startOut string
+	if wasRunning {
+		startWhy, startOut = restartAfterRestore(ctx, be, st)
+	}
 
 	msg := "Data restored"
 	if targetSnap != nil && !targetSnap.Created.IsZero() {
@@ -501,15 +506,7 @@ func (s *server) stackKeptRestore(w http.ResponseWriter, r *http.Request, name s
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 	defer cancel()
 
-	dsName := ""
-	if st.State != nil {
-		dsName = st.State.Dataset
-	}
-	if dsName == "" {
-		if ds, ok := dataset.LiveByTag(ctx, name); ok {
-			dsName = ds
-		}
-	}
+	dsName := resolveStackDataset(ctx, name, st.State)
 	if dsName == "" {
 		http.Error(w, "Stack dataset not found", http.StatusNotFound)
 		return
@@ -610,7 +607,10 @@ func (s *server) stackKeptRestore(w http.ResponseWriter, r *http.Request, name s
 	if fresh, gerr := s.manager.Get(name); gerr == nil {
 		st = fresh
 	}
-	startWhy, startOut := restartAfterRestore(ctx, be, st)
+	var startWhy, startOut string
+	if wasRunning {
+		startWhy, startOut = restartAfterRestore(ctx, be, st)
+	}
 
 	n := newNote(history.Rollback, triggerOf(r))
 	n.detail = "Used saved copy from " + target.CreatedAt.Format("2006-01-02 15:04")
@@ -640,15 +640,7 @@ func (s *server) stackSnapshots(w http.ResponseWriter, r *http.Request, name str
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 
-	dsName := ""
-	if st.State != nil {
-		dsName = st.State.Dataset
-	}
-	if dsName == "" {
-		if ds, ok := dataset.LiveByTag(ctx, name); ok {
-			dsName = ds
-		}
-	}
+	dsName := resolveStackDataset(ctx, name, st.State)
 	if dsName == "" {
 		http.Error(w, name+" does not have its own ZFS dataset", http.StatusBadRequest)
 		return
@@ -837,14 +829,21 @@ func runKeptCopySweep(srv *server) {
 		if stacks, err := srv.manager.List(); err == nil {
 			for _, st := range stacks {
 				state, _ := srv.manager.LoadState(st.Name)
-				if state == nil || state.Dataset == "" || state.DesiredState == "deleting" {
+				if state == nil || state.DesiredState == "deleting" {
+					continue
+				}
+				if srv.shouldSkipSnapshotPrune(st.Name, state) {
+					continue
+				}
+				ds := resolveStackDataset(ctx, st.Name, state)
+				if ds == "" {
 					continue
 				}
 				unlock, ok := lockStackAs(st.Name, "sweep")
 				if !ok {
 					continue
 				}
-				_, err := dataset.PruneAutomaticSnapshots(ctx, state.Dataset, maxAge, now)
+				_, err := pruneAutomaticSnapshotsFn(ctx, ds, maxAge, now)
 				unlock()
 				if err != nil {
 					log.Printf("restore-point sweep %s: %v", st.Name, err)

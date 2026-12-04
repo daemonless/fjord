@@ -296,3 +296,126 @@ func TestRevertMigratedStackPathsErrorAndSuccess(t *testing.T) {
 		t.Fatalf(".env not reverted:\n%s", after.Env)
 	}
 }
+
+func TestStackHasRewritablePathRejectsPartialCrossLocationMounts(t *testing.T) {
+	srcDir := "/oldloc/myapp"
+
+	// All app-data mounts rewrite cleanly (both literal and full .env variable),
+	// while an unrelated external media mount outside srcDir stays allowed.
+	clean := &stack.Stack{
+		Name: "myapp",
+		Compose: strings.Join([]string{
+			"services:",
+			"  web:",
+			"    image: nginx",
+			"    volumes:",
+			"      - /oldloc/myapp/config:/config",
+			"      - ${DB_DATA}:/var/lib/postgresql/data",
+			"      - /tank/media:/media:ro",
+		}, "\n") + "\n",
+		Env: "DB_DATA=/oldloc/myapp/db\n",
+	}
+	if !stackHasRewritablePath(clean, srcDir) {
+		t.Fatal("expected clean literal + full-var stack to be rewritable")
+	}
+
+	// Mixed literal /oldloc/myapp/config and split ${BASE}/myapp/db (BASE=/oldloc)
+	// leaves db mounted inside /oldloc/myapp after rewriting and must be rejected.
+	mixed := &stack.Stack{
+		Name: "myapp",
+		Compose: strings.Join([]string{
+			"services:",
+			"  web:",
+			"    image: nginx",
+			"    volumes:",
+			"      - /oldloc/myapp/config:/config",
+			"  db:",
+			"    image: postgres:17",
+			"    volumes:",
+			"      - ${BASE}/myapp/db:/var/lib/postgresql/data",
+		}, "\n") + "\n",
+		Env: "BASE=/oldloc\n",
+	}
+	if stackHasRewritablePath(mixed, srcDir) {
+		t.Fatal("expected mixed literal + split ${BASE}/myapp mount to be rejected")
+	}
+
+	// End-to-end cross-location plan and migrateStackToDataset refusal:
+	// SourceDir must stay intact on disk when keepOld=false.
+	tmp := t.TempDir()
+	oldLoc := filepath.Join(tmp, "oldloc")
+	newLoc := filepath.Join(tmp, "apps")
+	realSrc := filepath.Join(oldLoc, "myapp")
+	if err := os.MkdirAll(filepath.Join(realSrc, "db"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(realSrc, "db", "PG_VERSION")
+	if err := os.WriteFile(marker, []byte("17\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(newLoc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	binDir := t.TempDir()
+	zfsScript := strings.Join([]string{
+		"#!/bin/sh",
+		"case \"$*\" in",
+		"  'list -H -o name -t pool') printf 'zroot\\n' ;;",
+		"  'list -H -o name,mountpoint -t filesystem') printf 'zroot/ROOT/default\\t/\\nzroot/apps\\t" + newLoc + "\\n' ;;",
+		"  'list -H -o name,fjord:stack,fjord:kept-kind -t filesystem') exit 0 ;;",
+		"  'list -H -p -o available zroot/apps') printf '10737418240\\n' ;;",
+		"  *) exit 1 ;;",
+		"esac",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(binDir, "zfs"), []byte(zfsScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	fjordRoot := t.TempDir()
+	if err := saveSettings(fjordRoot, savedSettings{
+		AppData: []string{newLoc, oldLoc},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr := stack.NewManager(filepath.Join(fjordRoot, "stacks"))
+	mixedOnDisk := &stack.Stack{
+		Name: "myapp",
+		Compose: strings.Join([]string{
+			"services:",
+			"  web:",
+			"    image: nginx",
+			"    volumes:",
+			"      - " + realSrc + "/config:/config",
+			"  db:",
+			"    image: postgres:17",
+			"    volumes:",
+			"      - ${BASE}/myapp/db:/var/lib/postgresql/data",
+		}, "\n") + "\n",
+		Env: "BASE=" + oldLoc + "\n",
+	}
+	if err := mgr.Save(mixedOnDisk); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("myapp", &stack.State{Engine: "podman", DesiredState: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := mgr.Get("myapp")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &server{manager: mgr, fjordRoot: fjordRoot}
+	plan := srv.planMigrateDataset(context.Background(), saved)
+	if plan.Eligible {
+		t.Fatalf("expected planMigrateDataset to refuse partial rewrite, got %+v", plan)
+	}
+	_, status, merr := srv.migrateStackToDataset(context.Background(), "myapp", false, "you", nil)
+	if merr == nil || status != 409 {
+		t.Fatalf("expected 409 conflict on partial rewrite, got status=%d err=%v", status, merr)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("SourceDir marker was removed despite refused migration: %v", err)
+	}
+}
