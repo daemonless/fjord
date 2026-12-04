@@ -32,9 +32,13 @@ import (
 // The stack's own already-held ports are skipped so re-upping a running stack
 // never self-conflicts.
 func (s *server) preflight(ctx context.Context, st *stack.Stack) []string {
+	return s.preflightCreated(ctx, st, nil)
+}
+
+func (s *server) preflightCreated(ctx context.Context, st *stack.Stack, createdDirs map[string]bool) []string {
 	env := st.EnvMap()
 
-	problems := s.provisionBindDirs(st, env)
+	problems := s.provisionBindDirsCreated(st, env, createdDirs)
 
 	// A stack attached to a static network with no address cannot start: that
 	// network allocates nothing. Caught here so bringing one up says why,
@@ -239,6 +243,10 @@ func (s *server) hostNetworkPorts(ctx context.Context, st *stack.Stack, env map[
 // touched. Existing dirs are never chowned. Creation FAILURES are returned as
 // problems; paths we can't see are left for the runtime to report.
 func (s *server) provisionBindDirs(st *stack.Stack, env map[string]string) []string {
+	return s.provisionBindDirsCreated(st, env, nil)
+}
+
+func (s *server) provisionBindDirsCreated(st *stack.Stack, env map[string]string, createdDirs map[string]bool) []string {
 	root := s.fjordRoot + string(os.PathSeparator)
 	anywhere := doctor.Mode() == "host"
 	uid, gid := 1000, 1000
@@ -249,7 +257,7 @@ func (s *server) provisionBindDirs(st *stack.Stack, env map[string]string) []str
 		gid = n
 	}
 	var problems []string
-	enforcing := selinuxEnforcing()
+	enforcing := selinuxEnforcingFn()
 	for _, b := range composepkg.BindMounts(st.Compose, env) {
 		clean := filepath.Clean(b.Source)
 		if !anywhere && !strings.HasPrefix(clean, root) {
@@ -276,11 +284,12 @@ func (s *server) provisionBindDirs(st *stack.Stack, env map[string]string) []str
 		}
 		// fjord's own folders get the label podman's :z gives; anyone else's
 		// is left as it is and named, with the fix.
-		label, problem := selinuxAction(clean, selinuxType(clean), b.Options, created || s.isAppData(clean))
+		ours := created || createdDirs[clean] || s.isAppData(clean) || s.isFolderSet(clean)
+		label, problem := selinuxAction(clean, selinuxTypeFn(clean), b.Options, ours)
 		if problem != "" {
 			problems = append(problems, problem)
 		} else if label {
-			if err := labelForContainers(clean); err != nil {
+			if err := labelForContainersFn(clean); err != nil {
 				problems = append(problems, fmt.Sprintf("bind mount %s: could not label it for containers (SELinux): %v", clean, err))
 			} else {
 				log.Printf("preflight %s: labelled %s for containers (SELinux)", st.Name, clean)
@@ -295,6 +304,29 @@ func (s *server) isAppData(path string) bool {
 	for _, l := range s.appDataLocations() {
 		if l = filepath.Clean(l); path == l || strings.HasPrefix(path, l+string(os.PathSeparator)) {
 			return true
+		}
+	}
+	return false
+}
+
+// isFolderSet reports whether path is under one of the configured Folder sets.
+func (s *server) isFolderSet(path string) bool {
+	if s.fjordRoot == "" {
+		return false
+	}
+	for _, fs := range loadSettings(s.fjordRoot).FolderSets {
+		for _, f := range fs.Folders {
+			f = strings.TrimSpace(f)
+			if !filepath.IsAbs(f) || strings.Contains(f, "{{") {
+				continue
+			}
+			l := filepath.Clean(f)
+			if l == "/" {
+				continue
+			}
+			if path == l || strings.HasPrefix(path, l+string(os.PathSeparator)) {
+				return true
+			}
 		}
 	}
 	return false

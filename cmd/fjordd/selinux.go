@@ -10,6 +10,12 @@ import (
 // containerLabels are the SELinux types a container may use as a bind mount.
 var containerLabels = []string{"container_file_t", "container_ro_file_t", "svirt_sandbox_file_t"}
 
+var (
+	selinuxEnforcingFn   = selinuxEnforcing
+	selinuxTypeFn        = selinuxType
+	labelForContainersFn = labelForContainers
+)
+
 // selinuxAction is what preflight does about one bind mount on a host where
 // SELinux is enforcing: label it for containers (what podman's :z does) when
 // it is fjord's own folder, or say what to do when it is someone else's.
@@ -36,7 +42,7 @@ func selinuxAction(path, typ, opts string, ours bool) (label bool, problem strin
 // failing in pre-flight. Only where SELinux is enforcing; fjord's own App
 // data folders are labelled at start and never flagged.
 func (s *server) markSELinux(views []serviceView) {
-	if !selinuxEnforcing() {
+	if !selinuxEnforcingFn() {
 		return
 	}
 	for i := range views {
@@ -46,8 +52,8 @@ func (s *server) markSELinux(views []serviceView) {
 				continue
 			}
 			clean := filepath.Clean(v.Source)
-			typ := selinuxType(clean)
-			if _, problem := selinuxAction(clean, typ, strings.Join(v.Options, ","), s.isAppData(clean)); problem != "" {
+			typ := selinuxTypeFn(clean)
+			if _, problem := selinuxAction(clean, typ, strings.Join(v.Options, ","), s.isAppData(clean) || s.isFolderSet(clean)); problem != "" {
 				v.SELinux = typ
 			}
 		}

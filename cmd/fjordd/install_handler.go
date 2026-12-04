@@ -690,7 +690,8 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	// Made only now, so a refusal above leaves no empty folders behind.
 	ownDataset := s.appDataset(r.Context(), base, slug, res.Dirs)
-	if err := manifest.Provision(res.Dirs); err != nil {
+	createdDirs, err := provisionInstallDirs(res.Dirs)
+	if err != nil {
 		http.Error(w, "provision: "+err.Error(), 500)
 		return
 	}
@@ -820,7 +821,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	// The stack is saved either way (so the user can edit ports and start it),
 	// but abort the bring-up with a clear message if it can't bind its ports.
-	if problems := s.preflight(ctx, st); len(problems) > 0 {
+	if problems := s.preflightCreated(ctx, st, createdDirs); len(problems) > 0 {
 		http.Error(w, "pre-flight failed (stack saved, not started):\n  "+strings.Join(problems, "\n  "), 409)
 		return
 	}
@@ -850,6 +851,23 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		}{io.MultiReader(strings.NewReader(note), stream), stream}
 	}
 	streamOutput(w, s.recordOutcome(id, "install", newNote(history.Install, triggerOf(r)), s.nameAfter(ctx, st, req.GivenName, requestOrigin(r), s.keepAfter(ctx, st, stream))))
+}
+
+// provisionInstallDirs creates each resolved directory with its manifest
+// ownership and mode, recording which paths were freshly created so SELinux
+// pre-flight treats them as fjord's own rather than pre-existing host folders.
+func provisionInstallDirs(dirs []manifest.ProvisionDir) (map[string]bool, error) {
+	created := map[string]bool{}
+	for _, d := range dirs {
+		made, err := manifest.MkdirOwned(d.Path, d.Mode, d.Uid, d.Gid)
+		if err != nil {
+			return nil, err
+		}
+		if made {
+			created[filepath.Clean(d.Path)] = true
+		}
+	}
+	return created, nil
 }
 
 // xFjordNote sits above the x-fjord block in a saved compose. web_port is
