@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -151,11 +152,15 @@ func Mode() string {
 	return hostMode()
 }
 
+var platformFn = platform
+
 // Run executes every check applicable to this platform and the engines named.
 // Checks run with bounded concurrency so heavy host load does not starve later
 // checks behind a single sequential deadline, while preserving check order.
 func Run(ctx context.Context, cfg Config) Report {
-	p := platform(cfg)
+	installMu.RLock()
+	defer installMu.RUnlock()
+	p := platformFn(cfg)
 	var todo []Check
 	for _, c := range p.checks {
 		if !cfg.forEngine(c.Engine) {
@@ -187,7 +192,9 @@ func Run(ctx context.Context, cfg Config) Report {
 // RunOne executes the single check id, for a feature that hit the failure
 // that check explains. ok is false when this platform has no such check.
 func RunOne(ctx context.Context, cfg Config, id string) (r Result, ok bool) {
-	p := platform(cfg)
+	installMu.RLock()
+	defer installMu.RUnlock()
+	p := platformFn(cfg)
 	for _, c := range p.checks {
 		if c.ID == id {
 			return p.run(ctx, c), true
@@ -238,12 +245,14 @@ func (p platformInfo) run(ctx context.Context, c Check) Result {
 // package. Only on the host -- from inside a container there is nothing of
 // the host's to install into.
 func Install(ctx context.Context, cfg Config, id string, w io.Writer) error {
-	p := platform(cfg)
+	installMu.Lock()
+	defer installMu.Unlock()
+	installing.Store(true)
+	defer installing.Store(false)
+	p := platformFn(cfg)
 	if p.mode != "host" {
 		return fmt.Errorf("fjordd is not running directly on the host, so it cannot install anything there")
 	}
-	installMu.Lock()
-	defer installMu.Unlock()
 	for _, c := range p.checks {
 		if c.ID != id {
 			continue
@@ -260,16 +269,26 @@ func Install(ctx context.Context, cfg Config, id string, w io.Writer) error {
 	return fmt.Errorf("no check %q", id)
 }
 
-// installMu runs installs one at a time: pkg holds a lock on its database, so
-// a second install started meanwhile (several Install buttons clicked at once)
-// fails with "Cannot get an advisory lock" instead of waiting its turn.
-var installMu sync.Mutex
+// installMu serializes host-mutating installs and excludes concurrent doctor
+// probes (Run / RunOne, including platform discovery which can invoke
+// `podman info` and initialize storage db.sql while storage.conf is changing).
+var (
+	installMu  sync.RWMutex
+	installing atomic.Bool
+)
+
+// Installing reports whether an Install or PkgInstall call currently holds installMu.
+func Installing() bool {
+	return installing.Load()
+}
 
 // PkgInstall installs packages ("appjail sysutils/py-director"), after any
 // install fjordd already has running.
 func PkgInstall(ctx context.Context, pkgs string, w io.Writer) error {
 	installMu.Lock()
 	defer installMu.Unlock()
+	installing.Store(true)
+	defer installing.Store(false)
 	return pkgInstall(ctx, pkgs, w)
 }
 
