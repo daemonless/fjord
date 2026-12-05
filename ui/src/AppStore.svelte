@@ -238,14 +238,14 @@
         </p>
       </div>
       {#if catalog}
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2 max-w-full">
           <input
             id="app-search"
             bind:value={search}
             placeholder="Search apps…"
-            class="w-64 bg-fjord-card border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
+            class="w-full sm:w-56 lg:w-64 min-w-0 bg-fjord-card border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
           />
-          <div class="inline-flex rounded-md border border-fjord-border bg-fjord-card p-0.5" role="group" aria-label="Store view">
+          <div class="inline-flex shrink-0 rounded-md border border-fjord-border bg-fjord-card p-0.5" role="group" aria-label="Store view">
             <button
               type="button"
               aria-pressed={view === 'cards'}
@@ -269,7 +269,7 @@
             title={sourceCount > 0
               ? `Re-fetch ${sourceCount === 1 ? 'the configured catalog' : `all ${sourceCount} catalogs`}`
               : 'No catalogs configured — add one in Settings'}
-            class="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium bg-fjord-card border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent/40 transition-colors disabled:opacity-50"
+            class="shrink-0 flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium bg-fjord-card border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent/40 transition-colors disabled:opacity-50"
             ><Icon name="refresh" size={13} class={refreshing ? 'animate-spin' : ''} />
             {refreshing ? 'Refreshing…' : 'Refresh'}</button
           >

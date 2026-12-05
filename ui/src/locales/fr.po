@@ -541,6 +541,7 @@ msgid "App"
 msgstr "Application"
 
 #: src/ServiceResources.svelte
+#: src/ServiceResources.svelte
 #: src/Sidebar.svelte
 msgid "Network"
 msgstr "Réseau"
@@ -2422,13 +2423,16 @@ msgid "{0} interface{1} kept until Save — set Type back to networks to get {2}
 msgstr "{0} interface{1} conservée(s) jusqu'à l'Enregistrement — remettez Type sur réseaux pour {2} retrouver."
 
 #: src/ServiceResources.svelte
+#: src/ServiceResources.svelte
 msgid "Interface"
 msgstr "Interface"
 
 #: src/ServiceResources.svelte
+#: src/ServiceResources.svelte
 msgid "Address"
 msgstr "Adresse"
 
+#: src/ServiceResources.svelte
 #: src/ServiceResources.svelte
 msgid "MAC"
 msgstr "MAC"

@@ -84,7 +84,7 @@
   export let onSave: () => void = () => {};
   export let onRevert: () => void = () => {};
   export let onReloadStack: (name: string) => void = () => {};
-  export let onSelectStack: (stack: Stack | null) => Promise<void> | void = () => {};
+  export let onSelectStack: (stack: Stack | null, initialTab?: typeof activeTab) => Promise<void> | void = () => {};
   export let onLoadStacks: () => Promise<void> | void = () => {};
   export let onLoadVolumes: (stackId?: string) => Promise<void> | void = () => {};
   export let onCheckForUpdate: (name: string) => Promise<void> | void = () => {};
@@ -143,8 +143,11 @@
       return;
     }
     engineSwitch = '';
-    stack = makeStackDraft(engine, hostOS, stack.name, currentTimezone() || 'UTC');
+    lastFile = 'compose';
+    const next = makeStackDraft(engine, hostOS, stack.name, currentTimezone() || 'UTC');
+    stack = next;
     activeTab = 'compose';
+    onSelectStack(next, 'compose');
   }
   $: if (!isDraft) engineSwitch = '';
   const draftFiles = (engine: string) => (engine === 'appjail' ? 'a director file and a Makejail' : 'a compose.yaml');
@@ -682,9 +685,13 @@
     ['running', 'partial', 'restarting'].includes(stateNow) ||
     (stack.status?.containers ?? []).some((c) => c.state === 'running' || c.state === 'restarting');
   // The raw files sit under Compose (Director on AppJail), as pills; it
-  // opens on the last one.
+  // opens on the last one. Reset makejail when switching to a non-director stack.
   $: inFiles = ['compose', 'env', 'makejail'].includes(activeTab);
   let lastFile: typeof activeTab = 'compose';
+  $: if (!isDirector && !filesLoading) {
+    if (lastFile === 'makejail') lastFile = 'compose';
+    if (activeTab === 'makejail') activeTab = 'compose';
+  }
   $: topTabs = (isDraft
     ? [['net', 'Services'], ['files', filesLabel]]
     : [['net', 'Services'], ['files', filesLabel], ['history', 'History'], ['settings', 'Settings']]) as [string, string][];
@@ -1374,7 +1381,15 @@
         {@const on = k === 'files' ? inFiles : activeTab === k}
         <button
           data-tab={k === 'net' ? 'services' : k}
-          on:click={() => (activeTab = k === 'files' ? (inFiles ? activeTab : lastFile) : (k as typeof activeTab))}
+          on:click={() =>
+            (activeTab =
+              k === 'files'
+                ? inFiles
+                  ? activeTab
+                  : !isDirector && lastFile === 'makejail'
+                    ? 'compose'
+                    : lastFile
+                : (k as typeof activeTab))}
           class="pb-2.5 pt-1 -mb-px border-b-2 {on ? 'text-fjord-fg border-fjord-accent' : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}"
           >{l}</button
         >

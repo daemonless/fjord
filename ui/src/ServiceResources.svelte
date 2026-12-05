@@ -323,7 +323,7 @@
             {:else}
               <span class="w-5 h-5 shrink-0"></span>
             {/if}
-            <span class="font-medium text-fjord-fg-body min-w-[12rem]">{s.name}</span>
+            <span class="font-medium text-fjord-fg-body sm:min-w-[12rem] truncate">{s.name}</span>
             <span class="text-xs text-fjord-fg-muted font-mono flex-1 truncate">{summary(s, edits[s.name] ?? [])}</span>
             {#if isolated.has(s.name)}
               <span
@@ -391,7 +391,7 @@
         {/if}
 
         {#if open[s.name]}
-          <div class="px-10 pb-5 space-y-4">
+          <div class="px-4 sm:px-10 pb-5 space-y-4">
             {#if s.detail}
               <p class="text-xs text-fjord-warning">{s.detail}</p>
             {/if}
@@ -439,12 +439,12 @@
                 {/if}
               {:else}
               <table class="w-full text-xs">
-                <thead class="text-fjord-fg-dim">
+                <thead class="hidden lg:table-header-group text-fjord-fg-dim">
                   <tr>
-                    {#if !planning}<th class="text-left font-medium pb-1 w-24">Interface</th>{/if}
-                    <th class="text-left font-medium pb-1">Network</th>
-                    <th class="text-left font-medium pb-1">Address</th>
-                    <th class="text-left font-medium pb-1">MAC</th>
+                    {#if !planning}<th class="text-left font-medium pb-1 pr-2 w-24">Interface</th>{/if}
+                    <th class="text-left font-medium pb-1 pr-2">Network</th>
+                    <th class="text-left font-medium pb-1 pr-2">Address</th>
+                    <th class="text-left font-medium pb-1 pr-2">MAC</th>
                     <th class="pb-1"></th>
                   </tr>
                 </thead>
@@ -459,15 +459,18 @@
                     {@const problem = duplicate(edits[s.name] ?? [], i)
                       ? `${r.network} is already on this service`
                       : addressProblem(r.ip ?? '', net) || address6Problem(r.ip6 ?? '', net)}
-                    <tr class="border-t border-fjord-border/60 align-top">
+                    <tr class="block lg:table-row py-2 lg:py-0 space-y-2 lg:space-y-0 border-t border-fjord-border/60 align-top">
                       {#if !planning}
                         <!-- fjordd names interfaces per compose attachment. A service on
                              the built-in bridge alone has no attachment, so this row is
                              the page's, and its container's one interface is eth0 --
                              "on create" on a running container read as pending (army). -->
-                        <td class="py-1.5 pr-2 font-mono text-fjord-fg-dim">{r.iface ?? (builtin && s.state && (edits[s.name] ?? []).length === 1 ? 'eth0' : 'on create')}</td>
+                        <td class="block lg:table-cell lg:py-1.5 lg:pr-2 font-mono text-fjord-fg-dim">
+                          <div class="lg:hidden font-sans text-[11px] text-fjord-fg-dim mb-0.5">Interface</div>{r.iface ?? (builtin && s.state && (edits[s.name] ?? []).length === 1 ? 'eth0' : 'on create')}
+                        </td>
                       {/if}
-                      <td class="py-1.5 pr-2">
+                      <td class="block lg:table-cell lg:py-1.5 lg:pr-2">
+                        <div class="lg:hidden text-[11px] text-fjord-fg-dim mb-0.5">Network</div>
                         <div class="flex items-center gap-2">
                           <span class="shrink-0 w-14 text-center font-mono text-[10px] px-1 py-0.5 rounded border border-fjord-border text-fjord-fg-muted">{r.own ? 'bridge' : kindOf(networks, r.network)}</span>
                           <!-- "" is bridge (no network named): shown as such, or
@@ -475,7 +478,7 @@
                           <select
                             value={r.network || 'bridge'}
                             on:change={(e) => setField(s.name, i, 'network', e.currentTarget.value)}
-                            class="w-full bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1.5 text-fjord-fg-body"
+                            class="min-w-0 flex-1 w-full bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1.5 text-fjord-fg-body"
                           >
                             {#each netGroups(networks, r.network) as g}
                               <optgroup label={g.label}>
@@ -514,7 +517,8 @@
                           </select>
                         </div>
                       </td>
-                      <td class="py-1.5 pr-2">
+                      <td class="block lg:table-cell lg:py-1.5 lg:pr-2">
+                        <div class="lg:hidden text-[11px] text-fjord-fg-dim mb-0.5">Address</div>
                         <!-- The built-in bridge's address is the engine's to give:
                              pinning one needs a subnet compose's default has not got. -->
                         <input
@@ -544,7 +548,8 @@
                           />
                         {/if}
                       </td>
-                      <td class="py-1.5 pr-2">
+                      <td class="block lg:table-cell lg:py-1.5 lg:pr-2">
+                        <div class="lg:hidden text-[11px] text-fjord-fg-dim mb-0.5">MAC</div>
                         {#if builtin}
                           <input disabled placeholder="—" class="w-full bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1.5 font-mono disabled:opacity-60" />
                         {:else}
@@ -553,7 +558,7 @@
                               value={r.mac ?? ''}
                               on:input={(e) => setField(s.name, i, 'mac', e.currentTarget.value)}
                               placeholder="auto"
-                              class="w-full bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1.5 font-mono text-fjord-fg-body"
+                              class="min-w-0 flex-1 w-full bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1.5 font-mono text-fjord-fg-body"
                             />
                             <button
                               on:click={() => genMAC(s.name, i)}
@@ -564,7 +569,7 @@
                           </div>
                         {/if}
                       </td>
-                      <td class="py-1.5 text-right whitespace-nowrap">
+                      <td class="block lg:table-cell lg:py-1.5 text-right whitespace-nowrap">
                         {#if confirmRemove === `${s.name}:${i}`}
                           <button
                             on:click={() => removeRow(s.name, i)}
@@ -586,18 +591,18 @@
                       </td>
                     </tr>
                     {#if confirmRemove === `${s.name}:${i}` && cutsOff(s.name, i)}
-                      <tr>
-                        {#if !planning}<td></td>{/if}
-                        <td colspan="4" class="pb-1.5 text-fjord-warning">
+                      <tr class="block lg:table-row">
+                        {#if !planning}<td class="hidden lg:table-cell"></td>{/if}
+                        <td colspan="4" class="block lg:table-cell pb-1.5 text-fjord-warning">
                           {s.name} reaches the rest of this stack over {r.network || 'this interface'}. Remove it
                           and nothing else in the stack can talk to {s.name} — it will keep running and stop answering.
                         </td>
                       </tr>
                     {/if}
                     {#if problem || net}
-                      <tr>
-                        {#if !planning}<td></td>{/if}
-                        <td colspan="4" class="pb-1.5">
+                      <tr class="block lg:table-row">
+                        {#if !planning}<td class="hidden lg:table-cell"></td>{/if}
+                        <td colspan="4" class="block lg:table-cell pb-1.5">
                           {#if problem}
                             <span class="text-fjord-danger">{problem}</span>
                           {:else if net?.wireWarning}
@@ -650,7 +655,7 @@
                     <tr class="border-t border-fjord-border/60">
                       <td class="py-1 pr-3 font-mono text-fjord-fg-body break-all">{mountLabel(v)}</td>
                       <td class="py-1 pr-2 text-fjord-fg-dim">→</td>
-                      <td class="py-1 pr-3 font-mono text-fjord-fg-body">{v.dest}</td>
+                      <td class="py-1 pr-3 font-mono text-fjord-fg-body break-all">{v.dest}</td>
                       <td class="py-1 text-right whitespace-nowrap">
                         {#each v.options ?? [] as o}<span class="text-[10px] px-1 rounded bg-fjord-inset text-fjord-fg-dim mr-1 font-mono">{o === 'ro' ? 'RO' : o}</span>{/each}
                         <span class="text-[10px] px-1 rounded bg-fjord-inset text-fjord-fg-dim">{v.kind ?? ''}</span>
