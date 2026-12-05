@@ -372,6 +372,7 @@ func main() {
 		srv.events.closeSessions(ids)
 	}
 	busyEvents = srv.events
+	busyStatusPush = srv.publishStackSnapshot
 	srv.jobs = newJobHub(srv.events)
 	srv.segs.load(filepath.Join(fjordRoot, "segments.json"))
 	go srv.runWireChecks()

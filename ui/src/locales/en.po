@@ -7228,3 +7228,22 @@ msgstr "Engine-managed storage for local, NFS, and SMB shares. Attach one to a s
 #: src/Volumes.svelte
 msgid "Create a named volume to mount local, NFS, or SMB storage into your stacks."
 msgstr "Create a named volume to mount local, NFS, or SMB storage into your stacks."
+
+#: src/Settings.svelte
+msgid "1 app has failing health checks"
+msgstr "1 app has failing health checks"
+
+#. 0: g.items.length
+#: src/Settings.svelte
+msgid "{0} apps have failing health checks"
+msgstr "{0} apps have failing health checks"
+
+#. 0: notice.count; 1: isoDateTime(notice.firstAt)
+#: src/StackDetail.svelte
+msgid "Health check failed {0} times in a row, since {1}"
+msgstr "Health check failed {0} times in a row, since {1}"
+
+#. 0: isoDateTime(notice.firstAt)
+#: src/StackDetail.svelte
+msgid "Health check failed at {0}"
+msgstr "Health check failed at {0}"

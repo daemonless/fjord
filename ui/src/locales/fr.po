@@ -7217,3 +7217,22 @@ msgstr "Stockage géré par le moteur pour les partages locaux, NFS et SMB. Atta
 #: src/Volumes.svelte
 msgid "Create a named volume to mount local, NFS, or SMB storage into your stacks."
 msgstr "Créez un volume nommé pour monter du stockage local, NFS ou SMB dans vos piles."
+
+#: src/Settings.svelte
+msgid "1 app has failing health checks"
+msgstr "1 application a des contrôles d'état en échec"
+
+#. 0: g.items.length
+#: src/Settings.svelte
+msgid "{0} apps have failing health checks"
+msgstr "{0} applications ont des contrôles d'état en échec"
+
+#. 0: notice.count; 1: isoDateTime(notice.firstAt)
+#: src/StackDetail.svelte
+msgid "Health check failed {0} times in a row, since {1}"
+msgstr "Le contrôle d'état a échoué {0} fois de suite, depuis {1}"
+
+#. 0: isoDateTime(notice.firstAt)
+#: src/StackDetail.svelte
+msgid "Health check failed at {0}"
+msgstr "Le contrôle d'état a échoué à {0}"

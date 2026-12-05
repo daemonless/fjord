@@ -1543,6 +1543,8 @@
                     {g.items.length === 1 ? '1 app has failing restore points' : `${g.items.length} apps have failing restore points`}
                   {:else if g.kind === 'auto-update-no-snapshot'}
                     {g.items.length === 1 ? '1 app skipped automatic updates (no restore point)' : `${g.items.length} apps skipped automatic updates (no restore point)`}
+                  {:else if g.kind === 'health-recovery'}
+                    {g.items.length === 1 ? '1 app has failing health checks' : `${g.items.length} apps have failing health checks`}
                   {:else}
                     {g.items.length === 1 ? '1 app has failing automatic updates' : `${g.items.length} apps have failing automatic updates`}
                   {/if}

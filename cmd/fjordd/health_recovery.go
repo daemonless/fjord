@@ -418,12 +418,22 @@ func (s *server) observeStackHealth(st *stack.Stack, status engine.StackStatus, 
 		}
 		s.health.mu.Unlock()
 
-		if st.State.LastFailure != nil && st.State.LastFailure.Action == "health" {
+		if (st.State.LastFailure != nil && st.State.LastFailure.Action == "health") || st.State.HasFailureNotice(stack.NoticeHealthRecovery) {
 			_ = s.manager.UpdateState(st.Name, func(state *stack.State) *stack.State {
-				if state == nil || state.LastFailure == nil || state.LastFailure.Action != "health" {
+				if state == nil {
 					return nil
 				}
-				state.LastFailure = nil
+				changed := false
+				if state.LastFailure != nil && state.LastFailure.Action == "health" {
+					state.LastFailure = nil
+					changed = true
+				}
+				if state.ClearFailureNotice(stack.NoticeHealthRecovery) != nil {
+					changed = true
+				}
+				if !changed {
+					return nil
+				}
 				return state
 			})
 		}
@@ -538,12 +548,14 @@ func (s *server) observeStackHealth(st *stack.Stack, status engine.StackStatus, 
 }
 
 func (s *server) recordRecoveryState(name string, failure *stack.Failure, ev stack.RecoveryEvent) {
+	env := s.stackEnv(name)
 	err := s.manager.UpdateState(name, func(st *stack.State) *stack.State {
 		if st == nil {
 			return nil
 		}
 		if failure != nil {
 			st.LastFailure = failure
+			st.RecordFailureNotice(stack.NoticeHealthRecovery, redactTextSecrets(history.FirstLine(failure.Message), env), failure.At)
 		}
 		st.RecoveryEvents = append(st.RecoveryEvents, ev)
 		if extra := len(st.RecoveryEvents) - stack.MaxRecoveryEvents; extra > 0 {

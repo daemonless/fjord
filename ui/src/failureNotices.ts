@@ -1,7 +1,7 @@
 // Pure types and helpers for counted unattended failure notices (PR 4).
 // User-visible sentences stay in Svelte templates so wuchale extracts them.
 
-export type NoticeKind = 'daily-restore-point' | 'auto-update' | 'auto-update-no-snapshot';
+export type NoticeKind = 'daily-restore-point' | 'auto-update' | 'auto-update-no-snapshot' | 'health-recovery';
 
 export type FailureNotice = {
   kind: NoticeKind;
@@ -25,7 +25,7 @@ export function hasActiveNotices(notices?: FailureNotice[]): boolean {
   return activeNotices(notices).length > 0;
 }
 
-const KIND_ORDER: NoticeKind[] = ['daily-restore-point', 'auto-update', 'auto-update-no-snapshot'];
+const KIND_ORDER: NoticeKind[] = ['health-recovery', 'daily-restore-point', 'auto-update', 'auto-update-no-snapshot'];
 
 // Groups all fleet notices (including dismissed ones) by kind in a stable order
 // for the Settings -> Maintenance summary.
@@ -49,10 +49,14 @@ export function groupNoticesByKind(notices?: FleetNotice[]): { kind: NoticeKind;
 // or not: dismissing the notice must not bring the same failure back in other
 // words. A later failure (an update by hand) is newer than the notice and
 // shows as usual.
-export function toldByNotice(failure: { at?: string } | null | undefined, notices?: FailureNotice[]): boolean {
+export function toldByNotice(failure: { action?: string; at?: string } | null | undefined, notices?: FailureNotice[]): boolean {
   const at = Date.parse(failure?.at ?? '');
   if (Number.isNaN(at)) return false;
   return (notices ?? []).some(
-    (n) => (n.kind === 'auto-update' || n.kind === 'auto-update-no-snapshot') && at <= Date.parse(n.lastAt) + 60_000,
+    (n) =>
+      (n.kind === 'auto-update' ||
+        n.kind === 'auto-update-no-snapshot' ||
+        (n.kind === 'health-recovery' && (!failure?.action || failure.action === 'health'))) &&
+      at <= Date.parse(n.lastAt) + 60_000,
   );
 }
