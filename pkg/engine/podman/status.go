@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/hostnet"
 	"github.com/daemonless/fjord/pkg/stack"
@@ -99,7 +100,8 @@ func (b *Backend) Status(ctx context.Context, s *stack.Stack) (engine.StackStatu
 		// unknown rather than failing the whole stack list.
 		return engine.StackStatus{State: "unknown"}, nil
 	}
-	return aggregateStatus(containers, func(c libpodContainer) (string, string) { return serviceHealth(ctx, c) }), nil
+	restarts := compose.ServiceRestarts(s.Compose)
+	return aggregateStatusWithRestarts(containers, restarts, func(c libpodContainer) (string, string) { return serviceHealth(ctx, c) }), nil
 }
 
 // listStackContainers returns all containers (running or not) labeled with the
@@ -264,13 +266,17 @@ func containerNames(cs []libpodContainer) []string {
 // serving makes the stack "partial", the same reading appjail gives a jail
 // whose app is not answering.
 func aggregateStatus(containers []libpodContainer, health func(libpodContainer) (state, detail string)) engine.StackStatus {
+	return aggregateStatusWithRestarts(containers, nil, health)
+}
+
+func aggregateStatusWithRestarts(containers []libpodContainer, restarts map[string]string, health func(libpodContainer) (state, detail string)) engine.StackStatus {
 	out := engine.StackStatus{Containers: make([]engine.ContainerStatus, 0, len(containers))}
 	if len(containers) == 0 {
 		out.State = "stopped"
 		return out
 	}
 
-	running, up := 0, 0
+	running, up, cleanInit := 0, 0, 0
 	for _, c := range containers {
 		name := ""
 		if len(c.Names) > 0 {
@@ -323,11 +329,14 @@ func aggregateStatus(containers []libpodContainer, health func(libpodContainer) 
 		out.Containers = append(out.Containers, cs)
 		if cs.State == "running" {
 			running++
+		} else if c.Exited && c.ExitCode == 0 && cs.Detail == "" &&
+			(restarts[cs.Service] == compose.RestartNo || (cs.Service == "" && restarts[cs.Name] == compose.RestartNo)) {
+			cleanInit++
 		}
 	}
 
 	switch {
-	case running == len(containers):
+	case running > 0 && running+cleanInit == len(containers):
 		out.State = "running"
 	case up == 0:
 		out.State = "stopped"
