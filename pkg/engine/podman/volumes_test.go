@@ -74,6 +74,8 @@ func TestCreateVolumeValidatesNFSServerAndName(t *testing.T) {
 		{Name: "good", Kind: "nfs", Server: "-o", Path: "/srv"},
 		{Name: "good", Kind: "nfs", Server: "127.0.0.1:2049", Path: "/srv"},
 		{Name: "good", Kind: "nfs", Server: "127.0.0.1", Path: "/srv,suid"},
+		{Name: "good", Kind: "nfs", Server: "127.0.0.1", Path: "/srv/../etc"},
+		{Name: "good", Kind: "nfs", Server: "127.0.0.1", Path: "srv:bad"},
 	} {
 		_, err := b.CreateVolume(ctx, bad)
 		if !errors.Is(err, engine.ErrInvalidInput) {

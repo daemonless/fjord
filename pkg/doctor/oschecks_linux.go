@@ -2,6 +2,9 @@ package doctor
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -16,7 +19,7 @@ func osChecks(cfg Config) []Check {
 	if _, err := exec.LookPath("timedatectl"); err == nil {
 		tzCmd = "timedatectl set-timezone " + zone
 	}
-	return []Check{{
+	checks := []Check{{
 		ID: "timezone", Name: "host timezone", HostOnly: true,
 		Probe:    localtimeProbe("/etc/localtime"),
 		Commands: []string{tzCmd},
@@ -49,4 +52,30 @@ func osChecks(cfg Config) []Check {
 		Why: "fjord's page is on port " + port + ". A host firewall that does not let it in leaves the page reachable only from this machine.",
 		Fix: "# firewalld (Fedora, RHEL):\nfirewall-cmd --permanent --add-port=" + port + "/tcp\nfirewall-cmd --reload\n# ufw (Debian, Ubuntu):\nufw allow " + port + "/tcp",
 	}}
+	if enf, err := os.ReadFile("/sys/fs/selinux/enforce"); err == nil && strings.TrimSpace(string(enf)) == "1" {
+		if _, err := exec.LookPath("getsebool"); err == nil {
+			checks = append(checks, Check{
+				ID: "selinux-smb", Name: "SMB shares in containers (SELinux)", Group: "extras", HostOnly: true, Optional: true,
+				Action:   "Allow containers to read SMB shares",
+				Commands: []string{"setsebool -P virt_use_samba 1"},
+				Probe: func(ctx context.Context) (Status, string) {
+					out, err := exec.CommandContext(ctx, "getsebool", "virt_use_samba").Output()
+					if err == nil && strings.HasSuffix(strings.TrimSpace(string(out)), "on") {
+						return OK, "virt_use_samba is on"
+					}
+					return Warn, "virt_use_samba is off: SELinux blocks containers from reading SMB mounts"
+				},
+				Install: func(ctx context.Context, w io.Writer) error {
+					fmt.Fprintln(w, "$ setsebool -P virt_use_samba 1")
+					cmd := exec.CommandContext(ctx, "setsebool", "-P", "virt_use_samba", "1")
+					cmd.Stdout = w
+					cmd.Stderr = w
+					return cmd.Run()
+				},
+				Why: "On SELinux hosts, containers are denied access to mounted SMB/CIFS shares unless the virt_use_samba policy boolean is enabled.",
+				Fix: "setsebool -P virt_use_samba 1",
+			})
+		}
+	}
+	return checks
 }

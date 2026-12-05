@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/daemonless/fjord/pkg/engine"
@@ -136,7 +137,7 @@ func (b *Backend) CreateVolume(ctx context.Context, spec engine.VolumeSpec) (eng
 		if err := engine.ValidateRemoteServer(spec.Server); err != nil {
 			return engine.Volume{}, err
 		}
-		if spec.Path == "" || strings.ContainsAny(spec.Path, "\x00\r\n,") {
+		if spec.Path == "" || strings.ContainsAny(spec.Path, "\x00\r\n,:") || slices.Contains(strings.Split(spec.Path, "/"), "..") {
 			return engine.Volume{}, fmt.Errorf("%w: nfs: invalid path %q", engine.ErrInvalidInput, spec.Path)
 		}
 		mode := "rw"

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/daemonless/fjord/pkg/compose"
 )
 
 // Where podman reports a container's address (Linux) it is taken as is; the
@@ -47,5 +49,39 @@ func TestExposedPortsReachStatus(t *testing.T) {
 	}
 	if got := aggregateStatus([]libpodContainer{c}, nil).Containers[0].Exposed; !reflect.DeepEqual(got, []int{80, 8080}) {
 		t.Errorf("exposed %v, want [80 8080]", got)
+	}
+}
+
+func TestAggregateStatusOneShotInitContainer(t *testing.T) {
+	webUp := libpodContainer{
+		ID:     "1",
+		Names:  []string{"app_web_1"},
+		State:  "running",
+		Labels: map[string]string{"io.podman.compose.service": "web"},
+	}
+	initOK := libpodContainer{
+		ID:       "2",
+		Names:    []string{"app_init_1"},
+		State:    "exited",
+		Exited:   true,
+		ExitCode: 0,
+		Labels:   map[string]string{"io.podman.compose.service": "init"},
+	}
+	initFail := initOK
+	initFail.ExitCode = 1
+
+	restartsNo := map[string]string{"web": "unless-stopped", "init": compose.RestartNo}
+	if got := aggregateStatusWithRestarts([]libpodContainer{webUp, initOK}, restartsNo, nil).State; got != "running" {
+		t.Errorf("clean one-shot init + running web: state = %q, want running", got)
+	}
+	if got := aggregateStatusWithRestarts([]libpodContainer{webUp, initFail}, restartsNo, nil).State; got != "partial" {
+		t.Errorf("failed init (exit 1) + running web: state = %q, want partial", got)
+	}
+	restartsAlways := map[string]string{"web": "unless-stopped", "init": "unless-stopped"}
+	if got := aggregateStatusWithRestarts([]libpodContainer{webUp, initOK}, restartsAlways, nil).State; got != "partial" {
+		t.Errorf("exited long-running service + running web: state = %q, want partial", got)
+	}
+	if got := aggregateStatusWithRestarts([]libpodContainer{initOK}, restartsNo, nil).State; got != "stopped" {
+		t.Errorf("only exited init container: state = %q, want stopped", got)
 	}
 }
