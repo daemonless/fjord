@@ -152,6 +152,16 @@ func TestHealthRecoveryNoneRecordsAndClearsFailure(t *testing.T) {
 	if len(state.RecoveryEvents) != 1 || state.RecoveryEvents[0].Outcome != "detected" {
 		t.Fatalf("unexpected RecoveryEvents: %+v", state.RecoveryEvents)
 	}
+	if !state.HasFailureNotice(stack.NoticeHealthRecovery) {
+		t.Fatalf("expected NoticeHealthRecovery recorded on health failure, got %+v", state.FailureNotices)
+	}
+
+	// Fleet notices endpoint surfaces the health-recovery notice.
+	rec := httptest.NewRecorder()
+	srv.handleNotices(rec, httptest.NewRequest(http.MethodGet, "/api/notices", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"kind":"health-recovery"`) {
+		t.Fatalf("expected health-recovery in /api/notices, code=%d body=%s", rec.Code, rec.Body.String())
+	}
 
 	// Once the stack is running cleanly again, the health failure clears.
 	full, _ = srv.manager.Get("radarr")
@@ -164,6 +174,9 @@ func TestHealthRecoveryNoneRecordsAndClearsFailure(t *testing.T) {
 	state, _ = srv.manager.LoadState("radarr")
 	if state.LastFailure != nil {
 		t.Fatalf("expected health LastFailure cleared when running again, got %+v", state.LastFailure)
+	}
+	if state.HasFailureNotice(stack.NoticeHealthRecovery) {
+		t.Fatalf("expected NoticeHealthRecovery cleared when running again, got %+v", state.FailureNotices)
 	}
 }
 
@@ -667,5 +680,39 @@ func TestHealthRecoveryKeepsAFailedStartsReason(t *testing.T) {
 	state, _ = srv.manager.LoadState("radarr")
 	if state.LastFailure == nil || state.LastFailure.Action != "health" || state.LastFailure.Message != "stopped unexpectedly" {
 		t.Fatalf("a vanished stack is no longer reported: %+v", state.LastFailure)
+	}
+}
+
+func TestPublishBusyClearPushesStackSnapshotFirst(t *testing.T) {
+	srv, be := newRecoveryTestServer(t)
+	be.status = engine.StackStatus{
+		State:      "running",
+		Containers: []engine.ContainerStatus{{Name: "radarr_1", ID: "c1", Service: "radarr", State: "running"}},
+	}
+	prevEvents, prevPush := busyEvents, busyStatusPush
+	busyEvents = srv.events
+	busyStatusPush = srv.publishStackSnapshot
+	t.Cleanup(func() {
+		busyEvents = prevEvents
+		busyStatusPush = prevPush
+	})
+
+	ch := srv.events.subscribe()
+	defer srv.events.unsubscribe(ch)
+
+	publishBusy("radarr", "")
+
+	var first, second map[string]any
+	if err := json.Unmarshal(<-ch, &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(<-ch, &second); err != nil {
+		t.Fatal(err)
+	}
+	if first["type"] != "stack" || first["name"] != "radarr" || first["state"] != "running" {
+		t.Fatalf("expected fresh stack snapshot before stack-busy clear, got %+v", first)
+	}
+	if second["type"] != "stack-busy" || second["name"] != "radarr" || second["busy"] != "" {
+		t.Fatalf("expected stack-busy clear second, got %+v", second)
 	}
 }

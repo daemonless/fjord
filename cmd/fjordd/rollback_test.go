@@ -149,3 +149,55 @@ func TestStackUnpinPreservesTagWhenRollbackRefIsDigestOnly(t *testing.T) {
 		t.Fatalf("expected unpin fallback to :latest instead of bare repo, got:\n%s", afterFallback.Compose)
 	}
 }
+
+func TestStackSetTagFailurePreservesRollback(t *testing.T) {
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	s := &server{
+		manager:   mgr,
+		fjordRoot: root,
+		hist:      history.New(root),
+		backends: map[string]engine.Backend{
+			"podman": setTagTestBackend{
+				Backend: engine.Unavailable("podman"),
+				running: []engine.RunningImage{
+					{Service: "gitea-redis", Ref: "ghcr.io/example/redis:7.2", Digest: "sha256:curr72"},
+				},
+			},
+		},
+	}
+	if err := mgr.Save(&stack.Stack{
+		Name:     "gitea",
+		Compose:  "services:\n  gitea:\n    image: ghcr.io/example/gitea:1.22\n",
+		Director: "services:\n  other: {}\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("gitea", &stack.State{
+		SchemaVersion: 1,
+		Engine:        "podman",
+		DesiredState:  "running",
+		Rollback: map[string]stack.RollbackImage{
+			"gitea-redis": {
+				Compose: "ghcr.io/example/redis:7.0",
+				Ref:     "ghcr.io/example/redis:7.0",
+				Digest:  "sha256:prev70",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Failing directorSetTag write must not overwrite existing Rollback entry.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/stacks/gitea/set-tag",
+		strings.NewReader(`{"service":"gitea-redis","tag":"7.4","update":false}`))
+	s.handleStackRoutes(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("expected non-200 for missing director service, got %d", rec.Code)
+	}
+	state, _ := mgr.LoadState("gitea")
+	if got := state.Rollback["gitea-redis"].Digest; got != "sha256:prev70" {
+		t.Fatalf("Rollback digest clobbered on failed set-tag: got %q, want sha256:prev70", got)
+	}
+}

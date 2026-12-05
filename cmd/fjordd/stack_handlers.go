@@ -1068,11 +1068,12 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 		// sidecar authelia-redis where the compose says redis, and the page
 		// lists the director's names: its version goes to the director.
 		if st.Director != "" && composeImage(st.Compose, body.Service) == "" {
-			s.recordRollback(r.Context(), st, []string{body.Service})
+			orig := *st
 			if err := s.directorSetTag(r.Context(), st, body.Service, body.Tag, body.Pin); err != nil {
 				replyErr(w, err)
 				return
 			}
+			s.recordRollback(r.Context(), &orig, []string{body.Service})
 			done()
 			return
 		}
@@ -1092,7 +1093,6 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 				return
 			}
 		}
-		s.recordRollback(r.Context(), st, []string{body.Service})
 		if _, err := s.manager.Update(name, func(fresh *stack.Stack) error {
 			if err := unchangedSince(fresh, st); err != nil {
 				return err
@@ -1108,6 +1108,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 			replyErr(w, err)
 			return
 		}
+		s.recordRollback(r.Context(), st, []string{body.Service})
 		done()
 		return
 	}
@@ -1139,7 +1140,6 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 			return
 		}
 	}
-	s.recordRollback(r.Context(), st, nil)
 	if _, err := s.manager.Update(name, func(fresh *stack.Stack) error {
 		if err := unchangedSince(fresh, st); err != nil {
 			return err
@@ -1157,6 +1157,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 		replyErr(w, err)
 		return
 	}
+	s.recordRollback(r.Context(), st, nil)
 	done()
 }
 
@@ -1341,11 +1342,17 @@ func watchable(ctx context.Context, name string) context.Context {
 var handover = 15 * time.Second
 
 // busyEvents carries busy changes to open pages, next to the status loop's.
-var busyEvents *eventHub
+var (
+	busyEvents     *eventHub
+	busyStatusPush func(name string)
+)
 
 func publishBusy(name, action string) {
 	if busyEvents == nil {
 		return
+	}
+	if action == "" && busyStatusPush != nil {
+		busyStatusPush(name)
 	}
 	if b, err := json.Marshal(map[string]string{"type": "stack-busy", "name": name, "busy": action}); err == nil {
 		busyEvents.publish(b)

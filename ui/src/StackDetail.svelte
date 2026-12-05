@@ -1300,6 +1300,12 @@
             {:else}
               Automatic update skipped on {isoDate(notice.firstAt)}: could not take a restore point
             {/if}
+          {:else if notice.kind === 'health-recovery'}
+            {#if notice.count > 1}
+              Health check failed {notice.count} times in a row, since {isoDateTime(notice.firstAt)}
+            {:else}
+              Health check failed at {isoDateTime(notice.firstAt)}
+            {/if}
           {:else}
             {#if notice.count > 1}
               Automatic update failed {notice.count} times in a row, since {isoDate(notice.firstAt)}
@@ -1323,7 +1329,7 @@
     </div>
   {/each}
 
-  {#if stack.state?.last_failure && !stack.state?.auto_rollback && !visibleNotices.some((n) => n.kind === 'auto-update' || n.kind === 'auto-update-no-snapshot') && !toldByNotice(stack.state.last_failure, stack.state?.failure_notices) && !failureDismissed[stack.name] && !busyNow}
+  {#if stack.state?.last_failure && !stack.state?.auto_rollback && !visibleNotices.some((n) => n.kind === 'auto-update' || n.kind === 'auto-update-no-snapshot' || (n.kind === 'health-recovery' && stack.state?.last_failure?.action === 'health')) && !toldByNotice(stack.state.last_failure, stack.state?.failure_notices) && !failureDismissed[stack.name] && !busyNow}
     {@const f = stack.state.last_failure}
     <div class="flex items-center gap-3 mb-4 shrink-0 px-4 py-2.5 rounded-lg bg-fjord-danger/10 border border-fjord-danger/25 text-sm text-fjord-fg-body">
       <span class="flex-1 min-w-0"

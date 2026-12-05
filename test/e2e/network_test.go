@@ -198,7 +198,7 @@ func TestInstallOnLAN(t *testing.T) {
 	manifest := sh(t, "fetch", "-qo", "-", "https://catalog.daemonless.io/v1/daemonless/manifests/zensical.yaml")
 	name := fmt.Sprintf("e2e-inst-%d", time.Now().Unix()%10000)
 	t.Cleanup(func() {
-		api(t, "DELETE", "/api/stacks/"+name, nil)
+		api(t, "DELETE", "/api/stacks/"+name+"?data=1", nil)
 		shTry(sudo, "rm", "-rf", "/containers/"+name)
 	})
 	code, out := api(t, "POST", "/api/apps/install", map[string]any{
@@ -291,7 +291,7 @@ func TestInstallOnDHCP(t *testing.T) {
 	manifest := sh(t, "fetch", "-qo", "-", "https://catalog.daemonless.io/v1/daemonless/manifests/zensical.yaml")
 	name := fmt.Sprintf("e2e-dhcpinst-%d", time.Now().Unix()%10000)
 	t.Cleanup(func() {
-		api(t, "DELETE", "/api/stacks/"+name, nil)
+		api(t, "DELETE", "/api/stacks/"+name+"?data=1", nil)
 		shTry(sudo, "rm", "-rf", "/containers/"+name)
 	})
 	code, out := api(t, "POST", "/api/apps/install", map[string]any{

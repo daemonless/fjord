@@ -225,6 +225,34 @@ func (s *server) runEventLoop() {
 	}
 }
 
+// publishStackSnapshot pushes the fresh post-action status of name to open SSE
+// watchers right before busy clears, so pages never briefly see an idle stack
+// still carrying its pre-action "stopped" status.
+func (s *server) publishStackSnapshot(name string) {
+	if s == nil || s.events == nil || s.events.count() == 0 || s.manager == nil || s.live == nil {
+		return
+	}
+	full, err := s.manager.Get(name)
+	if err != nil {
+		return
+	}
+	s.live.forget(name)
+	status := s.live.get(s.backendFor(full), full, statusWait)
+	if s.health != nil {
+		s.health.observeContainers(full.Name, &status, time.Now())
+	}
+	link := linkHost(stackServices(full, status), ownAddress)
+	if b, err := json.Marshal(map[string]any{
+		"type":     "stack",
+		"name":     full.Name,
+		"state":    status.State,
+		"status":   status,
+		"linkHost": link,
+	}); err == nil {
+		s.events.publish(b)
+	}
+}
+
 // containerHealthKey summarizes each container's state, restart count, and
 // detail so a change within "partial" or "running" is published to watchers.
 func containerHealthKey(status engine.StackStatus) string {

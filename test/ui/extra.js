@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function stackUp(page, name, secs) {
   for (let i = 0; i < secs / 5; i++) {
     const r = await api(page, `/api/stacks/${name}`);
-    if (r.body?.status?.state === 'running') return r.body;
+    if (r.body?.status?.state === 'running' && !r.body?.busy) return r.body;
     await sleep(5000);
   }
   return (await api(page, `/api/stacks/${name}`)).body;

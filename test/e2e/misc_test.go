@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,11 @@ func TestUpdateWithOpenShell(t *testing.T) {
 	before := containers(t, name)["app"]
 
 	ws := strings.Replace(base, "http", "ws", 1) + "/api/stacks/" + name + "/exec?container=" + name + "_app_1"
-	conn, _, err := websocket.DefaultDialer.Dial(ws, nil)
+	hdr := http.Header{"Origin": {base}}
+	if session != "" {
+		hdr.Set("Cookie", "fjord_session="+session)
+	}
+	conn, _, err := websocket.DefaultDialer.Dial(ws, hdr)
 	if err != nil {
 		t.Fatalf("open a terminal: %v", err)
 	}
@@ -38,11 +43,13 @@ func TestUpdateWithOpenShell(t *testing.T) {
 
 // Policies decide per the plan, and the candidate's first sighting is kept.
 func TestUpdatePolicyVerdicts(t *testing.T) {
-	name := stack(t, "services:\n  zensical:\n    image: ghcr.io/daemonless/zensical:0.0.63\n    entrypoint: [\"/bin/sleep\", \"3600\"]\n    network_mode: none\n")
+	name := stack(t, "services:\n  openspeedtest:\n    image: ghcr.io/daemonless/openspeedtest:2.0.5\n    entrypoint: [\"/bin/sleep\", \"3600\"]\n    network_mode: none\n")
 	action(t, name, "up", nil)
-	if state, _ := check(t, name); state != "upgrade" {
-		t.Fatalf("fixture: 0.0.63 should have a newer version, got %s", state)
+	state, svcs := check(t, name)
+	if state != "upgrade" {
+		t.Fatalf("fixture: 2.0.5 should have a newer version, got %s", state)
 	}
+	wantKey := "ghcr.io/daemonless/openspeedtest:" + svcs["openspeedtest"].NewTag
 	for policy, want := range map[string]string{
 		"off":      "auto-update is off",
 		"notify":   "notify only",
@@ -52,7 +59,7 @@ func TestUpdatePolicyVerdicts(t *testing.T) {
 		if code, b := api(t, "POST", "/api/stacks/"+name+"/policy", map[string]string{"policy": policy}); code != 204 {
 			t.Fatalf("set %s: %d %s", policy, code, b)
 		}
-		_, body := api(t, "GET", "/api/stacks/"+name+"/changes?service=zensical", nil)
+		_, body := api(t, "GET", "/api/stacks/"+name+"/changes?service=openspeedtest", nil)
 		var c struct {
 			Class string
 			Auto  struct {
@@ -70,8 +77,8 @@ func TestUpdatePolicyVerdicts(t *testing.T) {
 	}
 	seen := sh(t, sudo, "cat", envOr("E2E_FJORD_ROOT", "/var/db/fjord")+"/update-first-seen.json")
 	var m map[string]string
-	if json.Unmarshal([]byte(seen), &m) != nil || m["ghcr.io/daemonless/zensical:0.0.64"] == "" {
-		t.Errorf("zensical:0.0.64 not in first-seen: %s", seen)
+	if json.Unmarshal([]byte(seen), &m) != nil || svcs["openspeedtest"].NewTag == "" || m[wantKey] == "" {
+		t.Errorf("%s not in first-seen: %s", wantKey, seen)
 	}
 }
 

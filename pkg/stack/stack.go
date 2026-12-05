@@ -128,6 +128,7 @@ const (
 	NoticeDailyRestorePoint    = "daily-restore-point"
 	NoticeAutoUpdate           = "auto-update"
 	NoticeAutoUpdateNoSnapshot = "auto-update-no-snapshot"
+	NoticeHealthRecovery       = "health-recovery"
 )
 
 // FailureNotice represents one ongoing unattended failure on a stack.
@@ -145,7 +146,7 @@ type FailureNotice struct {
 // ValidNoticeKind reports whether kind is a known unattended failure notice kind.
 func ValidNoticeKind(kind string) bool {
 	switch kind {
-	case NoticeDailyRestorePoint, NoticeAutoUpdate, NoticeAutoUpdateNoSnapshot:
+	case NoticeDailyRestorePoint, NoticeAutoUpdate, NoticeAutoUpdateNoSnapshot, NoticeHealthRecovery:
 		return true
 	default:
 		return false

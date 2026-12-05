@@ -19,11 +19,12 @@ describe('failureNotices helpers', () => {
       { stack: 'sonarr', kind: 'auto-update-no-snapshot', count: 2, firstAt: '2026-11-22T03:00:00Z', lastAt: '2026-11-23T03:00:00Z' },
       { stack: 'radarr', kind: 'daily-restore-point', count: 6, firstAt: '2026-11-21T02:00:00Z', lastAt: '2026-11-26T02:00:00Z', dismissed: true },
       { stack: 'lidarr', kind: 'daily-restore-point', count: 1, firstAt: '2026-11-26T02:00:00Z', lastAt: '2026-11-26T02:00:00Z' },
+      { stack: 'prowlarr', kind: 'health-recovery', count: 2, firstAt: '2026-11-26T04:00:00Z', lastAt: '2026-11-26T04:05:00Z' },
     ];
     const groups = groupNoticesByKind(notices);
-    expect(groups.map((g) => g.kind)).toEqual(['daily-restore-point', 'auto-update-no-snapshot']);
-    expect(groups[0].items.map((i) => i.stack)).toEqual(['radarr', 'lidarr']);
-    expect(groups[0].items[0].dismissed).toBe(true);
+    expect(groups.map((g) => g.kind)).toEqual(['health-recovery', 'daily-restore-point', 'auto-update-no-snapshot']);
+    expect(groups[1].items.map((i) => i.stack)).toEqual(['radarr', 'lidarr']);
+    expect(groups[1].items[0].dismissed).toBe(true);
   });
 });
 
@@ -40,5 +41,10 @@ describe('toldByNotice', () => {
     expect(toldByNotice({ at: '2026-11-23T03:00:05Z' }, [])).toBe(false);
     expect(toldByNotice({ at: '2026-11-23T03:00:05Z' }, [{ ...notice, kind: 'daily-restore-point' as const }])).toBe(false);
     expect(toldByNotice(undefined, [notice])).toBe(false);
+  });
+  it('covers health failures for health-recovery notices without hiding manual actions', () => {
+    const healthNotice = { kind: 'health-recovery' as const, count: 1, firstAt: '2026-11-23T03:00:00Z', lastAt: '2026-11-23T03:00:09Z', dismissed: true };
+    expect(toldByNotice({ action: 'health', at: '2026-11-23T03:00:05Z' }, [healthNotice])).toBe(true);
+    expect(toldByNotice({ action: 'update', at: '2026-11-23T03:00:05Z' }, [healthNotice])).toBe(false);
   });
 });

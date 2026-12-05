@@ -103,7 +103,7 @@ func stack(t *testing.T, compose string) string {
 		t.Fatalf("save %s: %d %s", name, code, body)
 	}
 	t.Cleanup(func() {
-		api(t, "DELETE", "/api/stacks/"+name, nil)
+		api(t, "DELETE", "/api/stacks/"+name+"?data=1", nil)
 		os.RemoveAll("/containers/" + name) // best effort; data dirs are kept by delete
 	})
 	return name
@@ -152,7 +152,7 @@ func runningDigest(t *testing.T, id string) string {
 
 // check is the stack's update-check, per service.
 type svcCheck struct {
-	Service, State, Running, Latest string
+	Service, State, Running, Latest, NewTag string
 }
 
 func check(t *testing.T, name string) (string, map[string]svcCheck) {
