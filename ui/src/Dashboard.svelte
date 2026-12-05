@@ -590,7 +590,7 @@
         {#each stacks as s (s.name)}
           {@const u = fleet[s.name]}
           <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-          <div class="flex items-center gap-3.5 px-4 py-3 hover:bg-fjord-border/40 cursor-pointer" on:click={() => dispatch('select', s.name)}>
+          <div class="flex items-center gap-2.5 sm:gap-3.5 px-3 sm:px-4 py-3 hover:bg-fjord-border/40 cursor-pointer" on:click={() => dispatch('select', s.name)}>
             <!-- icon, with the engine's mark overlaid -->
             <div class="relative shrink-0">
               {#if iconOf(s)}
@@ -616,27 +616,40 @@
             </div>
             <!-- name + image -->
             <div class="min-w-0 flex-1">
-              <div class="text-fjord-fg font-semibold text-sm truncate">{s.displayName || s.name}</div>
+              <div class="flex items-center gap-1.5 min-w-0">
+                {#if s.busy}
+                  <Spinner size={11} class="sm:hidden shrink-0 text-fjord-accent" />
+                {:else}
+                  <span class="sm:hidden w-2 h-2 rounded-full shrink-0 {DOT[statusKey(s.status)]}"></span>
+                {/if}
+                <span class="text-fjord-fg font-semibold text-sm truncate">{s.displayName || s.name}</span>
+                {#if failedAction(s)}
+                  <span
+                    class="md:hidden inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 text-fjord-danger bg-fjord-danger/10 border border-fjord-danger/30"
+                    title={failedAction(s)?.message}><Icon name="alert" size={10} /> {failedAction(s)?.label}</span
+                  >
+                {/if}
+              </div>
               <div class="text-xs text-fjord-fg-dim font-mono truncate">{info[s.name]?.tag ? ':' + info[s.name].tag : ''}</div>
             </div>
             <!-- status -->
-            <div class="flex items-center gap-2 text-xs {s.busy ? 'text-fjord-accent' : 'text-fjord-fg-muted'} w-24 shrink-0">
+            <div class="hidden sm:flex items-center gap-2 text-xs {s.busy ? 'text-fjord-accent' : 'text-fjord-fg-muted'} sm:w-20 lg:w-24 shrink-0">
               {#if s.busy}
                 <Spinner size={11} class="text-fjord-accent" />
                 <span class="truncate">{busyWord(s.busy) || 'Busy…'}</span>
               {:else}
-                <span class="w-2 h-2 rounded-full {DOT[label(s.status)]}"></span>
+                <span class="w-2 h-2 rounded-full {DOT[statusKey(s.status)]}"></span>
                 <span class="capitalize">{label(s.status)}</span>
               {/if}
             </div>
             <!-- restart policy, only when it is not the default -->
-            <div class="flex items-center gap-1 text-xs text-fjord-fg-dim w-36 shrink-0 truncate" title={restartWorthShowing(s.restart) ? restartTitle(s.restart) : ''}>
+            <div class="hidden xl:flex items-center gap-1 text-xs text-fjord-fg-dim w-36 shrink-0 truncate" title={restartWorthShowing(s.restart) ? restartTitle(s.restart) : ''}>
               {#if restartWorthShowing(s.restart)}<Icon name={s.restart.onExit || !s.restart.policies.length ? 'restart' : 'power'} size={11} /><span class="truncate"
                   >{restartShort(s.restart)}</span
                 >{/if}
             </div>
             <!-- update badge -->
-            <div class="w-32 shrink-0 text-center">
+            <div class="hidden md:block w-28 xl:w-32 shrink-0 text-center">
               {#if s.busy === 'update'}
                 <span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full text-fjord-accent bg-fjord-accent/10 border border-fjord-accent/30"
                   ><Spinner size={10} /> Updating…</span
@@ -672,7 +685,7 @@
             <!-- open link: the name once the app has one; the provider's own
                  row says Finish setup until it is ready -->
             <!-- Wide enough for a name like spike-web.apps.lan with its shield. -->
-            <div class="w-52 shrink-0 flex items-center gap-1.5">
+            <div class="hidden md:flex w-40 lg:w-52 shrink-0 items-center gap-1.5 min-w-0">
               {#if s.name === $names.provider && canFinishSetup($names)}
                 <a
                   href={setupUrl($names, stacks)}
@@ -702,7 +715,7 @@
               {/if}
             </div>
             <!-- actions -->
-            <div class="flex gap-1.5 shrink-0" on:click|stopPropagation>
+            <div class="flex gap-1 sm:gap-1.5 shrink-0" on:click|stopPropagation>
               {#if running(s.status)}
                 <button
                   on:click={() => act(s.name, 'down')}

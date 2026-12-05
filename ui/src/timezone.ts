@@ -26,6 +26,36 @@ export function isTimezoneVar(name: string, type?: string): boolean {
   return type === 'timezone' || name === 'TZ';
 }
 
+export type TimezoneOption = { value: string; label: string };
+
+export function matchTimezoneOptions(
+  zones: string[],
+  query: string,
+  filtering: boolean,
+  allowAuto: boolean,
+  autoLabel: string,
+): TimezoneOption[] {
+  const normalizedQuery = filtering ? query.trim().toLowerCase().replace(/\s+/g, '_') : '';
+  const out: TimezoneOption[] = [];
+  if (allowAuto) {
+    const autoMatch =
+      !normalizedQuery ||
+      'automatic'.includes(normalizedQuery) ||
+      'auto'.includes(normalizedQuery) ||
+      'host'.includes(normalizedQuery) ||
+      autoLabel.toLowerCase().includes(normalizedQuery);
+    if (autoMatch) out.push({ value: '', label: autoLabel });
+  }
+  const limit = normalizedQuery ? 100 : zones.length + 1;
+  for (const z of zones) {
+    if (!normalizedQuery || z.toLowerCase().includes(normalizedQuery)) {
+      out.push({ value: z, label: z });
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
 const FALLBACK_ZONES = [
   'UTC',
   'America/New_York',

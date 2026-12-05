@@ -211,7 +211,11 @@
   // than the compose, so without it changing a row showed no Unsaved badge at
   // all -- the change looked like it had already happened, or like nothing had.
   $: isDirty = selectedStack
-    ? selectedStack.compose !== originalCompose || selectedStack.env !== originalEnv || (selectedStack.director ?? '') !== originalDirector || (selectedStack.makejail ?? '') !== originalMakejail || svcNetsDirty
+    ? selectedStack.compose !== originalCompose ||
+      selectedStack.env !== originalEnv ||
+      (selectedStack.director ?? '') !== originalDirector ||
+      (selectedStack.director ? (selectedStack.makejail ?? '') !== originalMakejail : false) ||
+      svcNetsDirty
     : false;
   // A draft is a stack the server doesn't know about yet (New Stack). Detect it
   // by BOTH signals so neither one's timing can misfire: a real stack always has

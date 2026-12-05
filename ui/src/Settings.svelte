@@ -1013,19 +1013,19 @@
 
 
       <div class="mt-3 border border-fjord-border rounded-xl max-w-2xl divide-y divide-fjord-border">
-        <div class="flex items-center gap-4 px-4 py-3">
-          <label for="fjord-locale" class="w-40 shrink-0 text-sm text-fjord-fg-muted">Language</label>
+        <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 px-4 py-3">
+          <label for="fjord-locale" class="sm:w-32 lg:w-40 shrink-0 text-sm text-fjord-fg-muted">Language</label>
           <select
             id="fjord-locale"
             value={locale}
             on:change={(e) => setLocale(e.currentTarget.value as Locale)}
-            class="bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1 text-sm text-fjord-fg-body focus:border-fjord-accent outline-none"
+            class="self-start bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1 text-sm text-fjord-fg-body focus:border-fjord-accent outline-none"
           >
             {#each LOCALES as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
           </select>
         </div>
-        <div class="flex items-start gap-4 px-4 py-3">
-          <label for="fjord-date-format" class="w-40 shrink-0 pt-1 text-sm text-fjord-fg-muted">Date format</label>
+        <div class="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-4 px-4 py-3">
+          <label for="fjord-date-format" class="sm:w-32 lg:w-40 shrink-0 sm:pt-1 text-sm text-fjord-fg-muted">Date format</label>
           <div class="min-w-0 flex-1">
             <select
               id="fjord-date-format"
@@ -1059,10 +1059,10 @@
             </p>
           </div>
         </div>
-        <div class="flex items-start gap-4 px-4 py-3">
-          <span class="w-40 shrink-0 pt-1 text-sm text-fjord-fg-muted">Time format</span>
+        <div class="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-4 px-4 py-3">
+          <span class="sm:w-32 lg:w-40 shrink-0 sm:pt-1 text-sm text-fjord-fg-muted">Time format</span>
           <div class="min-w-0 flex-1">
-            <div class="inline-flex rounded-lg border border-fjord-border bg-fjord-inset p-0.5 text-sm" data-time-format>
+            <div class="inline-flex flex-wrap rounded-lg border border-fjord-border bg-fjord-inset p-0.5 text-sm max-w-full" data-time-format>
               {#each [
                 { id: '24', label: '24-hour' },
                 { id: '12', label: '12-hour' },
@@ -1074,7 +1074,7 @@
                     timeFormat = opt.id as TimeFormat;
                     setTimeFormat(timeFormat);
                   }}
-                  class="rounded-md px-3 py-1 text-xs transition-colors {timeFormat === opt.id
+                  class="whitespace-nowrap rounded-md px-3 py-1 text-xs transition-colors {timeFormat === opt.id
                     ? 'bg-fjord-border font-semibold text-fjord-fg'
                     : 'text-fjord-fg-muted hover:text-fjord-fg'}"
                 >{opt.label}</button>
@@ -1087,8 +1087,8 @@
             </p>
           </div>
         </div>
-        <div class="flex items-center gap-4 px-4 py-3">
-          <label for="fjord-timezone" class="w-40 shrink-0 text-sm text-fjord-fg-muted">Timezone</label>
+        <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 px-4 py-3">
+          <label for="fjord-timezone" class="sm:w-32 lg:w-40 shrink-0 text-sm text-fjord-fg-muted">Timezone</label>
           <div class="min-w-0 flex-1 max-w-md flex items-center gap-2" data-timezone-setting>
             <TimezoneField
               id="fjord-timezone"
@@ -1105,46 +1105,46 @@
       </div>
 
       <!-- Storage / Extensions / Catalogs / Advanced tabs -->
-      <div class="flex gap-1 mt-6 mb-4 border-b border-fjord-border max-w-2xl">
+      <div class="flex overflow-x-auto gap-x-1 mt-6 mb-4 border-b border-fjord-border max-w-2xl">
         <button
           on:click={() => selectTab('storage')}
-          class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'storage'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'storage'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Storage</button
         >
         <button
           on:click={() => selectTab('extensions')}
-          class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'extensions'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'extensions'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Extensions</button
         >
         <button
           on:click={() => selectTab('catalogs')}
-          class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'catalogs'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'catalogs'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Catalogs</button
         >
         <button
           on:click={() => selectTab('maintenance')}
-          class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'maintenance'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'maintenance'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Maintenance</button
         >
         <button
           on:click={() => selectTab('names')}
-          class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'names'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'names'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Names</button
         >
         <button
           on:click={() => selectTab('advanced')}
-          class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'advanced'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'advanced'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Advanced</button
         >
         <button
           on:click={() => selectTab('account')}
-          class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'account'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'account'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Account</button
         >
@@ -1528,13 +1528,6 @@
         {/if}
       </div>
 
-      {/if}
-
-      {#if activeTab !== 'names'}
-      <p class="text-xs text-fjord-fg-faint mt-6 max-w-2xl">
-        Everything else comes from the daemon's environment (<code>FJORD_*</code> variables — via rc.conf on FreeBSD,
-        the systemd unit on Linux, or the container environment). Host readiness checks live on the <b>System</b> page.
-      </p>
       {/if}
     {/if}
 
@@ -2081,6 +2074,13 @@
 
     {#if activeTab === 'account'}
       <Account />
+    {/if}
+
+    {#if about && activeTab !== 'names' && activeTab !== 'account'}
+      <p class="text-xs text-fjord-fg-faint mt-6 max-w-2xl">
+        Everything else comes from the daemon's environment (<code>FJORD_*</code> variables — via rc.conf on FreeBSD,
+        the systemd unit on Linux, or the container environment). Host readiness checks live on the <b>System</b> page.
+      </p>
     {/if}
   </div>
 </div>

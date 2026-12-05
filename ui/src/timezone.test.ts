@@ -1,5 +1,11 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { dateParts, setEffectiveTimezone, supportedTimezones, isTimezoneVar } from './timezone';
+import {
+  dateParts,
+  setEffectiveTimezone,
+  supportedTimezones,
+  isTimezoneVar,
+  matchTimezoneOptions,
+} from './timezone';
 import { formatTime } from './timeFormat';
 import { isoDate, isoDateTime, isoTime } from './when';
 
@@ -46,5 +52,20 @@ describe('timezone helpers', () => {
     expect(isTimezoneVar('TZ')).toBe(true);
     expect(isTimezoneVar('APP_TZ', 'timezone')).toBe(true);
     expect(isTimezoneVar('PUID', 'int')).toBe(false);
+  });
+
+  it('keeps Automatic and all zones visible on reopen before typing, then filters once editing', () => {
+    const zones = ['UTC', 'America/New_York', 'Europe/London', 'Pacific/Auckland'];
+    const initial = matchTimezoneOptions(zones, 'America/New_York', false, true, 'Automatic (UTC)');
+    expect(initial.map((o) => o.label)).toEqual([
+      'Automatic (UTC)',
+      'UTC',
+      'America/New_York',
+      'Europe/London',
+      'Pacific/Auckland',
+    ]);
+
+    const typed = matchTimezoneOptions(zones, 'new york', true, true, 'Automatic (UTC)');
+    expect(typed).toEqual([{ value: 'America/New_York', label: 'America/New_York' }]);
   });
 });
