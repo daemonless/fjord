@@ -40,6 +40,7 @@ func (s *server) recordRollback(ctx context.Context, st *stack.Stack, services [
 			composeImage[si.Service] = si.Image
 		}
 	}
+	env := st.EnvMap()
 	now := time.Now().UTC().Format(time.RFC3339)
 	err = s.manager.UpdateState(st.Name, func(state *stack.State) *stack.State {
 		if state == nil {
@@ -55,11 +56,31 @@ func (s *server) recordRollback(ctx context.Context, st *stack.Stack, services [
 			if ri.Digest == "" || ri.Ref == "" || (len(services) > 0 && !slices.Contains(services, ri.Service)) {
 				continue
 			}
-			if _, kept := state.Rollback[ri.Service]; kept && failed {
+			prev, kept := state.Rollback[ri.Service]
+			if kept && failed {
 				continue
 			}
+			comp := composeImage[ri.Service]
+			if comp == "" && strings.TrimSpace(st.Director) != "" {
+				comp = directorImage(st, ri.Service)
+			}
+			riBase := withoutDigest(ri.Ref)
+			compExp := withoutDigest(composepkg.ExpandEnv(comp, env))
+			if comp != "" && hasImageTag(riBase) && compExp != riBase {
+				if kept && prev.Digest == ri.Digest && prev.Compose != "" &&
+					withoutDigest(composepkg.ExpandEnv(prev.Compose, env)) != compExp {
+					comp = prev.Compose
+				} else {
+					comp = riBase
+				}
+			} else if comp != "" && !hasImageTag(riBase) && kept && prev.Digest == ri.Digest && prev.Compose != "" {
+				prevExp := withoutDigest(composepkg.ExpandEnv(prev.Compose, env))
+				if prevExp != compExp && imageRepo(prevExp) == riBase {
+					comp = prev.Compose
+				}
+			}
 			state.Rollback[ri.Service] = stack.RollbackImage{
-				Compose: composeImage[ri.Service], Ref: ri.Ref, Digest: ri.Digest, At: now,
+				Compose: comp, Ref: ri.Ref, Digest: ri.Digest, At: now,
 			}
 		}
 		return state
@@ -108,7 +129,7 @@ func (s *server) stackRollback(w http.ResponseWriter, r *http.Request, name stri
 				if !ok {
 					return httpError{400, fmt.Sprintf("%s has no earlier image recorded for %s", name, svc)}
 				}
-				if err := setServiceImage(st, svc, withoutDigest(rb.Ref)+"@"+rb.Digest); err != nil {
+				if err := setServiceImage(st, svc, pinnedRollbackRef(rb, st.EnvMap())); err != nil {
 					return httpError{400, err.Error()}
 				}
 			}
@@ -145,13 +166,12 @@ func (s *server) stackUnpin(w http.ResponseWriter, r *http.Request, name string)
 		if !strings.Contains(cur, "@") {
 			return httpError{400, req.Service + " is not pinned"}
 		}
-		restore := withoutDigest(cur)
+		var rb stack.RollbackImage
+		var hasRB bool
 		if state, _ := s.manager.LoadState(name); state != nil {
-			if rb, ok := state.Rollback[req.Service]; ok && rb.Compose != "" &&
-				composepkg.ExpandEnv(rb.Compose, st.EnvMap()) == restore {
-				restore = rb.Compose
-			}
+			rb, hasRB = state.Rollback[req.Service]
 		}
+		restore := unpinImageRef(cur, rb, hasRB, st.EnvMap())
 		if err := setServiceImage(st, req.Service, restore); err != nil {
 			return httpError{400, err.Error()}
 		}
@@ -254,11 +274,8 @@ func (s *server) stackAutoRollback(w http.ResponseWriter, r *http.Request, name 
 			if ar.Tags[svc] != "" || !strings.Contains(cur, "@") {
 				continue
 			}
-			restore := withoutDigest(cur)
-			if rb, ok := state.Rollback[svc]; ok && rb.Compose != "" &&
-				composepkg.ExpandEnv(rb.Compose, st.EnvMap()) == restore {
-				restore = rb.Compose
-			}
+			rb, hasRB := state.Rollback[svc]
+			restore := unpinImageRef(cur, rb, hasRB, st.EnvMap())
 			if err := setServiceImage(st, svc, restore); err != nil {
 				return err
 			}
@@ -296,6 +313,44 @@ func withoutDigest(ref string) string {
 		return ref[:at]
 	}
 	return ref
+}
+
+func hasImageTag(ref string) bool {
+	ref = withoutDigest(ref)
+	slash := strings.LastIndex(ref, "/")
+	colon := strings.LastIndex(ref, ":")
+	return colon > slash && colon >= 0 && ref[colon+1:] != ""
+}
+
+// pinnedRollbackRef builds the digest-pinned image reference for rolling back
+// to rb, recovering the service's :tag from rb.Compose when the runtime
+// recorded a digest-only ImageName (repo@sha256:...).
+func pinnedRollbackRef(rb stack.RollbackImage, env map[string]string) string {
+	base := withoutDigest(rb.Ref)
+	if !hasImageTag(base) && rb.Compose != "" {
+		exp := withoutDigest(composepkg.ExpandEnv(rb.Compose, env))
+		if hasImageTag(exp) && imageRepo(exp) == imageRepo(base) {
+			base = exp
+		}
+	}
+	return base + "@" + rb.Digest
+}
+
+// unpinImageRef restores the unpinned image reference for cur, preferring the
+// saved rb.Compose template (including ${VAR} or :tag when cur was pinned
+// without a tag) and never returning a bare tagless repository name.
+func unpinImageRef(cur string, rb stack.RollbackImage, hasRB bool, env map[string]string) string {
+	restore := withoutDigest(cur)
+	if hasRB && rb.Compose != "" {
+		exp := withoutDigest(composepkg.ExpandEnv(rb.Compose, env))
+		if exp == restore || (!hasImageTag(restore) && hasImageTag(exp) && imageRepo(exp) == restore) {
+			restore = withoutDigest(rb.Compose)
+		}
+	}
+	if restore != "" && !hasImageTag(restore) && !strings.Contains(restore, "${") {
+		restore += ":latest"
+	}
+	return restore
 }
 
 // setServiceImage makes a service run ref: written in the compose where the

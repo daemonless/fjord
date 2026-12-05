@@ -109,6 +109,23 @@ func TestObserveContainersDetectsRestartJumps(t *testing.T) {
 	if !strings.Contains(st.Containers[0].Detail, "crash-looping: restarted 3 times") {
 		t.Fatalf("expected crash-looping detail after restart jump, got %q", st.Containers[0].Detail)
 	}
+
+	// Once running cleanly with zero new restarts for healthyResetAfter, crash-looping clears.
+	st.Containers[0].Detail = ""
+	hm.observeContainers("app", &st, now.Add(30*time.Second+healthyResetAfter))
+	if st.Containers[0].Detail != "" {
+		t.Fatalf("expected crash-looping detail to clear after healthyResetAfter, got %q", st.Containers[0].Detail)
+	}
+
+	// clearRestartJumps clears prior jumps while keeping Restarts=3 as baseline.
+	st.Containers[0].Restarts = 5
+	hm.observeContainers("app", &st, now.Add(3*time.Minute))
+	hm.clearRestartJumps("app")
+	st.Containers[0].Detail = ""
+	hm.observeContainers("app", &st, now.Add(3*time.Minute+10*time.Second))
+	if st.Containers[0].Detail != "" {
+		t.Fatalf("expected clearRestartJumps to clear pre-recovery jumps, got %q", st.Containers[0].Detail)
+	}
 }
 
 func TestHealthRecoveryNoneRecordsAndClearsFailure(t *testing.T) {
