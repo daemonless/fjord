@@ -112,6 +112,23 @@ func (h *healthMonitor) reset(name string) {
 	}
 }
 
+// clearRestartJumps clears recorded restart timestamps for name while keeping
+// each container's last RestartCount baseline so only post-recovery restarts
+// trigger a new crash-loop detection.
+func (h *healthMonitor) clearRestartJumps(name string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	prefix := name + "/"
+	for k, cr := range h.containers {
+		if strings.HasPrefix(k, prefix) && cr != nil {
+			cr.jumps = nil
+		}
+	}
+}
+
 // observeContainers tracks container RestartCount jumps across polls and sets
 // Detail on a container that is crash-looping between crashes (restart: always
 // or unless-stopped reads "running" between exits).
@@ -151,6 +168,9 @@ func (h *healthMonitor) observeContainers(stackName string, status *engine.Stack
 			}
 		}
 		cr.jumps = kept
+		if len(cr.jumps) > 0 && c.State == "running" && c.Detail == "" && now.Sub(cr.jumps[len(cr.jumps)-1]) >= healthyResetAfter {
+			cr.jumps = nil
+		}
 		if len(cr.jumps) >= 2 && c.State == "running" && c.Detail == "" {
 			c.Detail = fmt.Sprintf("crash-looping: restarted %d times", c.Restarts)
 		}
@@ -686,6 +706,8 @@ func (s *server) recoverRestart(name, why string, attempt, maxTries int, now, pr
 	if watch.seen {
 		outcome = "failed"
 		msg = fmt.Sprintf("%s — recovery restart %d/%d failed: %s", why, attempt, maxTries, watch.Message())
+	} else {
+		s.health.clearRestartJumps(name)
 	}
 	s.recordRecoveryState(name, &stack.Failure{
 		Action:  "health",

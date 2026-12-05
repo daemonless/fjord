@@ -1068,6 +1068,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 		// sidecar authelia-redis where the compose says redis, and the page
 		// lists the director's names: its version goes to the director.
 		if st.Director != "" && composeImage(st.Compose, body.Service) == "" {
+			s.recordRollback(r.Context(), st, []string{body.Service})
 			if err := s.directorSetTag(r.Context(), st, body.Service, body.Tag, body.Pin); err != nil {
 				replyErr(w, err)
 				return
@@ -1091,6 +1092,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 				return
 			}
 		}
+		s.recordRollback(r.Context(), st, []string{body.Service})
 		if _, err := s.manager.Update(name, func(fresh *stack.Stack) error {
 			if err := unchangedSince(fresh, st); err != nil {
 				return err
@@ -1137,6 +1139,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 			return
 		}
 	}
+	s.recordRollback(r.Context(), st, nil)
 	if _, err := s.manager.Update(name, func(fresh *stack.Stack) error {
 		if err := unchangedSince(fresh, st); err != nil {
 			return err
