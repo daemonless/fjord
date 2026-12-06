@@ -541,6 +541,7 @@ func (s *server) stackUpdateCheck(w http.ResponseWriter, name string) {
 	defer cancel()
 	status := updates.Check(ctx, s.backendFor(st), s.updateServices(ctx, st), s.schemeFor)
 	s.markCandidates(status)
+	status = s.applyAutoHold(ctx, st.State, status)
 	s.fleet.put(name, status) // the list's badge agrees with the stack page
 	w.Header().Set("Content-Type", "application/json")
 	// perService: whether Update can take just the services that changed, so
@@ -1074,6 +1075,8 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 				return
 			}
 			s.recordRollback(r.Context(), &orig, []string{body.Service})
+			s.clearAutoHold(name, []string{body.Service})
+			s.fleet.forget(name)
 			done()
 			return
 		}
@@ -1109,6 +1112,8 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 			return
 		}
 		s.recordRollback(r.Context(), st, []string{body.Service})
+		s.clearAutoHold(name, []string{body.Service})
+		s.fleet.forget(name)
 		done()
 		return
 	}
@@ -1158,6 +1163,8 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 		return
 	}
 	s.recordRollback(r.Context(), st, nil)
+	s.clearAutoHold(name, nil)
+	s.fleet.forget(name)
 	done()
 }
 

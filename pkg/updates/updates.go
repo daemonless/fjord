@@ -97,6 +97,14 @@ func Check(ctx context.Context, local LocalImages, svcs []Service, schemeFor Sch
 	return out
 }
 
+// Summarise recomputes top-level Status fields from st.Services.
+func Summarise(st *Status) {
+	if len(st.Services) == 0 {
+		return
+	}
+	summarise(st)
+}
+
 // summarise fills the top-level fields from the per-service ones. The
 // precedence is the one the badge has always had: the service it picks is
 // the one whose action matters most.
@@ -125,8 +133,11 @@ func summarise(st *Status) {
 		chosen = pick("unknown")
 	case allPinned:
 		chosen = &st.Services[0]
+	case pick("held") != nil:
+		chosen = pick("held")
 	default:
 		st.State, st.Tag = "current", st.Services[0].Tag
+		st.Latest, st.NewTag, st.FromVersion, st.ToVersion, st.Detail = "", "", "", "", ""
 		return
 	}
 	st.State, st.Tag, st.Latest = chosen.State, chosen.Tag, chosen.Latest

@@ -100,20 +100,30 @@
     loading = false;
   }
 
-  function pickDefault() {
-    // Default the picker to the suggested tag (an upgrade target) if given,
-    // else the currently-deployed tag.
-    const target = suggestTag || currentTag;
-    if (trains[target]) train = target;
-    else {
-      for (const [t, vs] of Object.entries(trains)) {
-        if (vs.some((v) => v.tag === target)) {
-          train = t;
-          versionTag = target;
-          break;
-        }
+  function selectTag(target: string) {
+    customTag = '';
+    versionTag = '';
+    if (trains[target]) {
+      train = target;
+      return;
+    }
+    for (const [t, vs] of Object.entries(trains)) {
+      if (vs.some((v) => v.tag === target)) {
+        train = t;
+        versionTag = target;
+        return;
       }
     }
+    if (Object.keys(trains).length > 0 && target !== currentTag) {
+      customOpen = true;
+      customTag = target;
+    }
+  }
+
+  function pickDefault() {
+    // Keep the currently-deployed tag selected on open so ticking Pin freezes
+    // what runs today rather than silently switching to suggestTag.
+    selectTag(currentTag);
     if (!train) train = Object.keys(trains)[0] || currentTag;
   }
 
@@ -143,6 +153,12 @@
       Currently running <span class="font-mono text-fjord-fg-body">:{currentTag}</span>{#if currentlyPinned}
         <span class="text-fjord-accent font-medium inline-flex items-center gap-1"> · <Icon name="pin" size={11} /> pinned</span>{/if}
     </p>
+    {#if !loading && suggestTag && suggestTag !== currentTag && tag !== suggestTag}
+      <p class="text-xs text-fjord-warning -mt-3 mb-4">
+        Newer version available:
+        <button type="button" on:click={() => selectTag(suggestTag)} class="font-mono underline decoration-dotted hover:text-fjord-warning/80">:{suggestTag}</button>
+      </p>
+    {/if}
 
     {#if loading}
       <p class="text-fjord-fg-dim text-sm">Loading published versions…</p>

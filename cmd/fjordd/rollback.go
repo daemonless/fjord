@@ -13,6 +13,7 @@ import (
 	"time"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/registry"
 	"github.com/daemonless/fjord/pkg/stack"
 )
 
@@ -161,14 +162,21 @@ func (s *server) stackUnpin(w http.ResponseWriter, r *http.Request, name string)
 		return
 	}
 	defer unlock()
+	state, _ := s.manager.LoadState(name)
 	if _, err := s.manager.Update(name, func(st *stack.Stack) error {
 		cur := serviceImage(st, req.Service)
+		if cur == "" {
+			return httpError{400, name + " has no service " + req.Service}
+		}
 		if !strings.Contains(cur, "@") {
-			return httpError{400, req.Service + " is not pinned"}
+			if req.Hold == "" && (state == nil || state.AutoHold[req.Service] == "") {
+				return httpError{400, req.Service + " is not pinned"}
+			}
+			return nil
 		}
 		var rb stack.RollbackImage
 		var hasRB bool
-		if state, _ := s.manager.LoadState(name); state != nil {
+		if state != nil {
 			rb, hasRB = state.Rollback[req.Service]
 		}
 		restore := unpinImageRef(cur, rb, hasRB, st.EnvMap())
@@ -202,9 +210,9 @@ func (s *server) stackUnpin(w http.ResponseWriter, r *http.Request, name string)
 }
 
 // holdKeyForImage converts a pinned image ref (or JSON service->image map)
-// into the key auto-update's candidateKey compares against: repo:tag for a
-// versioned tag, or the bare sha256:... digest for a moved :latest/untagged
-// image.
+// into the key candidateKey compares against: canonical repo:tag for a
+// version-pinned tag, or the bare sha256:... digest for rolling tags (:latest,
+// :pkg, :nightly, :develop, etc.).
 func holdKeyForImage(service, img string) string {
 	if strings.HasPrefix(img, "{") {
 		var m map[string]string
@@ -220,14 +228,24 @@ func holdKeyForImage(service, img string) string {
 	colon := strings.LastIndex(ref, ":")
 	if colon > slash && colon >= 0 {
 		tag := ref[colon+1:]
-		if tag != "" && tag != "latest" {
-			return ref
+		if isHoldVersionTag(tag) {
+			return registry.Repo(ref) + ":" + tag
 		}
 	}
 	if at := strings.LastIndex(img, "@"); at >= 0 {
 		return img[at+1:]
 	}
 	return img
+}
+
+func isHoldVersionTag(tag string) bool {
+	if tag == "" {
+		return false
+	}
+	if tag[0] >= '0' && tag[0] <= '9' {
+		return true
+	}
+	return len(tag) > 1 && (tag[0] == 'v' || tag[0] == 'V') && tag[1] >= '0' && tag[1] <= '9'
 }
 
 // stackAutoRollback answers an automatic update that failed and was rolled

@@ -882,6 +882,13 @@
       <span class="flex items-center gap-1 text-xs text-fjord-accent self-center"
         ><Icon name="pin" size={12} /> Pinned</span
       >
+    {:else if updateInfo?.state === 'held'}
+      <button
+        on:click={() => onCheckForUpdate(stack.name)}
+        title="Check again"
+        class="flex items-center gap-1 text-xs text-fjord-fg-muted self-center hover:underline decoration-dotted"
+        ><Icon name="pin" size={12} /> Version skipped</button
+      >
     {:else if updateInfo?.state !== 'available'}
       <button
         on:click={() => onCheckForUpdate(stack.name)}
@@ -1134,6 +1141,7 @@
                     {:else if s.state === 'upgrade'}<span class="text-fjord-warning">new version</span>
                     {:else if s.state === 'current'}<span class="text-fjord-success">up to date</span>
                     {:else if s.state === 'pinned'}<span class="text-fjord-accent">pinned</span>
+                    {:else if s.state === 'held'}<span class="text-fjord-fg-muted">skipped</span>
                     {:else}<span class="text-fjord-fg-dim">unknown</span>{/if}
                   </td>
                   <td class="py-1.5 font-mono text-fjord-fg-secondary">

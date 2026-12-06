@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
@@ -23,6 +25,53 @@ func candidateKey(state, image, latest, newTag string) string {
 		}
 	}
 	return ""
+}
+
+func trimDockerHubPrefix(ref string) string {
+	ref = strings.TrimPrefix(ref, "docker.io/")
+	return strings.TrimPrefix(ref, "library/")
+}
+
+// isCandidateHeld reports whether heldVal matches the pending update on sv.
+func isCandidateHeld(ctx context.Context, heldVal string, sv updates.ServiceStatus) bool {
+	if heldVal == "" {
+		return false
+	}
+	if key := candidateKey(sv.State, sv.Image, sv.Latest, sv.NewTag); key != "" {
+		if heldVal == key || (!strings.HasPrefix(heldVal, "sha256:") && trimDockerHubPrefix(heldVal) == trimDockerHubPrefix(key)) {
+			return true
+		}
+	}
+	if sv.State == "available" && strings.HasPrefix(heldVal, "sha256:") && sv.Latest != "" {
+		return platformOf(ctx, sv.Image, sv.Latest) == heldVal
+	}
+	return false
+}
+
+// applyAutoHold marks services whose pending update matches state.AutoHold as
+// "held" and recomputes the top-level stack summary, so skipped builds neither
+// show as pending updates nor get pulled by Update all until a newer release
+// arrives or the hold is cleared.
+func (s *server) applyAutoHold(ctx context.Context, state *stack.State, st updates.Status) updates.Status {
+	if state == nil || len(state.AutoHold) == 0 || len(st.Services) == 0 {
+		return st
+	}
+	changed := false
+	services := make([]updates.ServiceStatus, len(st.Services))
+	copy(services, st.Services)
+	for i := range services {
+		sv := &services[i]
+		if (sv.State == "available" || sv.State == "upgrade") && isCandidateHeld(ctx, state.AutoHold[sv.Service], *sv) {
+			sv.State = "held"
+			changed = true
+		}
+	}
+	if !changed {
+		return st
+	}
+	st.Services = services
+	updates.Summarise(&st)
+	return st
 }
 
 // markCandidates records every pending update in a check as seen.

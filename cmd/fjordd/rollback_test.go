@@ -12,6 +12,7 @@ import (
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/history"
 	"github.com/daemonless/fjord/pkg/stack"
+	"github.com/daemonless/fjord/pkg/updates"
 )
 
 type setTagTestBackend struct {
@@ -199,5 +200,129 @@ func TestStackSetTagFailurePreservesRollback(t *testing.T) {
 	state, _ := mgr.LoadState("gitea")
 	if got := state.Rollback["gitea-redis"].Digest; got != "sha256:prev70" {
 		t.Fatalf("Rollback digest clobbered on failed set-tag: got %q, want sha256:prev70", got)
+	}
+}
+
+func TestHoldKeyForImageRollingAndVersionTags(t *testing.T) {
+	cases := []struct {
+		service string
+		img     string
+		want    string
+	}{
+		{"radarr", "ghcr.io/daemonless/radarr:pkg@sha256:badpkg", "sha256:badpkg"},
+		{"radarr", "ghcr.io/daemonless/radarr:pkg-latest@sha256:badpkglatest", "sha256:badpkglatest"},
+		{"radarr", "ghcr.io/daemonless/radarr:nightly@sha256:badnightly", "sha256:badnightly"},
+		{"radarr", "ghcr.io/daemonless/radarr:latest@sha256:badlatest", "sha256:badlatest"},
+		{"radarr", `{"radarr":"ghcr.io/daemonless/radarr:pkg@sha256:fromjson"}`, "sha256:fromjson"},
+		{"radarr", "ghcr.io/daemonless/radarr:5.14.0@sha256:ver514", "ghcr.io/daemonless/radarr:5.14.0"},
+		{"radarr", "ghcr.io/daemonless/radarr:v5.14.0@sha256:verv514", "ghcr.io/daemonless/radarr:v5.14.0"},
+		{"db", "postgres:16@sha256:pg16", "postgres:16"},
+	}
+	for _, tc := range cases {
+		if got := holdKeyForImage(tc.service, tc.img); got != tc.want {
+			t.Errorf("holdKeyForImage(%q, %q) = %q, want %q", tc.service, tc.img, got, tc.want)
+		}
+	}
+	// Podman-qualified docker.io/library/... hold matches bare compose image upgrade.
+	if !isCandidateHeld(context.Background(), "docker.io/library/postgres:16", updates.ServiceStatus{
+		Service: "db", Image: "postgres:15", State: "upgrade", NewTag: "16",
+	}) {
+		t.Fatal("expected docker.io/library/postgres:16 hold to match bare postgres:15 -> 16 upgrade")
+	}
+}
+
+func TestAutoHoldEnforcementAndUnpinClear(t *testing.T) {
+	s := unpinFixture(t, "services:\n  gitea:\n    image: ghcr.io/example/gitea:pkg\n")
+	s.backends = map[string]engine.Backend{
+		"podman": setTagTestBackend{Backend: engine.Unavailable("podman")},
+	}
+	s.manager.SetEngine("app", "podman")
+
+	// 1. Neither pinned nor held -> 400.
+	if rec := postUnpin(s, "app", `{"service":"gitea"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unpin when neither pinned nor held: got %d, want 400", rec.Code)
+	}
+
+	// 2. Setting a hold on an unpinned moving-tag service records bare digest.
+	rec := postUnpin(s, "app", `{"service":"gitea","hold":"{\"gitea\":\"ghcr.io/example/gitea:pkg@sha256:badpkg\"}"}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("set hold via unpin: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	state, _ := s.manager.LoadState("app")
+	if got := state.AutoHold["gitea"]; got != "sha256:badpkg" {
+		t.Fatalf("AutoHold[gitea] = %q, want sha256:badpkg", got)
+	}
+
+	// 3. applyAutoHold suppresses the skipped digest ("held") while letting newer digests through ("available").
+	ctx := context.Background()
+	skipped := updates.Status{
+		State:  "available",
+		Tag:    "pkg",
+		Latest: "sha256:badpkg",
+		Services: []updates.ServiceStatus{{
+			Service: "gitea",
+			Image:   "ghcr.io/example/gitea:pkg",
+			State:   "available",
+			Tag:     "pkg",
+			Latest:  "sha256:badpkg",
+		}},
+	}
+	if got := s.applyAutoHold(ctx, state, skipped); got.State != "held" || got.Services[0].State != "held" {
+		t.Fatalf("expected skipped digest marked held, got %+v", got)
+	}
+
+	newer := skipped
+	newer.Latest = "sha256:goodpkg"
+	newer.Services = []updates.ServiceStatus{{
+		Service: "gitea",
+		Image:   "ghcr.io/example/gitea:pkg",
+		State:   "available",
+		Tag:     "pkg",
+		Latest:  "sha256:goodpkg",
+	}}
+	if got := s.applyAutoHold(ctx, state, newer); got.State != "available" || got.Services[0].State != "available" {
+		t.Fatalf("expected newer digest to remain available, got %+v", got)
+	}
+
+	// 4. Un-skipping an unpinned service via POST /unpin clears AutoHold cleanly (204).
+	if rec := postUnpin(s, "app", `{"service":"gitea"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("clear hold via unpin: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	state, _ = s.manager.LoadState("app")
+	if len(state.AutoHold) != 0 {
+		t.Fatalf("expected AutoHold cleared after unpin, got %+v", state.AutoHold)
+	}
+
+	// 5. Rollback outcome preserves AutoHold; successful update outcome and set-tag clear it.
+	_ = s.manager.UpdateState("app", func(st *stack.State) *stack.State {
+		st.AutoHold = map[string]string{"gitea": "ghcr.io/example/gitea:1.23"}
+		return st
+	})
+	s.settleOutcome("app", "update", newNote(history.Rollback, history.ByYou, "gitea"), false, "")
+	state, _ = s.manager.LoadState("app")
+	if state.AutoHold["gitea"] == "" {
+		t.Fatal("rollback outcome must not clear AutoHold")
+	}
+
+	s.settleOutcome("app", "update", newNote(history.Update, history.ByYou, "gitea"), false, "")
+	state, _ = s.manager.LoadState("app")
+	if len(state.AutoHold) != 0 {
+		t.Fatalf("successful update must clear AutoHold, got %+v", state.AutoHold)
+	}
+
+	_ = s.manager.UpdateState("app", func(st *stack.State) *stack.State {
+		st.AutoHold = map[string]string{"gitea": "ghcr.io/example/gitea:1.23"}
+		return st
+	})
+	setTagRec := httptest.NewRecorder()
+	setTagReq := httptest.NewRequest(http.MethodPost, "/api/stacks/app/set-tag",
+		strings.NewReader(`{"service":"gitea","tag":"1.24","update":false}`))
+	s.handleStackRoutes(setTagRec, setTagReq)
+	if setTagRec.Code != http.StatusOK {
+		t.Fatalf("set-tag status=%d body=%s", setTagRec.Code, setTagRec.Body.String())
+	}
+	state, _ = s.manager.LoadState("app")
+	if len(state.AutoHold) != 0 {
+		t.Fatalf("set-tag must clear AutoHold, got %+v", state.AutoHold)
 	}
 }
