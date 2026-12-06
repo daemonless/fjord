@@ -3,7 +3,7 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
-## 0.5.0 — 2026-12-02
+## 0.5.0 — 2026-12-06
 
 Per-app ZFS datasets and restore points, automatic updates with snapshot
 rollback, safe network editing, a tabbed System page with full action
@@ -15,42 +15,53 @@ history, and two-way Podman netavark switching on FreeBSD.
   lives on ZFS, new installs create their own child dataset automatically
   so snapshots and deletes stay scoped to one app. Existing plain-folder
   apps can be moved one at a time from **Settings > Storage** (with
-  downtime and free-space estimates) or in bulk through the unified jobs
-  banner. Stateless apps are labeled **No app data**. (#315, #336, #339,
-  #342, #353)
+  downtime and free-space estimates, refusing cross-location rewrites that
+  would leave mounts outside the dataset) or in bulk through the unified
+  jobs banner. Stateless apps are labeled **No app data**. (#315, #336,
+  #339, #342, #353, #376)
 - **Restore points, manual snapshots, and kept copies.** Each stack's
   **History** tab lists its ZFS restore points with one-click restore (app
-  only, or app and data), manual **Save restore point** with an optional
-  note, and a **Keep forever** toggle that exempts a snapshot from pruning.
-  Daily restore points run on a configurable schedule and retention policy
-  in **Settings**, with per-app overrides. Rolling back or starting fresh
-  can preserve current data as a kept copy rather than deleting it. (#334,
-  #339, #341, #343, #347, #358)
+  only, or app and data, keeping stopped stacks stopped after restore),
+  manual **Save restore point** with an optional note, and a **Keep
+  forever** toggle that exempts a snapshot from pruning. Pre-update
+  snapshots are pinned automatically when an update or post-update health
+  check fails, scheduled pruning skips failing apps, and restore points
+  surface any mounts outside the app dataset. Daily restore points run on a
+  configurable schedule and retention policy in **Settings**, with per-app
+  overrides. Rolling back or starting fresh can preserve current data as a
+  kept copy rather than deleting it. (#334, #339, #341, #343, #347, #358,
+  #376, #382)
 - **Remember kept app data on reinstall.** When a stack is deleted while
   keeping its data, reinstalling detects the existing folder or dataset and
   lets you reuse it or set it aside into **System > Cleanup** (or
   **History > Restore points** on ZFS). (#347, #358)
 - **FreeBSD UFS (`vfs`) setup fix.** On FreeBSD hosts without ZFS, Setup
   and **System > Checks** detect Podman's default `driver = "zfs"` mismatch
-  and offer a one-click switch to `vfs`. Note: Podman's `vfs` storage
-  driver copies full image layers instead of sharing snapshots, so disk
-  usage is significantly higher than ZFS and interrupted pulls can leave
-  unreferenced layers behind. (#348)
+  and offer a one-click switch to `vfs`, serializing setup probes while
+  fixes run. Note: Podman's `vfs` storage driver copies full image layers
+  instead of sharing snapshots, so disk usage is significantly higher than
+  ZFS and interrupted pulls can leave unreferenced layers behind. (#348,
+  #384)
 
 ### Automatic updates & history
 
-- **Automatic updates with snapshot safety.** Automatic updates default to
-  off for new installs, with a bulk toggle in **Settings** and per-stack
-  opt-in. Before an automatic update runs on a ZFS-backed stack, fjord
-  saves a pre-update restore point and automatically rolls back if the
-  updated stack fails to come up healthy. (#333, #338)
-- **Action history and failed log excerpts.** Every stack gains a
-  **History** tab recording installs, starts, updates, restores, and
-  failures, and **System > History** aggregates activity across all apps.
-  Failed actions capture bounded, ANSI-stripped, secret-redacted log
+- **Automatic updates with snapshot safety and version holds.** Automatic
+  updates default to off for new installs, with a bulk toggle in
+  **Settings** and per-stack opt-in. Before an automatic update runs on a
+  ZFS-backed stack, fjord saves a pre-update restore point and
+  automatically rolls back if the updated stack fails to come up healthy.
+  Skipped versions (`AutoHold`, including rolling `:pkg` and `:nightly`
+  builds) stay suppressed across manual update checks and **Update all**
+  with a one-click pill to allow them again. (#333, #338, #392)
+- **Action history, failed log excerpts, and health notices.** Every stack
+  gains a **History** tab recording installs, starts, updates, restores,
+  and failures, and **System > History** aggregates activity across all
+  apps. Failed actions capture bounded, ANSI-stripped, secret-redacted log
   excerpts so unattended failures explain themselves without digging
-  through raw container logs. Repeated unattended failures collapse into
-  counted notices. (#312, #326, #337, #345, #349, #352, #354)
+  through raw container logs. Repeated unattended restore-point,
+  auto-update, and health-recovery failures collapse into counted notices
+  in **Settings > Maintenance** and on stack pages. (#312, #326, #337,
+  #345, #349, #352, #354, #391)
 - **Unified Jobs banner.** Bulk operations (Update all, bulk dataset
   migration) report live progress in a single top banner and keep your
   active tab when moving between stacks. (#353)
@@ -98,23 +109,51 @@ history, and two-way Podman netavark switching on FreeBSD.
   **Settings**, seed stack `TZ` values on install, draft, and adopt, run
   schedules and format timestamps in that timezone, pick timezones from a
   searchable IANA combobox, and check host timezone configuration on both
-  FreeBSD and Linux. (#323, #330, #335, #370)
+  FreeBSD and Linux. (#323, #330, #335, #370, #388)
+- **Narrow-viewport layout polish.** Prevent horizontal clipping and keep
+  status chips, **Open** links, action menus, and Settings tabs usable down
+  to mobile phone widths. (#388)
 - **Generated `base64` secrets.** Manifests can set `format: base64` on
   generated secret variables for apps that require 32-byte base64 keys
   instead of hex. (#340)
 - **French translations.** Filled French locale translations across all
-  0.5.0 UI strings. (#355, #358, #360)
+  0.5.0 UI strings. (#355, #358, #360, #388, #391, #392)
+- **Documentation & security model.** Refreshed `README.md` for 0.5.0 and
+  added `SECURITY.md` documenting local socket trust, session
+  authentication, secret redaction, and container isolation boundaries.
+  (#374, #375)
 
 ### Fixes & hardening
 
+- Close active `/exec` WebSocket shells and `/api/events` SSE streams
+  immediately when sessions are signed out or passwords change, and reject
+  JSON `null` bodies and invalid YAML before writing compose files. (#377,
+  #378)
+- Capture pre-retag rollback digests only after version writes succeed,
+  preserve tags when unpinning digest-only rollback references, keep the
+  currently running tag selected when opening **Change Version**, clear
+  stale crash-loop markers once healthy, treat clean `exit 0` one-shot
+  Podman init containers as healthy, and push fresh stack status over SSE
+  before clearing `stack-busy`. (#387, #389, #391, #392)
+- Re-sync reverse-proxy upstream targets across port and network changes
+  and AppJail addresses, hold the install lock across `applyNameEnv`,
+  prune unused external compose networks when moving back to `bridge`,
+  install CNI `pf` rules cleanly, recreate changed AppJail services on
+  **Apply**, disambiguate shared AppJail bridges, and adopt raw AppJail
+  jails cleanly. (#380, #381, #382, #383)
+- Fix Linux `nfs://` and guest `smb://` remote volume mounts, add an
+  optional SELinux `virt_use_samba` check and one-click fix, label
+  `FolderSet` paths and newly provisioned install directories for SELinux,
+  prune orphaned compose `volumes:` entries on unmount, and guard stopped
+  stack deletes while operations run. (#385, #386, #389)
 - Pin addresses and register install names as soon as the stay-up check
   starts (refreshing **Open** immediately via SSE), wait for a newly
   installed names provider to answer before showing **Finish setup**, and
   add the missing history icon on Setup's restore points step. (#369,
   #371, #372)
 - Validate ZFS dataset names and snapshot notes strictly and redact secret
-  values before storing History messages and failed log excerpts. (#352,
-  #364)
+  values and empty-user URL tokens across History, failure banners,
+  notices, and rollback records. (#352, #364, #379)
 - Allow deleting corrupt stacks cleanly, validate network names and NAT
   bridge creation and edit specs server-side, gate hidden IPv6 and DHCP
   range fields on private bridges, and pool the Podman socket HTTP client
@@ -135,10 +174,10 @@ history, and two-way Podman netavark switching on FreeBSD.
   restart counts in **If unhealthy**, and refresh stack status promptly
   when a busy lock clears. (#299, #305, #307, #313, #314, #317, #320, #325,
   #329, #354)
-- Expanded automated Playwright UI test coverage for System tabs, ZFS
-  dataset migration, restore points, kept-data reinstalls, failure notices,
-  log excerpts, jobs banner, and network editing. (#308, #318, #319, #324,
-  #356, #357, #361)
+- Expanded automated Playwright UI and Go e2e test coverage for System
+  tabs, ZFS dataset migration, restore points, kept-data reinstalls,
+  failure notices, log excerpts, jobs banner, and network editing. (#308,
+  #318, #319, #324, #356, #357, #361, #391)
 
 ## 0.4.5 — 2026-11-22
 
