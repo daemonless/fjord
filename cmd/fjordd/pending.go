@@ -272,6 +272,23 @@ func (s *server) settleOutcome(name, action string, note *histNote, failed bool,
 				if st.ClearFailureNotice(stack.NoticeAutoUpdateNoSnapshot) != nil {
 					changed = true
 				}
+				if (note == nil || note.action == history.Update) && len(st.AutoHold) > 0 {
+					if note == nil || len(note.services) == 0 {
+						st.AutoHold = nil
+						changed = true
+					} else {
+						for _, svc := range note.services {
+							if _, ok := st.AutoHold[svc]; ok {
+								delete(st.AutoHold, svc)
+								changed = true
+							}
+						}
+					}
+					if st.AutoRollback != nil && len(st.AutoHold) == 0 {
+						st.AutoRollback = nil
+						changed = true
+					}
+				}
 			}
 		}
 		if !changed {

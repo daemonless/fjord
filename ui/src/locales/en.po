@@ -1213,6 +1213,7 @@ msgstr "Checking…"
 
 #: src/HistoryList.svelte
 #: src/StackDetail.svelte
+#: src/StackDetail.svelte
 msgid "Check again"
 msgstr "Check again"
 
@@ -7247,3 +7248,23 @@ msgstr "Health check failed {0} times in a row, since {1}"
 #: src/StackDetail.svelte
 msgid "Health check failed at {0}"
 msgstr "Health check failed at {0}"
+
+#: src/ChangeVersionModal.svelte
+msgid "Newer version available: <0/>"
+msgstr "Newer version available: <0/>"
+
+#: src/ServiceResources.svelte
+msgid "Skipping a held update until a newer release is published. Click to allow it again."
+msgstr "Skipping a held update until a newer release is published. Click to allow it again."
+
+#: src/ServiceResources.svelte
+msgid "<0/>version skipped · allow"
+msgstr "<0/>version skipped · allow"
+
+#: src/StackDetail.svelte
+msgid "<0/> Version skipped"
+msgstr "<0/> Version skipped"
+
+#: src/StackDetail.svelte
+msgid "skipped"
+msgstr "skipped"

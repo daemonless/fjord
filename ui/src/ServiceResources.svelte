@@ -354,6 +354,14 @@
               class="shrink-0 ml-3 inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/30 hover:bg-fjord-warning/25"
               ><Icon name="pin" size={10} />held after a failed update · unpin</button
             >
+          {:else if held[s.name]}
+            <button
+              on:click={() => dispatch('unpin', s.name)}
+              title="Skipping a held update until a newer release is published. Click to allow it again."
+              data-held
+              class="shrink-0 ml-3 inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/30 hover:bg-fjord-warning/25"
+              ><Icon name="pin" size={10} />version skipped · allow</button
+            >
           {:else if pinned[s.name]}
             <button
               on:click={() => dispatch('unpin', s.name)}

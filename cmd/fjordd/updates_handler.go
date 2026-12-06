@@ -306,8 +306,9 @@ func (s *server) refreshFleet() {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			results[st.Name] = updates.Check(ctx, s.backendFor(full), s.updateServices(ctx, full), s.schemeFor)
-			s.markCandidates(results[st.Name])
+			up := updates.Check(ctx, s.backendFor(full), s.updateServices(ctx, full), s.schemeFor)
+			s.markCandidates(up)
+			results[st.Name] = s.applyAutoHold(ctx, full.State, up)
 			cancel()
 		}
 	}

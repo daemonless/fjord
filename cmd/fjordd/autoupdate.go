@@ -484,6 +484,12 @@ func (s *server) planStack(name string, status updates.Status, at time.Time) (au
 		svc, isRunning := running[sv.Service]
 		as := autoService{Name: sv.Service, Policy: p}
 		switch {
+		case sv.State == "held":
+			as.Held = cmp.Or(since, "an earlier night")
+			as.From = cmp.Or(sv.FromVersion, sv.Tag)
+			as.To = cmp.Or(sv.ToVersion, sv.NewTag)
+			in.Services = append(in.Services, as)
+			continue
 		case sv.State == "available" || (sv.State == "upgrade" && sv.NewTag != ""):
 			if sv.State == "upgrade" {
 				as.NewTag = sv.NewTag
@@ -704,8 +710,12 @@ func (s *server) clearAutoHold(name string, services []string) {
 		if st == nil || (len(st.AutoHold) == 0 && st.AutoRollback == nil) {
 			return nil
 		}
-		for _, svc := range services {
-			delete(st.AutoHold, svc)
+		if len(services) == 0 {
+			st.AutoHold = nil
+		} else {
+			for _, svc := range services {
+				delete(st.AutoHold, svc)
+			}
 		}
 		if st.AutoRollback != nil && len(st.AutoHold) == 0 {
 			st.AutoRollback = nil
