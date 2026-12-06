@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -109,20 +110,29 @@ func TestNameEnvHintsFromCompose(t *testing.T) {
 
 type nameEnvInstallBackend struct {
 	engine.Backend
-	recreated *[]string
+	mu        sync.Mutex
+	recreated []string
 }
 
-func (b nameEnvInstallBackend) Capabilities() engine.Capabilities {
+func (b *nameEnvInstallBackend) Capabilities() engine.Capabilities {
 	return engine.Capabilities{PinServices: true, UpdateServices: true}
 }
 
-func (b nameEnvInstallBackend) Status(context.Context, *stack.Stack) (engine.StackStatus, error) {
+func (b *nameEnvInstallBackend) Status(context.Context, *stack.Stack) (engine.StackStatus, error) {
 	return engine.StackStatus{State: "running"}, nil
 }
 
-func (b nameEnvInstallBackend) Recreate(_ context.Context, _ *stack.Stack, svcs []string) (io.ReadCloser, error) {
-	*b.recreated = append(*b.recreated, svcs...)
+func (b *nameEnvInstallBackend) Recreate(_ context.Context, _ *stack.Stack, svcs []string) (io.ReadCloser, error) {
+	b.mu.Lock()
+	b.recreated = append(b.recreated, svcs...)
+	b.mu.Unlock()
 	return io.NopCloser(strings.NewReader(engine.WatchStartPrefix + "sabnzbd stays up for 1m0s\n")), nil
+}
+
+func (b *nameEnvInstallBackend) recreatedServices() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.recreated)
 }
 
 type installTestProxy struct {
@@ -229,10 +239,12 @@ func seedNameEnvStack(t *testing.T, s *server, name, eng, port, director string)
 
 func TestApplyNameEnvWaitsForInstallingLockAndClearsPending(t *testing.T) {
 	s, f := setupLinkedProxyServer(t)
-	var recreated []string
-	s.backends = map[string]engine.Backend{"podman": nameEnvInstallBackend{Backend: engine.Unavailable("podman"), recreated: &recreated}}
+	backend := &nameEnvInstallBackend{Backend: engine.Unavailable("podman")}
+	s.backends = map[string]engine.Backend{"podman": backend}
 	seedNameEnvStack(t, s, "sabnzbd", "podman", "8085", "")
+	f.mu.Lock()
 	f.hosts = []providerHost{{ID: "h1", Name: "sabnzbd", URL: "https://sabnzbd.apps.test/", Ref: nameRef("sabnzbd")}}
+	f.mu.Unlock()
 
 	unlock, ok := lockStackAs("sabnzbd", "installing")
 	if !ok {
@@ -249,18 +261,34 @@ func TestApplyNameEnvWaitsForInstallingLockAndClearsPending(t *testing.T) {
 	if !strings.Contains(after.Env, "HOST_ALLOWLIST=sabnzbd.apps.test") || !strings.Contains(after.Compose, "HOST_ALLOWLIST") {
 		t.Fatalf("missing HOST_ALLOWLIST in env/compose:\n%s\n%s", after.Env, after.Compose)
 	}
-	if !reflect.DeepEqual(recreated, []string{"sabnzbd"}) {
-		t.Fatalf("recreated = %v, want [sabnzbd]", recreated)
+	if got := backend.recreatedServices(); !reflect.DeepEqual(got, []string{"sabnzbd"}) {
+		t.Fatalf("recreated = %v, want [sabnzbd]", got)
 	}
 	if state, _ := s.manager.LoadState("sabnzbd"); state == nil || len(state.PendingServices) != 0 {
 		t.Fatalf("PendingServices = %+v, want empty after recreate", state)
 	}
 }
 
+func TestLockStackForNameEnvWaitsAcrossMidUnlockWindow(t *testing.T) {
+	u, ok := lockStack("sab-mid-unlock")
+	if !ok {
+		t.Fatal("lockStack failed")
+	}
+	go func() { time.Sleep(80 * time.Millisecond); u() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	unlock, got := lockStackForNameEnv(ctx, "sab-mid-unlock")
+	if !got {
+		t.Fatal("expected lockStackForNameEnv to wait across nil-busy unlock window")
+	}
+	unlock()
+}
+
 func TestNameAfterTakesOverInstallWatchAndAppliesNameEnv(t *testing.T) {
 	s, _ := setupLinkedProxyServer(t)
-	var recreated []string
-	s.backends = map[string]engine.Backend{"podman": nameEnvInstallBackend{Backend: engine.Unavailable("podman"), recreated: &recreated}}
+	backend := &nameEnvInstallBackend{Backend: engine.Unavailable("podman")}
+	s.backends = map[string]engine.Backend{"podman": backend}
 	st := seedNameEnvStack(t, s, "sab2", "podman", "8086", "")
 
 	unlock, ok := lockStackAs("sab2", "installing")
@@ -293,18 +321,21 @@ func TestNameAfterTakesOverInstallWatchAndAppliesNameEnv(t *testing.T) {
 		after, _ := s.manager.Get("sab2")
 		state, _ := s.manager.LoadState("sab2")
 		if after != nil && strings.Contains(after.Env, "HOST_ALLOWLIST=sab2.apps.test") &&
-			len(recreated) == 1 && state != nil && len(state.PendingServices) == 0 {
+			reflect.DeepEqual(backend.recreatedServices(), []string{"sabnzbd"}) &&
+			state != nil && len(state.PendingServices) == 0 && loadBusy("sab2") == nil {
 			return
 		}
 	}
-	t.Fatalf("timed out waiting for name_env recreate: recreated=%v", recreated)
+	t.Fatalf("timed out waiting for name_env recreate: recreated=%v", backend.recreatedServices())
 }
 
 func TestApplyNameEnvSkipsNonRecreatorEngineCleanly(t *testing.T) {
 	s, f := setupLinkedProxyServer(t)
 	s.backends = map[string]engine.Backend{"appjail": engine.Unavailable("appjail")}
 	seedNameEnvStack(t, s, "aj-sab", "appjail", "8080", "services:\n  sabnzbd:\n    name: aj_sab\n")
+	f.mu.Lock()
 	f.hosts = []providerHost{{ID: "h1", Name: "aj-sab", URL: "https://aj-sab.apps.test/", Ref: nameRef("aj-sab")}}
+	f.mu.Unlock()
 	if err := s.applyNameEnv(context.Background(), "aj-sab"); err != nil {
 		t.Fatalf("applyNameEnv on appjail: %v", err)
 	}

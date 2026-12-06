@@ -280,8 +280,12 @@ func lockStackForNameEnv(ctx context.Context, stackName string) (func(), bool) {
 		if unlock, ok := lockStackAs(stackName, "up"); ok {
 			return unlock, true
 		}
-		op := loadBusy(stackName)
-		if op == nil || op.action != "installing" {
+		if stopping.Load() {
+			return func() {}, false
+		}
+		// Keep waiting when op is nil too: lockStackAs deletes busyOps before
+		// publishing the post-action snapshot and releasing the mutex.
+		if op := loadBusy(stackName); op != nil && op.action != "installing" {
 			return func() {}, false
 		}
 		t := time.NewTimer(50 * time.Millisecond)
