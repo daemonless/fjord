@@ -196,7 +196,11 @@
     view = next;
     writeStacksView(next);
   }
+  let innerWidth = 1024;
+  $: narrowListRow = innerWidth < 768;
 </script>
+
+<svelte:window bind:innerWidth />
 
 <div class="h-full flex flex-col">
   <div class="flex items-center justify-between mb-4 shrink-0 flex-wrap gap-2">
@@ -625,9 +629,9 @@
                   <span class="sm:hidden w-2 h-2 rounded-full shrink-0 {DOT[statusKey(s.status)]}"></span>
                 {/if}
                 <span class="text-fjord-fg font-semibold text-sm truncate">{s.displayName || s.name}</span>
-                {#if failedAction(s)}
+                {#if narrowListRow && failedAction(s)}
                   <span
-                    class="md:hidden inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 text-fjord-danger bg-fjord-danger/10 border border-fjord-danger/30"
+                    class="inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 text-fjord-danger bg-fjord-danger/10 border border-fjord-danger/30"
                     title={failedAction(s)?.message}><Icon name="alert" size={10} /> {failedAction(s)?.label}</span
                   >
                 {/if}
@@ -656,7 +660,7 @@
                 <span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full text-fjord-accent bg-fjord-accent/10 border border-fjord-accent/30"
                   ><Spinner size={10} /> Updating…</span
                 >
-              {:else if failedAction(s)}
+              {:else if !narrowListRow && failedAction(s)}
                 <span
                   class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full text-fjord-danger bg-fjord-danger/10 border border-fjord-danger/30"
                   title={failedAction(s)?.message}><Icon name="alert" size={11} /> {failedAction(s)?.label}</span
