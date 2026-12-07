@@ -10,6 +10,7 @@
   import { names, openBy, deviceTrust, openUrl, opensByName, canFinishSetup, setupUrl } from './names';
   import TrustMark from './TrustMark.svelte';
   import { serviceLinks } from './serviceLinks';
+  import { directHostStore } from './appUrl';
   import { restartShort, restartTitle, restartWorthShowing, type StackRestart } from './restartPolicy';
   import { changeSentence } from './updateWords';
   import { readStacksView, writeStacksView, type StoreView } from './storeView';
@@ -121,10 +122,11 @@
       // before splitting, or the tag reads back as "-latest}".
       const img = expandVars(firstImage(s.compose || ''), envMap(s.env || ''));
       // A stack of several apps: the rest are named in the "+N" beside the link.
-      const all = serviceLinks(s.compose || '', envMap(s.env || ''), s.services || [], location.hostname);
+      const host = $directHostStore || location.hostname;
+      const all = serviceLinks(s.compose || '', envMap(s.env || ''), s.services || [], host);
       next[s.name] = {
         tag: img ? imgTag(img) : '',
-        link: openUrl(s, $names, $openBy, $deviceTrust),
+        link: openUrl(s, $names, $openBy, $deviceTrust, $directHostStore),
         byName: opensByName(s, $names, $openBy),
         more: all.length > 1 ? all.map((l) => `${l.service}  ${l.url.replace(/^https?:\/\//, '')}`) : [],
       };

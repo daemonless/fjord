@@ -3,7 +3,24 @@
 // the compose, so a DHCP address -- which exists nowhere but at runtime --
 // was invisible to it and every such stack got a host URL that times out.
 
+import { writable } from 'svelte/store';
 import { expandVars } from './expand';
+
+// Reachable host IP reported by /api/about when fjord itself was opened
+// through a reverse proxy on another machine (where location.hostname points
+// to the proxy rather than this host's published ports).
+let activeDirectHost = '';
+export const directHostStore = writable<string>('');
+
+export function setDirectHost(host?: string) {
+  const clean = (host || '').trim();
+  activeDirectHost = clean;
+  directHostStore.set(clean);
+}
+
+export function directHost(): string {
+  return activeDirectHost || (typeof location !== 'undefined' ? location.hostname : '');
+}
 
 export type AppUrlStack = {
   compose?: string;
@@ -51,7 +68,7 @@ export function safeHttpUrl(u: string | undefined | null): string {
   }
 }
 
-export function appUrl(stack: AppUrlStack | null): string {
+export function appUrl(stack: AppUrlStack | null, hostOverride = ''): string {
   if (!stack || noWebUI(stack)) return '';
   const c = stack.compose || '';
   // An address is only somewhere the BROWSER can go when the network puts the
@@ -71,7 +88,7 @@ export function appUrl(stack: AppUrlStack | null): string {
   // Attached but address-less: the network gave it none, so there is no link
   // to offer -- the host would just time out. Say why instead (see noAddress).
   if (!ip && attached) return '';
-  const host = ip || location.hostname;
+  const host = ip || hostOverride.trim() || directHost();
 
   const env: Record<string, string> = {};
   for (const line of (stack.env || '').split('\n')) {

@@ -6,7 +6,7 @@
 // else the address as before.
 
 import { get, writable } from 'svelte/store';
-import { appUrl, noWebUI, safeHttpUrl, type AppUrlStack } from './appUrl';
+import { appUrl, directHost, noWebUI, safeHttpUrl, type AppUrlStack } from './appUrl';
 import { serviceLinks } from './serviceLinks';
 
 export type AppName = { id: string; name: string; url: string; access?: string };
@@ -162,7 +162,7 @@ export function nameTargets(stack: NamedStack | null): NameTarget[] {
     const eq = line.indexOf('=');
     if (eq > 0) env[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
   }
-  const links = serviceLinks(stack.compose || '', env, stack.services || [], location.hostname);
+  const links = serviceLinks(stack.compose || '', env, stack.services || [], directHost());
   if (links.length > 1) return links.map((l) => target(`${stack.name}/${l.service}`, l.service, l.url, l.service));
   const raw = appUrl(stack);
   return raw ? [target(stack.name, stack.displayName || stack.name, raw)] : [];
@@ -181,8 +181,8 @@ export function linkUrl(p: NamesState, key: string, address: string, by: OpenBy,
  *  The provider itself, until its setup is done, opens with its setup
  *  token: every way in from fjord lands verified, none at "paste the
  *  token from the log". */
-export function openUrl(stack: NamedStack | null, p: NamesState, by: OpenBy, trust: DeviceTrust = 'unknown'): string {
-  const raw = appUrl(stack);
+export function openUrl(stack: NamedStack | null, p: NamesState, by: OpenBy, trust: DeviceTrust = 'unknown', hostOverride = ''): string {
+  const raw = appUrl(stack, hostOverride);
   if (!stack || !raw) return raw;
   if (stack.name === p.provider && !p.ready && p.setupToken) return `${raw.replace(/\/$/, '')}/#token=${p.setupToken}`;
   const own = trust === 'no-dns' ? '' : providerUrl(stack, p, by);
@@ -308,7 +308,7 @@ export function skipNames(keys: string[]): void {
 /** A host made by hand already points at this app: at its address, or at
  *  this host on the same port when the app is published here. */
 export function handNamed(t: NameTarget, p: NamesState): boolean {
-  const onHost = (a: string) => a === location.hostname || !!p.hostAddrs?.includes(a);
+  const onHost = (a: string) => a === location.hostname || a === directHost() || !!p.hostAddrs?.includes(a);
   return !!p.handMade?.some((h) => h.port === t.port && (h.address === t.address || (onHost(h.address) && onHost(t.address))));
 }
 
