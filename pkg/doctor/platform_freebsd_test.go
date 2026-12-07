@@ -235,3 +235,17 @@ func TestAppjailPfFixable(t *testing.T) {
 		t.Errorf("second run added %v", again)
 	}
 }
+
+func TestAppjailPfPlannedBeforeAppjailInstalled(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	hasCheck := func(engines ...string) bool {
+		rep := Run(context.Background(), Config{Engines: engines, FjordRoot: t.TempDir()})
+		return slices.ContainsFunc(rep.Checks, func(r Result) bool { return r.ID == "appjail-pf" })
+	}
+	if hasCheck("podman") {
+		t.Fatal("appjail-pf appeared on a podman-only check run")
+	}
+	if !hasCheck("podman", "appjail") {
+		t.Fatal("appjail-pf omitted when appjail was selected before installation")
+	}
+}

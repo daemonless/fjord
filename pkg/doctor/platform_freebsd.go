@@ -185,11 +185,7 @@ func platform(cfg Config) platformInfo {
 		storageLowCheck(cfg.FjordRoot),
 		fjorddOutdatedCheck("service fjordd restart"),
 		hostnameTakenCheck(),
-	}
-	// Only meaningful where appjail exists; a podman-only host has nothing to
-	// check and shouldn't see an amber row for it.
-	if _, err := exec.LookPath("appjail"); err == nil {
-		checks = append(checks, appjailPfCheck())
+		appjailPfCheck(),
 	}
 	if backend == "netavark" {
 		checks = forNetavark(checks, dnsPath)
