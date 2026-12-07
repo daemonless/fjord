@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildSavedFolderSets,
+  initialSetupStorage,
   installStream,
   mergeAppDataLocations,
   outcome,
@@ -175,5 +176,71 @@ describe('setup storage preservation', () => {
       { id: '3', name: 'Backups', folders: ['/tank/backups'] },
       { id: '1', name: 'Movies', folders: ['/tank/movies'], match: 'MOVIE|FILM' },
     ]);
+  });
+
+  it('defaults fresh ZFS hosts to /containers with dataset creation enabled, while preserving configured or non-ZFS defaults', () => {
+    expect(
+      initialSetupStorage({
+        locations: ['/var/db/fjord/containers'],
+        base: '/var/db/fjord/containers',
+        default: '/var/db/fjord/containers',
+        configured: false,
+        defaultHasData: false,
+        hasZfs: true,
+        canCreateDataset: true,
+        suggestedLocation: '/containers',
+        suggestedDataset: 'zroot/containers',
+        suggestedExists: false,
+      }),
+    ).toEqual({
+      appData: '/containers',
+      appDataDefault: '/containers',
+      existingLocations: ['/var/db/fjord/containers'],
+      createDataset: true,
+    });
+
+    // When /containers already exists as a ZFS dataset, prefill /containers without re-creating.
+    expect(
+      initialSetupStorage({
+        locations: ['/var/db/fjord/containers'],
+        default: '/var/db/fjord/containers',
+        configured: false,
+        defaultHasData: false,
+        hasZfs: true,
+        canCreateDataset: true,
+        suggestedLocation: '/containers',
+        suggestedDataset: 'zroot/containers',
+        suggestedExists: true,
+      }).createDataset,
+    ).toBe(false);
+
+    // Configured hosts keep their chosen path on re-run.
+    expect(
+      initialSetupStorage({
+        locations: ['/tank/apps'],
+        default: '/var/db/fjord/containers',
+        configured: true,
+        defaultHasData: false,
+        hasZfs: true,
+        canCreateDataset: true,
+        suggestedLocation: '/containers',
+      }).appData,
+    ).toBe('/tank/apps');
+
+    // Non-ZFS hosts keep /var/db/fjord/containers.
+    expect(
+      initialSetupStorage({
+        locations: ['/var/db/fjord/containers'],
+        default: '/var/db/fjord/containers',
+        configured: false,
+        hasZfs: false,
+        canCreateDataset: false,
+      }),
+    ).toEqual({
+      appData: '/var/db/fjord/containers',
+      appDataDefault: '/var/db/fjord/containers',
+      existingLocations: ['/var/db/fjord/containers'],
+      createDataset: false,
+    });
   });
 });

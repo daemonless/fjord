@@ -132,6 +132,35 @@ export function outcome(all: string): string | null {
 export type SetupFolderSet = { id?: string; name: string; folders: string[]; match?: string };
 export type SetupPreset = { name: string; match: string };
 
+export type StorageSettingsPayload = {
+  locations?: string[];
+  base?: string;
+  default?: string;
+  configured?: boolean;
+  defaultHasData?: boolean;
+  hasZfs?: boolean;
+  canCreateDataset?: boolean;
+  suggestedLocation?: string;
+  suggestedDataset?: string;
+  suggestedExists?: boolean;
+};
+
+export function initialSetupStorage(d: StorageSettingsPayload): {
+  appData: string;
+  appDataDefault: string;
+  existingLocations: string[];
+  createDataset: boolean;
+} {
+  const existingLocations = Array.isArray(d.locations) ? d.locations : d.base ? [d.base] : [];
+  const useSuggestedZfs = Boolean(
+    !d.configured && !d.defaultHasData && d.canCreateDataset && d.suggestedLocation,
+  );
+  const appData = useSuggestedZfs ? d.suggestedLocation! : existingLocations[0] || d.base || '';
+  const appDataDefault = useSuggestedZfs ? d.suggestedLocation! : d.default || '';
+  const createDataset = Boolean(useSuggestedZfs && !d.suggestedExists);
+  return { appData, appDataDefault, existingLocations, createDataset };
+}
+
 export function mergeAppDataLocations(primary: string, existing: string[] = []): string[] {
   const loc = (primary || '').trim();
   const rest = (existing || [])

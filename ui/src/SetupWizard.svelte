@@ -14,6 +14,7 @@
   import Switch from './Switch.svelte';
   import {
     buildSavedFolderSets,
+    initialSetupStorage,
     mergeAppDataLocations,
     splitFolderSetsForSetup,
     type SetupFolderSet as FolderSet,
@@ -73,9 +74,23 @@
   }
 
   // ---- 2. storage + homelab ----
+  type StoragePreviewInfo = {
+    path: string;
+    dataset?: string;
+    isDataset: boolean;
+    creatable?: boolean;
+    targetDataset?: string;
+    reason?: string;
+  };
   let appData = '';
   let existingLocations: string[] = [];
   let appDataDefault = '';
+  let storageHasZfs = false;
+  let canCreateDataset = false;
+  let createZfsDataset = false;
+  let previewLocation: StoragePreviewInfo | null = null;
+  let previewTimer: ReturnType<typeof setTimeout> | null = null;
+  let previewSeq = 0;
   let pickDir = false;
   let homelab = true;
   let savingStorage = false;
@@ -98,14 +113,42 @@
   };
   const presetIcon = (name: string) => PRESET_ICON[name.trim().toLowerCase()] || 'folder';
 
+  async function loadStoragePreview(target: string) {
+    const clean = (target || '').trim() || appDataDefault;
+    if (!storageHasZfs || !clean) {
+      previewLocation = null;
+      return;
+    }
+    const seq = ++previewSeq;
+    try {
+      const r = await fetch(`/api/settings/storage/datasets?preview=${encodeURIComponent(clean)}`);
+      if (!r.ok || seq !== previewSeq) return;
+      const d = await r.json();
+      previewLocation = d.preview || null;
+    } catch {}
+  }
+
+  $: if (storageHasZfs) {
+    const target = (appData || '').trim() || appDataDefault;
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => loadStoragePreview(target), 120);
+  }
+
   async function loadStorage() {
     try {
       const r = await fetch('/api/settings/storage');
       if (r.ok) {
         const d = await r.json();
-        existingLocations = Array.isArray(d.locations) ? d.locations : d.base ? [d.base] : [];
-        appData = existingLocations[0] || d.base || '';
-        appDataDefault = d.default || '';
+        const init = initialSetupStorage(d);
+        existingLocations = init.existingLocations;
+        appData = init.appData;
+        appDataDefault = init.appDataDefault;
+        storageHasZfs = !!d.hasZfs;
+        canCreateDataset = !!d.canCreateDataset;
+        createZfsDataset = init.createDataset;
+        if (storageHasZfs) {
+          await loadStoragePreview(appData || appDataDefault);
+        }
       }
       const p = await fetch('/api/plugins');
       if (p.ok) {
@@ -149,11 +192,15 @@
   async function saveStorage(): Promise<boolean> {
     savingStorage = true;
     try {
-      const locations = mergeAppDataLocations(appData, existingLocations);
+      const effectivePrimary = (appData || '').trim() || appDataDefault;
+      const locations = mergeAppDataLocations(effectivePrimary, existingLocations);
+      const shouldCreateDataset = Boolean(
+        canCreateDataset && createZfsDataset && (!previewLocation || previewLocation.creatable),
+      );
       const r = await fetch('/api/settings/storage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ locations }),
+        body: JSON.stringify({ locations, createDataset: shouldCreateDataset }),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
       existingLocations = locations;
@@ -415,11 +462,33 @@
             placeholder={appDataDefault}
             class="flex-1 min-w-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body font-mono text-sm focus:outline-none focus:border-fjord-accent"
           />
+          {#if storageHasZfs && previewLocation}
+            {@const zfsActive = previewLocation.isDataset || (canCreateDataset && previewLocation.creatable && createZfsDataset)}
+            <span class="shrink-0 text-[10px] font-medium rounded px-1.5 py-0.5 border {zfsActive ? 'border-fjord-success/40 bg-fjord-success/10 text-fjord-success' : 'border-fjord-border text-fjord-fg-dim'}">
+              {zfsActive ? 'ZFS dataset' : 'Plain folder'}
+            </span>
+          {/if}
           {#if hostMode}
             <button on:click={() => (pickDir = true)} class="px-3 py-2 rounded-md text-sm font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white transition-colors">Browse…</button>
           {/if}
         </div>
-        <p class="text-xs text-fjord-fg-dim mb-6">Leave it empty to use <span class="font-mono">{appDataDefault}</span>.</p>
+        {#if canCreateDataset && previewLocation?.creatable && previewLocation.targetDataset}
+          <div class="mt-2 mb-5 flex items-center justify-between gap-3 rounded-lg border border-fjord-border bg-fjord-inset/60 px-3.5 py-2.5">
+            <div class="min-w-0">
+              <div class="text-sm font-medium text-fjord-fg">Create ZFS dataset</div>
+              <div class="text-xs text-fjord-fg-dim">
+                Creates <span class="font-mono">{previewLocation.targetDataset}</span> so each app gets its own restore points.
+              </div>
+            </div>
+            <Switch bind:checked={createZfsDataset} label="Create ZFS dataset" />
+          </div>
+        {:else if storageHasZfs && previewLocation?.isDataset && previewLocation.dataset}
+          <p class="text-xs text-fjord-fg-dim mb-6">
+            Backed by <span class="font-mono">{previewLocation.dataset}</span>. Each app gets its own dataset and restore points.
+          </p>
+        {:else}
+          <p class="text-xs text-fjord-fg-dim mb-6">Leave it empty to use <span class="font-mono">{appDataDefault}</span>.</p>
+        {/if}
 
         <div class="border border-fjord-border px-4 py-3 flex items-center gap-3 {homelab && presets.length ? 'rounded-t-xl' : 'rounded-xl'}">
           <div class="min-w-0 flex-1">
