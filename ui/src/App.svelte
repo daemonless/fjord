@@ -29,6 +29,7 @@
   import { startError } from './adopt';
   import { currentTheme, setTheme, watchSystem, type Theme } from './theme';
   import { currentTimezone, setEffectiveTimezone } from './timezone';
+  import { setDirectHost } from './appUrl';
   import {
     BUSY_LABEL,
     listSnapshot,
@@ -727,6 +728,7 @@
         daemonVersion = a?.version ?? '';
         hostOS = a?.os ?? '';
         if (a?.timezone) setEffectiveTimezone(a.timezone);
+        setDirectHost(a?.directHost ?? '');
       })
       .catch(() => {});
     loadAppIcons();

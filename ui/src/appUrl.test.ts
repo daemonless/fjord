@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { openHow, appUrl, safeHttpUrl } from './appUrl';
+import { openHow, appUrl, safeHttpUrl, setDirectHost } from './appUrl';
 
 describe('appUrl', () => {
   // On its own LAN address a service publishes nothing, so the port comes from
@@ -54,6 +54,18 @@ describe('appUrl', () => {
     vi.stubGlobal('location', { hostname: 'netlab' });
     expect(appUrl({ compose, state: { origin: { type: 'catalog' } } })).toBe('http://netlab:8181');
     vi.unstubAllGlobals();
+  });
+
+  it('uses directHost instead of off-host proxy location.hostname for published ports', () => {
+    const compose = 'services:\n  zot:\n    ports:\n      - "5000:5000"\n\nx-fjord:\n  web_port: "5000"\n';
+    vi.stubGlobal('location', { hostname: 'fjord-fresh.testbench.example' });
+    setDirectHost('192.168.86.222');
+    try {
+      expect(appUrl({ compose, state: { origin: { type: 'catalog' } } })).toBe('http://192.168.86.222:5000');
+    } finally {
+      setDirectHost('');
+      vi.unstubAllGlobals();
+    }
   });
 });
 

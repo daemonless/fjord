@@ -25,7 +25,7 @@
   import EngineMark from './EngineMark.svelte';
   import { imageIcons, serviceIcon } from './appIcons';
   import { toast } from './toast';
-  import { openHow, noWebUI } from './appUrl';
+  import { directHostStore, openHow, noWebUI } from './appUrl';
   import { busyStep } from './busyStep';
   import { changeSentence } from './updateWords';
   import { parseEnv, missingVars, unusedVars, setEnvVar, isSecret, usedVars } from './composeVars';
@@ -230,7 +230,7 @@
   // Derive a clickable URL for a webapp stack: its own IP when it has one,
   // else the host you're browsing fjord on, plus its primary published web
   // port. Empty when the stack publishes nothing web-ish.
-  $: openUrl = nameOrAddress(stack, $names, $openBy, $deviceTrust);
+  $: openUrl = nameOrAddress(stack, $names, $openBy, $deviceTrust, $directHostStore);
   // Beside Open, for an app on its own address: why the port is the app's and
   // not the compose's web_port. Not when Open goes by name.
   $: openHowNote = openByName ? '' : openHow(stack);
@@ -239,7 +239,7 @@
   // one, the menu beside it the rest.
   // Each by its name when it has one and this browser opens by name.
   $: links = stack
-    ? serviceLinks(stack.compose ?? '', parseEnv(stack.env ?? ''), stack.services ?? [], location.hostname).map(
+    ? serviceLinks(stack.compose ?? '', parseEnv(stack.env ?? ''), stack.services ?? [], $directHostStore || location.hostname).map(
         (l) => ({ ...l, url: linkUrl($names, `${stack.name}/${l.service}`, l.url, $openBy, $deviceTrust) }),
       )
     : [];

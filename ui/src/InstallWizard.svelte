@@ -2,6 +2,7 @@
   import { setFor } from './folderMatch';
   import { detectHostCapabilities } from './capabilities';
   import { insidePort, ownAddress } from './ownPort';
+  import { directHostStore } from './appUrl';
   import { publicUrlProblem, suggestedPublicUrl } from './publicUrl';
   import { onMount, createEventDispatcher, tick } from 'svelte';
   import { variantChoices, flatChoices } from './variants';
@@ -797,17 +798,17 @@
   $: webIP = perService
     ? (Object.entries(planEdits).find(([svc]) => netPlan[svc] === PLAN_DEFAULT)?.[1] ?? planEdits[svcNames[0]] ?? [])[0]?.ip ?? ''
     : netIP;
-  $: fillPublicUrls(variables, formData, webPortHint, webHttps, webOwnAddress, webIP, namedUrl);
+  $: fillPublicUrls(variables, formData, webPortHint, webHttps, webOwnAddress, webIP, namedUrl, $directHostStore);
   // Only a value this put there is replaced: anything else was typed.
   let suggestedUrl: Record<string, string> = {};
-  function fillPublicUrls(vars: any[], values: Record<string, string>, port: string, https: boolean, own: boolean, ip: string, named: string) {
+  function fillPublicUrls(vars: any[], values: Record<string, string>, port: string, https: boolean, own: boolean, ip: string, named: string, hostOverride = '') {
     let changed = false;
     for (const v of vars) {
       if (v.type !== 'public_url' || touched.has(v.name)) continue;
       if ((values[v.name] ?? '') !== (suggestedUrl[v.name] ?? v.default ?? '')) continue;
       const portVar = port.match(/^\$\{([A-Za-z_][A-Za-z0-9_]*)/)?.[1] ?? '';
       const url = suggestedPublicUrl({
-        webPort: port, https, values, host: location.hostname, ownAddress: own, ownIP: ip,
+        webPort: port, https, values, host: hostOverride || location.hostname, ownAddress: own, ownIP: ip,
         insidePort: portVar ? insidePort(manifestText, portVar) : '',
         named, needsDomain: needsDomain(v),
       });
