@@ -382,6 +382,9 @@
     path: string;
     dataset?: string;
     isDataset: boolean;
+    creatable?: boolean;
+    targetDataset?: string;
+    reason?: string;
     zfsCreateHint?: string;
   }
   interface StorageStackInfo {
@@ -408,12 +411,16 @@
   }
   interface StorageDatasetsData {
     hasZfs: boolean;
+    canCreateDataset?: boolean;
+    suggestedLocation?: string;
+    suggestedDataset?: string;
     zfsCreateHint?: string;
     locations: StorageLocationInfo[];
     stacks: StorageStackInfo[];
     migrateAll?: MigrateAllStatus;
   }
   let storageDatasets: StorageDatasetsData | null = null;
+  let creatingStorageDataset = '';
   let migratingStack = '';
   let confirmMigrateStack: StorageStackInfo | null = null;
   let migrateKeepOld = true;
@@ -615,6 +622,26 @@
       toast(e.message || 'Save failed', { kind: 'error' });
     } finally {
       savingStorage = false;
+    }
+  }
+
+  async function createStorageDataset(path: string, makeDefault = true) {
+    if (creatingStorageDataset) return;
+    creatingStorageDataset = path;
+    try {
+      const r = await fetch('/api/settings/storage/datasets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path, makeDefault }),
+      });
+      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const d = await r.json();
+      await Promise.all([loadStorage(), loadRestorePointSettings()]);
+      toast(`Created ZFS dataset ${d.dataset || path}`, { kind: 'success' });
+    } catch (e: any) {
+      toast(e.message || 'Could not create ZFS dataset', { kind: 'error' });
+    } finally {
+      creatingStorageDataset = '';
     }
   }
 
@@ -1184,6 +1211,15 @@
                 <span class="shrink-0 text-[10px] font-medium rounded px-1.5 py-0.5 border {locInfo.isDataset ? 'border-fjord-success/40 bg-fjord-success/10 text-fjord-success' : 'border-fjord-border text-fjord-fg-dim'}">
                   {locInfo.isDataset ? 'ZFS dataset' : 'Plain folder'}
                 </span>
+                {#if storageDatasets.canCreateDataset && !locInfo.isDataset && locInfo.creatable && locInfo.targetDataset}
+                  <button
+                    type="button"
+                    disabled={!!creatingStorageDataset}
+                    on:click={() => createStorageDataset(locInfo.path, i === 0)}
+                    title={`Create ${locInfo.targetDataset}`}
+                    class="shrink-0 px-2 py-1.5 rounded-md text-xs font-medium border border-fjord-accent/40 bg-fjord-accent/10 text-fjord-accent hover:bg-fjord-accent hover:text-white transition-colors disabled:opacity-50"
+                  >{creatingStorageDataset === locInfo.path ? 'Creating…' : 'Create dataset'}</button>
+                {/if}
               {/if}
               <button on:click={() => (pickAppData = i)} title="Browse" class="shrink-0 px-2 py-1.5 rounded-md text-xs bg-fjord-inset border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg">Browse…</button>
               {#if appData.length > 1}
@@ -1203,6 +1239,22 @@
             >{savingStorage ? 'Saving…' : 'Save'}</button
           >
         </div>
+        {#if storageDatasets?.hasZfs && storageDatasets.canCreateDataset && storageDatasets.suggestedLocation && !storageDatasets.locations.some((l) => l.isDataset) && !storageDatasets.locations.some((l) => l.creatable)}
+          <div class="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3.5 py-2.5">
+            <p class="max-w-prose text-xs text-fjord-fg-body">
+              Sits on the OS root dataset, so apps stored here cannot save ZFS restore points.
+              {#if storageDatasets.suggestedDataset}
+                Create <span class="font-mono">{storageDatasets.suggestedDataset}</span> at <span class="font-mono">{storageDatasets.suggestedLocation}</span> so new apps get their own dataset automatically.
+              {/if}
+            </p>
+            <button
+              type="button"
+              disabled={!!creatingStorageDataset}
+              on:click={() => createStorageDataset(storageDatasets?.suggestedLocation || '/containers', true)}
+              class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
+            >{creatingStorageDataset ? 'Creating…' : `Use ${storageDatasets.suggestedLocation} dataset`}</button>
+          </div>
+        {/if}
         <p class="text-xs text-fjord-fg-dim mt-1.5">
           Each app gets its own folder in the location chosen at install, like
           <span class="font-mono text-fjord-fg-muted">{(appData[0] || '').trim().replace(/\/+$/, '') || '…'}/radarr</span>.
@@ -1850,29 +1902,43 @@
                 {#if datasetsExpanded}
                   <div class="bg-fjord-inset border-t border-fjord-border px-4 py-3 space-y-3">
                     {#if needsZfsDatasetLoc}
-                      <div class="rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3 py-2.5 text-xs text-fjord-fg-body space-y-1.5">
+                      <div class="rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3 py-2.5 text-xs text-fjord-fg-body space-y-2">
                         <div>
                           <span class="font-mono">{nonDatasetLocs.map((l) => l.path).join(', ')}</span> sits on the OS root dataset. fjord only snapshots dedicated app datasets so a restore never touches the OS.
                         </div>
-                        <ol class="list-decimal list-inside space-y-1 text-fjord-fg-muted">
-                          <li>
-                            <span>Create a dedicated ZFS dataset on the host:</span>
-                            <span class="mt-1 flex flex-wrap items-center gap-2">
-                              <code class="rounded border border-fjord-border bg-fjord-bg px-2 py-0.5 font-mono text-fjord-fg">{storageDatasets.zfsCreateHint}</code>
-                              <button
-                                type="button"
-                                class="text-fjord-accent hover:underline"
-                                on:click={() => {
-                                  if (navigator.clipboard) navigator.clipboard.writeText(storageDatasets?.zfsCreateHint || '').catch(() => {});
-                                  toast('Command copied', { kind: 'success' });
-                                }}
-                              >Copy</button>
+                        {#if storageDatasets.canCreateDataset && storageDatasets.suggestedLocation}
+                          <div class="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                            <span class="text-fjord-fg-muted">
+                              Creates <span class="font-mono">{storageDatasets.suggestedDataset || storageDatasets.suggestedLocation}</span> and makes <span class="font-mono">{storageDatasets.suggestedLocation}</span> the default App data location.
                             </span>
-                          </li>
-                          <li>
-                            Add <span class="font-mono">{zfsHintMountpoint(storageDatasets.zfsCreateHint)}</span> in <button type="button" class="text-fjord-accent hover:underline" on:click={() => selectTab('storage')}>Settings → Storage</button> and move it to the top so new apps get their own dataset automatically.
-                          </li>
-                        </ol>
+                            <button
+                              type="button"
+                              disabled={!!creatingStorageDataset}
+                              on:click={() => createStorageDataset(storageDatasets?.suggestedLocation || '/containers', true)}
+                              class="shrink-0 rounded-lg bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
+                            >{creatingStorageDataset ? 'Creating…' : `Use ${storageDatasets.suggestedLocation} dataset`}</button>
+                          </div>
+                        {:else}
+                          <ol class="list-decimal list-inside space-y-1 text-fjord-fg-muted">
+                            <li>
+                              <span>Create a dedicated ZFS dataset on the host:</span>
+                              <span class="mt-1 flex flex-wrap items-center gap-2">
+                                <code class="rounded border border-fjord-border bg-fjord-bg px-2 py-0.5 font-mono text-fjord-fg">{storageDatasets.zfsCreateHint}</code>
+                                <button
+                                  type="button"
+                                  class="text-fjord-accent hover:underline"
+                                  on:click={() => {
+                                    if (navigator.clipboard) navigator.clipboard.writeText(storageDatasets?.zfsCreateHint || '').catch(() => {});
+                                    toast('Command copied', { kind: 'success' });
+                                  }}
+                                >Copy</button>
+                              </span>
+                            </li>
+                            <li>
+                              Add <span class="font-mono">{zfsHintMountpoint(storageDatasets.zfsCreateHint)}</span> in <button type="button" class="text-fjord-accent hover:underline" on:click={() => selectTab('storage')}>Settings → Storage</button> and move it to the top so new apps get their own dataset automatically.
+                            </li>
+                          </ol>
+                        {/if}
                       </div>
                     {:else if nonDatasetLocs.length > 0 && datasetLocs.length > 0}
                       <div class="rounded-lg border border-fjord-border bg-fjord-card px-3 py-2 text-xs text-fjord-fg-muted">

@@ -75,6 +75,9 @@
     eligible: boolean;
     reason?: string;
     hasZfs: boolean;
+    canCreateDataset?: boolean;
+    suggestedLocation?: string;
+    suggestedDataset?: string;
     sourceDir?: string;
     targetLocation?: string;
     targetDir?: string;
@@ -101,6 +104,7 @@
   let expandedExcerpts: Record<string, boolean> = {};
   let openMenuFor = '';
   let busy = false;
+  let creatingZfsLoc = false;
   let actionError = '';
   let statusNote = '';
 
@@ -202,6 +206,27 @@
       failedToLoad = true;
     }
     loading = false;
+  }
+
+  async function createZfsAppDataLocation(path: string) {
+    if (creatingZfsLoc) return;
+    creatingZfsLoc = true;
+    actionError = '';
+    try {
+      const r = await fetch('/api/settings/storage/datasets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path, makeDefault: true }),
+      });
+      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const d = await r.json();
+      toast(`Created ZFS dataset ${d.dataset || path}`, { kind: 'success' });
+      await load(stack, reload + 1);
+    } catch (err: any) {
+      actionError = err?.message || 'Could not create ZFS dataset';
+    } finally {
+      creatingZfsLoc = false;
+    }
   }
 
   $: load(stack, reload);
@@ -558,6 +583,18 @@
                 <p class="text-xs text-fjord-fg-muted">
                   This host already has a ZFS App data location (<span class="font-mono">{zfsLocations[0]}</span>). New apps installed there get restore points automatically.
                 </p>
+              {:else if migratePlan.canCreateDataset && migratePlan.suggestedLocation}
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-fjord-fg-muted">
+                  <span>
+                    Create <span class="font-mono">{migratePlan.suggestedDataset || migratePlan.suggestedLocation}</span> and set <span class="font-mono">{migratePlan.suggestedLocation}</span> as the default App data location, then move <strong>{stack}</strong> with zero data loss.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={creatingZfsLoc || busy}
+                    class="shrink-0 rounded-md bg-fjord-accent px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                    on:click={() => createZfsAppDataLocation(migratePlan?.suggestedLocation || '/containers')}
+                  >{creatingZfsLoc ? 'Creating…' : `Use ${migratePlan.suggestedLocation} dataset`}</button>
+                </div>
               {:else}
                 <ol class="list-decimal list-inside space-y-1.5 text-xs text-fjord-fg-muted pt-0.5">
                   <li>

@@ -24,25 +24,31 @@ import (
 )
 
 type migratePreview struct {
-	Eligible       bool   `json:"eligible"`
-	Reason         string `json:"reason,omitempty"`
-	HasZFS         bool   `json:"hasZfs"`
-	SourceDir      string `json:"sourceDir,omitempty"`
-	TargetLocation string `json:"targetLocation,omitempty"`
-	TargetDir      string `json:"targetDir,omitempty"`
-	TargetDataset  string `json:"targetDataset,omitempty"`
-	CrossLocation  bool   `json:"crossLocation,omitempty"`
-	SizeBytes      int64  `json:"sizeBytes"`
-	NeededBytes    int64  `json:"neededBytes"`
-	FreeBytes      int64  `json:"freeBytes"`
-	EstSeconds     int    `json:"estSeconds"`
-	ZFSCreateHint  string `json:"zfsCreateHint,omitempty"`
+	Eligible          bool   `json:"eligible"`
+	Reason            string `json:"reason,omitempty"`
+	HasZFS            bool   `json:"hasZfs"`
+	CanCreateDataset  bool   `json:"canCreateDataset,omitempty"`
+	SuggestedLocation string `json:"suggestedLocation,omitempty"`
+	SuggestedDataset  string `json:"suggestedDataset,omitempty"`
+	SourceDir         string `json:"sourceDir,omitempty"`
+	TargetLocation    string `json:"targetLocation,omitempty"`
+	TargetDir         string `json:"targetDir,omitempty"`
+	TargetDataset     string `json:"targetDataset,omitempty"`
+	CrossLocation     bool   `json:"crossLocation,omitempty"`
+	SizeBytes         int64  `json:"sizeBytes"`
+	NeededBytes       int64  `json:"neededBytes"`
+	FreeBytes         int64  `json:"freeBytes"`
+	EstSeconds        int    `json:"estSeconds"`
+	ZFSCreateHint     string `json:"zfsCreateHint,omitempty"`
 }
 
 type storageLocationInfo struct {
 	Path          string `json:"path"`
 	Dataset       string `json:"dataset,omitempty"`
 	IsDataset     bool   `json:"isDataset"`
+	Creatable     bool   `json:"creatable,omitempty"`
+	TargetDataset string `json:"targetDataset,omitempty"`
+	Reason        string `json:"reason,omitempty"`
 	ZFSCreateHint string `json:"zfsCreateHint,omitempty"`
 }
 
@@ -163,11 +169,15 @@ func (m *migrateAllTracker) cancel() bool {
 }
 
 type storageDatasetsResponse struct {
-	HasZFS        bool                  `json:"hasZfs"`
-	ZFSCreateHint string                `json:"zfsCreateHint,omitempty"`
-	Locations     []storageLocationInfo `json:"locations"`
-	Stacks        []storageStackInfo    `json:"stacks"`
-	MigrateAll    *migrateAllStatus     `json:"migrateAll,omitempty"`
+	HasZFS            bool                  `json:"hasZfs"`
+	CanCreateDataset  bool                  `json:"canCreateDataset"`
+	SuggestedLocation string                `json:"suggestedLocation,omitempty"`
+	SuggestedDataset  string                `json:"suggestedDataset,omitempty"`
+	ZFSCreateHint     string                `json:"zfsCreateHint,omitempty"`
+	Locations         []storageLocationInfo `json:"locations"`
+	Preview           *storageLocationInfo  `json:"preview,omitempty"`
+	Stacks            []storageStackInfo    `json:"stacks"`
+	MigrateAll        *migrateAllStatus     `json:"migrateAll,omitempty"`
 }
 
 func zfsCreateHintForHost(ctx context.Context) string {
@@ -175,7 +185,7 @@ func zfsCreateHintForHost(ctx context.Context) string {
 	if pool == "" {
 		pool = "zroot"
 	}
-	return fmt.Sprintf("zfs create -o mountpoint=/apps %s/apps", pool)
+	return fmt.Sprintf("zfs create -o mountpoint=%s %s/containers", defaultZFSSuggestedPath, pool)
 }
 
 // ownDataDirs returns app-data directories named after st.Name that st binds
@@ -336,6 +346,13 @@ func (s *server) planMigrateDataset(ctx context.Context, st *stack.Stack) migrat
 		candLoc, candDS, hasCand := s.firstDatasetLocation(ctx)
 		if !hasCand {
 			p.ZFSCreateHint = zfsCreateHintForHost(ctx)
+			if !storageJailedFn() {
+				if sugLoc, sugDS, _ := s.suggestedZFSLocation(ctx); sugLoc != "" {
+					p.CanCreateDataset = true
+					p.SuggestedLocation = sugLoc
+					p.SuggestedDataset = sugDS
+				}
+			}
 			p.Reason = loc + " sits on the OS root filesystem instead of its own ZFS dataset"
 			return p
 		}
@@ -983,7 +1000,134 @@ func (s *server) handleMigrateAllCancel(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *server) inspectStorageLocation(ctx context.Context, loc string, hasZFS, canCreate bool, hint string) storageLocationInfo {
+	loc = strings.TrimSpace(loc)
+	if loc != "/" {
+		loc = strings.TrimRight(loc, "/")
+	}
+	info := storageLocationInfo{Path: loc}
+	if !hasZFS || loc == "" {
+		return info
+	}
+	if !filepath.IsAbs(loc) {
+		info.Reason = "App data locations must be absolute paths"
+		info.ZFSCreateHint = hint
+		return info
+	}
+	loc = filepath.Clean(loc)
+	info.Path = loc
+	if why := s.unsafeDataLocation(loc); why != "" {
+		info.Reason = why
+		info.ZFSCreateHint = hint
+		return info
+	}
+	if ds, ok := dataset.At(ctx, loc); ok && loc != "/" && !dataset.IsBootEnv(ds) {
+		info.Dataset = ds
+		info.IsDataset = true
+		return info
+	}
+	plan := planLocationDatasetFn(ctx, loc)
+	if plan.AlreadyDataset {
+		info.Dataset = plan.Dataset
+		info.IsDataset = true
+		return info
+	}
+	info.ZFSCreateHint = hint
+	if canCreate && plan.Creatable {
+		info.Creatable = true
+		info.TargetDataset = plan.Dataset
+	} else if plan.Reason != "" {
+		info.Reason = plan.Reason
+	}
+	return info
+}
+
+func (s *server) createAndSaveStorageDataset(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path        string `json:"path"`
+		MakeDefault *bool  `json:"makeDefault"`
+	}
+	if err := decodeNonNullJSON(r.Body, &req); err != nil {
+		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	if storageJailedFn() {
+		http.Error(w, "cannot create a ZFS dataset from inside a container or jail", http.StatusBadRequest)
+		return
+	}
+	loc := strings.TrimSpace(req.Path)
+	if loc == "" {
+		loc = defaultZFSSuggestedPath
+	}
+	if loc != "/" {
+		loc = strings.TrimRight(loc, "/")
+	}
+	if !filepath.IsAbs(loc) {
+		http.Error(w, "App data locations must be absolute paths: "+loc, http.StatusBadRequest)
+		return
+	}
+	loc = filepath.Clean(loc)
+	if why := s.unsafeDataLocation(loc); why != "" {
+		http.Error(w, "not an App data location: "+why+". Pick a folder of its own, like /containers", http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	ds, err := createLocationDatasetFn(ctx, loc)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	makeDefault := req.MakeDefault == nil || *req.MakeDefault
+	defPath := filepath.Clean(filepath.Join(s.fjordRoot, "containers"))
+	dropUnusedDefault := loc != defPath && s.defaultAppDataUnused()
+
+	if err := updateSettings(s.fjordRoot, func(st *savedSettings) {
+		existing := st.AppData
+		if len(existing) == 0 && !dropUnusedDefault {
+			existing = []string{defPath}
+		}
+		seen := map[string]bool{}
+		var next []string
+		if makeDefault {
+			seen[loc] = true
+			next = append(next, loc)
+		}
+		for _, item := range existing {
+			item = filepath.Clean(strings.TrimSpace(item))
+			if item == "" || seen[item] {
+				continue
+			}
+			if dropUnusedDefault && item == defPath {
+				continue
+			}
+			seen[item] = true
+			next = append(next, item)
+		}
+		if !seen[loc] {
+			next = append(next, loc)
+		}
+		st.AppData = next
+	}); err != nil {
+		http.Error(w, "persist: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"path":      loc,
+		"dataset":   ds,
+		"locations": s.appDataLocations(),
+	})
+}
+
 func (s *server) handleStorageDatasets(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		s.createAndSaveStorageDataset(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -991,64 +1135,69 @@ func (s *server) handleStorageDatasets(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
-	hasZFS := dataset.HasZFS(ctx)
+	hasZFS := hasZFSStorageFn(ctx)
+	canCreate := hasZFS && !storageJailedFn()
 	resp := storageDatasetsResponse{
-		HasZFS:     hasZFS,
-		Locations:  []storageLocationInfo{},
-		Stacks:     []storageStackInfo{},
-		MigrateAll: s.migrateAll.snapshot(),
+		HasZFS:           hasZFS,
+		CanCreateDataset: canCreate,
+		Locations:        []storageLocationInfo{},
+		Stacks:           []storageStackInfo{},
+		MigrateAll:       s.migrateAll.snapshot(),
 	}
 	if hasZFS {
 		resp.ZFSCreateHint = zfsCreateHintForHost(ctx)
 	}
-
-	for _, loc := range s.appDataLocations() {
-		info := storageLocationInfo{Path: loc}
-		if hasZFS {
-			if ds, ok := dataset.At(ctx, loc); ok && loc != "/" && !dataset.IsBootEnv(ds) {
-				info.Dataset = ds
-				info.IsDataset = true
-			} else {
-				info.ZFSCreateHint = resp.ZFSCreateHint
-			}
+	if canCreate {
+		if sugLoc, sugDS, _ := s.suggestedZFSLocation(ctx); sugLoc != "" {
+			resp.SuggestedLocation = sugLoc
+			resp.SuggestedDataset = sugDS
 		}
-		resp.Locations = append(resp.Locations, info)
 	}
 
-	stacks, err := s.manager.List()
-	if err == nil {
-		for _, st := range stacks {
-			full, gerr := s.manager.Get(st.Name)
-			if gerr != nil {
-				continue
-			}
-			ds := ""
-			if full.State != nil {
-				ds = full.State.Dataset
-			}
-			if ds == "" && hasZFS {
-				if live, ok := dataset.LiveByTag(ctx, full.Name); ok {
-					ds = live
+	for _, loc := range s.appDataLocations() {
+		resp.Locations = append(resp.Locations, s.inspectStorageLocation(ctx, loc, hasZFS, canCreate, resp.ZFSCreateHint))
+	}
+	if preview := strings.TrimSpace(r.URL.Query().Get("preview")); preview != "" {
+		info := s.inspectStorageLocation(ctx, preview, hasZFS, canCreate, resp.ZFSCreateHint)
+		resp.Preview = &info
+	}
+
+	if s.manager != nil {
+		stacks, err := s.manager.List()
+		if err == nil {
+			for _, st := range stacks {
+				full, gerr := s.manager.Get(st.Name)
+				if gerr != nil {
+					continue
 				}
+				ds := ""
+				if full.State != nil {
+					ds = full.State.Dataset
+				}
+				if ds == "" && hasZFS {
+					if live, ok := dataset.LiveByTag(ctx, full.Name); ok {
+						ds = live
+					}
+				}
+				item := storageStackInfo{
+					Name:        full.Name,
+					DisplayName: full.DisplayName,
+					Dataset:     ds,
+				}
+				if ds == "" && hasZFS {
+					plan := s.planMigrateDataset(ctx, full)
+					item.PlainFolder = plan.SourceDir
+					item.Eligible = plan.Eligible
+					item.Reason = plan.Reason
+					item.TargetDir = plan.TargetDir
+					item.TargetDataset = plan.TargetDataset
+					item.CrossLocation = plan.CrossLocation
+					item.SizeBytes = plan.SizeBytes
+				}
+				resp.Stacks = append(resp.Stacks, item)
 			}
-			item := storageStackInfo{
-				Name:        full.Name,
-				DisplayName: full.DisplayName,
-				Dataset:     ds,
-			}
-			if ds == "" && hasZFS {
-				plan := s.planMigrateDataset(ctx, full)
-				item.PlainFolder = plan.SourceDir
-				item.Eligible = plan.Eligible
-				item.Reason = plan.Reason
-				item.TargetDir = plan.TargetDir
-				item.TargetDataset = plan.TargetDataset
-				item.CrossLocation = plan.CrossLocation
-				item.SizeBytes = plan.SizeBytes
-			}
-			resp.Stacks = append(resp.Stacks, item)
+			sort.Slice(resp.Stacks, func(i, j int) bool { return resp.Stacks[i].Name < resp.Stacks[j].Name })
 		}
-		sort.Slice(resp.Stacks, func(i, j int) bool { return resp.Stacks[i].Name < resp.Stacks[j].Name })
 	}
 
 	w.Header().Set("Content-Type", "application/json")

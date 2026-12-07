@@ -911,7 +911,11 @@ msgstr "Abandonner les modifications non enregistrées et restaurer la dernière
 msgid "Revert"
 msgstr "Rétablir"
 
+#: src/HistoryList.svelte
 #: src/Networks.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
 #: src/StackDetail.svelte
 #: src/Volumes.svelte
 msgid "Creating…"
@@ -6131,8 +6135,9 @@ msgstr ""
 
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/SetupWizard.svelte
 msgid "Plain folder"
-msgstr ""
+msgstr "Dossier simple"
 
 #: src/Settings.svelte
 msgid "App datasets"
@@ -6504,6 +6509,7 @@ msgid "Default"
 msgstr "Par défaut"
 
 #: src/Settings.svelte
+#: src/SetupWizard.svelte
 msgid "ZFS dataset"
 msgstr "Jeu de données ZFS"
 
@@ -7257,3 +7263,62 @@ msgstr "<0/> Version ignorée"
 #: src/StackDetail.svelte
 msgid "skipped"
 msgstr "ignorée"
+
+#. 0: d.dataset || path
+#. 0: d.dataset || path
+#: src/HistoryList.svelte
+#: src/Settings.svelte
+msgid "Created ZFS dataset {0}"
+msgstr "Jeu de données ZFS {0} créé"
+
+#: src/HistoryList.svelte
+#: src/Settings.svelte
+msgid "Could not create ZFS dataset"
+msgstr "Impossible de créer le jeu de données ZFS"
+
+#. 0: migratePlan.suggestedLocation
+#. 0: storageDatasets.suggestedLocation
+#. 0: storageDatasets.suggestedLocation
+#: src/HistoryList.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Use {0} dataset"
+msgstr "Utiliser le jeu de données {0}"
+
+#: src/HistoryList.svelte
+msgid "Create <0/> and set <1/> as the default App data location, then move <2/> with zero data loss."
+msgstr "Créez <0/> et définissez <1/> comme emplacement par défaut des données des applications, puis déplacez <2/> sans perte de données."
+
+#. 0: locInfo.targetDataset
+#: src/Settings.svelte
+msgid "Create {0}"
+msgstr "Créer {0}"
+
+#: src/Settings.svelte
+msgid "Create dataset"
+msgstr "Créer le jeu de données"
+
+#: src/Settings.svelte
+msgid "Create <0/> at <1/> so new apps get their own dataset automatically."
+msgstr "Créez <0/> sur <1/> pour que les nouvelles applications aient automatiquement leur propre jeu de données."
+
+#: src/Settings.svelte
+msgid "Sits on the OS root dataset, so apps stored here cannot save ZFS restore points. <0/>"
+msgstr "Situé sur le jeu de données racine du système, les applications stockées ici ne peuvent pas enregistrer de points de restauration ZFS. <0/>"
+
+#: src/Settings.svelte
+msgid "Creates <0/> and makes <1/> the default App data location."
+msgstr "Crée <0/> et fait de <1/> l'emplacement par défaut des données des applications."
+
+#: src/SetupWizard.svelte
+#: src/SetupWizard.svelte
+msgid "Create ZFS dataset"
+msgstr "Créer un jeu de données ZFS"
+
+#: src/SetupWizard.svelte
+msgid "Creates <0/> so each app gets its own restore points."
+msgstr "Crée <0/> pour que chaque application ait ses propres points de restauration."
+
+#: src/SetupWizard.svelte
+msgid "Backed by <0/>. Each app gets its own dataset and restore points."
+msgstr "Sur <0/>. Chaque application a son propre jeu de données et ses points de restauration."

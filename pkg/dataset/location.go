@@ -1,0 +1,230 @@
+package dataset
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// LocationPlan describes whether dir is already a dedicated ZFS dataset or can
+// be created and mounted as one on this host.
+type LocationPlan struct {
+	Path           string
+	Dataset        string
+	AlreadyDataset bool
+	Creatable      bool
+	Reason         string
+}
+
+type fsRow struct {
+	name       string
+	mountpoint string
+	canmount   string
+}
+
+// checkMountDir reports an error reason when dir already exists on disk and is
+// unsuitable as a fresh ZFS mountpoint (not a directory, symlink, or non-empty).
+var checkMountDir = defaultCheckMountDir
+
+func defaultCheckMountDir(dir string) string {
+	fi, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		return fmt.Sprintf("cannot inspect %s: %v", dir, err)
+	}
+	if !fi.Mode().IsDir() {
+		return dir + " exists and is not a folder"
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Sprintf("cannot read %s: %v", dir, err)
+	}
+	if len(entries) > 0 {
+		return dir + " already has files in it"
+	}
+	return ""
+}
+
+func validLocationComponent(s string) bool {
+	if s == "" || s == "." || s == ".." || s[0] == '-' || s[0] == '.' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z',
+			c >= 'A' && c <= 'Z',
+			c >= '0' && c <= '9',
+			c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func listFilesystems(ctx context.Context) ([]fsRow, error) {
+	out, err := run(ctx, "list", "-H", "-o", "name,mountpoint,canmount", "-t", "filesystem")
+	if err != nil {
+		out, err = run(ctx, "list", "-H", "-o", "name,mountpoint", "-t", "filesystem")
+		if err != nil {
+			return nil, err
+		}
+	}
+	var rows []fsRow
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) < 2 {
+			continue
+		}
+		cm := "on"
+		if len(f) >= 3 && strings.TrimSpace(f[2]) != "" {
+			cm = strings.TrimSpace(f[2])
+		}
+		rows = append(rows, fsRow{
+			name:       strings.TrimSpace(f[0]),
+			mountpoint: strings.TrimSpace(f[1]),
+			canmount:   cm,
+		})
+	}
+	return rows, nil
+}
+
+func usableMountpoint(r fsRow) string {
+	if r.canmount == "off" {
+		return ""
+	}
+	switch r.mountpoint {
+	case "", "none", "legacy", "-":
+		return ""
+	}
+	return filepath.Clean(r.mountpoint)
+}
+
+// PlanLocation inspects ZFS filesystems and the local directory state to
+// determine whether dir is already a dedicated non-boot-environment ZFS
+// dataset or can be created cleanly as one.
+func PlanLocation(ctx context.Context, dir string) LocationPlan {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	plan := LocationPlan{Path: clean}
+	if clean == "" || !filepath.IsAbs(clean) || clean == "/" {
+		plan.Reason = "App data location must be an absolute path other than /"
+		return plan
+	}
+
+	rows, err := listFilesystems(ctx)
+	if err != nil || len(rows) == 0 {
+		plan.Reason = "ZFS is not available on this host"
+		return plan
+	}
+
+	existing := make(map[string]fsRow, len(rows))
+	var firstPool string
+	var parent fsRow
+	var parentMP string
+
+	for _, r := range rows {
+		existing[r.name] = r
+		if firstPool == "" && r.name != "" && !strings.Contains(r.name, "/") {
+			firstPool = r.name
+		}
+		mp := usableMountpoint(r)
+		if mp == "" {
+			continue
+		}
+		if mp == clean {
+			if IsBootEnv(r.name) {
+				plan.Reason = clean + " sits on a ZFS boot environment"
+				return plan
+			}
+			plan.Dataset = r.name
+			plan.AlreadyDataset = true
+			return plan
+		}
+		if mp == "/" || strings.HasPrefix(clean, mp+"/") {
+			if parentMP == "" || len(mp) > len(parentMP) {
+				parent = r
+				parentMP = mp
+			}
+		}
+	}
+	if firstPool == "" && rows[0].name != "" {
+		firstPool = strings.Split(rows[0].name, "/")[0]
+	}
+
+	var targetDS string
+	if parentMP != "" && parentMP != "/" && !IsBootEnv(parent.name) {
+		rel := strings.TrimPrefix(clean, parentMP+"/")
+		if !validLocationComponent(rel) {
+			plan.Reason = "pick a folder directly inside " + parentMP + " (such as " + parentMP + "/containers)"
+			return plan
+		}
+		targetDS = parent.name + "/" + rel
+	} else {
+		pool := firstPool
+		if parent.name != "" {
+			pool = strings.Split(parent.name, "/")[0]
+		}
+		if pool == "" {
+			plan.Reason = "no ZFS pool found on this host"
+			return plan
+		}
+		rel := strings.TrimPrefix(clean, "/")
+		if !validLocationComponent(rel) {
+			plan.Reason = "pick a top-level folder like /containers or a folder directly inside an existing ZFS dataset"
+			return plan
+		}
+		targetDS = pool + "/" + rel
+	}
+
+	if !validDatasetName(targetDS) || IsBootEnv(targetDS) {
+		plan.Reason = fmt.Sprintf("invalid target dataset %q", targetDS)
+		return plan
+	}
+	if r, exists := existing[targetDS]; exists {
+		if r.mountpoint != "" && r.mountpoint != "none" && r.mountpoint != "-" {
+			plan.Reason = fmt.Sprintf("ZFS dataset %s already exists at %s", targetDS, r.mountpoint)
+		} else {
+			plan.Reason = fmt.Sprintf("ZFS dataset %s already exists", targetDS)
+		}
+		return plan
+	}
+	if why := checkMountDir(clean); why != "" {
+		plan.Reason = why
+		return plan
+	}
+
+	plan.Dataset = targetDS
+	plan.Creatable = true
+	return plan
+}
+
+// CreateLocation ensures dir is backed by its own dedicated ZFS dataset,
+// creating and mounting it when needed. If dir is already a dedicated
+// non-boot-environment ZFS dataset, CreateLocation returns its dataset name
+// without modifying anything.
+func CreateLocation(ctx context.Context, dir string) (string, error) {
+	plan := PlanLocation(ctx, dir)
+	if plan.AlreadyDataset {
+		return plan.Dataset, nil
+	}
+	if !plan.Creatable {
+		if plan.Reason != "" {
+			return "", errors.New(plan.Reason)
+		}
+		return "", fmt.Errorf("cannot create ZFS dataset for %s", dir)
+	}
+	if _, err := run(ctx, "create", "-o", "mountpoint="+plan.Path, plan.Dataset); err != nil {
+		return "", fmt.Errorf("zfs create -o mountpoint=%s %s: %w", plan.Path, plan.Dataset, err)
+	}
+	_ = os.Chmod(plan.Path, 0o755)
+	return plan.Dataset, nil
+}
