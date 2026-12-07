@@ -3,7 +3,7 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
-## 0.5.0 — 2026-12-06
+## 0.5.0 — 2026-12-07
 
 Per-app ZFS datasets and restore points, automatic updates with snapshot
 rollback, safe network editing, a tabbed System page with full action
@@ -11,14 +11,17 @@ history, and two-way Podman netavark switching on FreeBSD.
 
 ### Storage & ZFS restore points
 
-- **A ZFS dataset of its own for each new app.** On hosts where App data
-  lives on ZFS, new installs create their own child dataset automatically
-  so snapshots and deletes stay scoped to one app. Existing plain-folder
-  apps can be moved one at a time from **Settings > Storage** (with
-  downtime and free-space estimates, refusing cross-location rewrites that
-  would leave mounts outside the dataset) or in bulk through the unified
-  jobs banner. Stateless apps are labeled **No app data**. (#315, #336,
-  #339, #342, #353, #376)
+- **A ZFS dataset of its own for each new app.** Unconfigured ZFS hosts
+  default Welcome Setup's **Storage** step to `/containers` with dataset
+  creation enabled, and **Settings** and stack **History** offer one-click
+  ZFS App data dataset creation. On hosts where App data lives on ZFS, new
+  installs create their own child dataset automatically so snapshots and
+  deletes stay scoped to one app. Existing plain-folder apps can be moved
+  one at a time from **Settings > Storage** (with downtime and free-space
+  estimates, refusing cross-location rewrites that would leave mounts
+  outside the dataset) or in bulk through the unified jobs banner. Stateless
+  apps are labeled **No app data**. (#315, #336, #339, #342, #353, #376,
+  #398)
 - **Restore points, manual snapshots, and kept copies.** Each stack's
   **History** tab lists its ZFS restore points with one-click restore (app
   only, or app and data, keeping stopped stacks stopped after restore),
@@ -100,9 +103,11 @@ history, and two-way Podman netavark switching on FreeBSD.
   readiness checks running concurrently under load-resilient timeouts.
   (#346, #351, #359)
 - **App page leads with Open.** Stack pages place **Open** front and
-  center, derive default public URLs from the stack name, and reseed
+  center, use the host's direct IP for published-port **Open** links and
+  un-named public URL defaults when fjord is opened through an off-host
+  reverse proxy, derive default public URLs from the stack name, and reseed
   default app folder paths when the App data location changes or when
-  reinstalling. (#327, #332, #350, #358)
+  reinstalling. (#327, #332, #350, #358, #399)
 - **Date, time, and timezone preferences.** Choose ISO 8601 or regional
   date formats and 24-hour, 12-hour, or ISO 8601 time formatting in
   **Settings**. Auto-detect the host timezone with an optional override in
@@ -112,12 +117,13 @@ history, and two-way Podman netavark switching on FreeBSD.
   FreeBSD and Linux. (#323, #330, #335, #370, #388)
 - **Narrow-viewport layout polish.** Prevent horizontal clipping and keep
   status chips, **Open** links, action menus, and Settings tabs usable down
-  to mobile phone widths. (#388)
+  to mobile phone widths without duplicating list-row failure badges. (#388,
+  #400)
 - **Generated `base64` secrets.** Manifests can set `format: base64` on
   generated secret variables for apps that require 32-byte base64 keys
   instead of hex. (#340)
 - **French translations.** Filled French locale translations across all
-  0.5.0 UI strings. (#355, #358, #360, #388, #391, #392)
+  0.5.0 UI strings. (#355, #358, #360, #388, #391, #392, #398)
 - **Documentation & security model.** Refreshed `README.md` for 0.5.0 and
   added `SECURITY.md` documenting local socket trust, session
   authentication, secret redaction, and container isolation boundaries.
@@ -140,7 +146,7 @@ history, and two-way Podman netavark switching on FreeBSD.
   prune unused external compose networks when moving back to `bridge`,
   install CNI `pf` rules cleanly, recreate changed AppJail services on
   **Apply**, disambiguate shared AppJail bridges, and adopt raw AppJail
-  jails cleanly. (#380, #381, #382, #383)
+  jails cleanly. (#380, #381, #382, #383, #394)
 - Fix Linux `nfs://` and guest `smb://` remote volume mounts, add an
   optional SELinux `virt_use_samba` check and one-click fix, label
   `FolderSet` paths and newly provisioned install directories for SELinux,
@@ -169,11 +175,11 @@ history, and two-way Podman netavark switching on FreeBSD.
   stack files, and filter the version menu to tags the image actually
   builds. (#309, #322)
 - Remember which catalog an app was installed from, fix port prompts and
-  Open links around `network_mode: host`, fix AppJail one-click pf anchor
-  setup, tolerate a slow first start of Podman's API service, show saved
-  restart counts in **If unhealthy**, and refresh stack status promptly
-  when a busy lock clears. (#299, #305, #307, #313, #314, #317, #320, #325,
-  #329, #354)
+  Open links around `network_mode: host`, include `appjail-pf` in the
+  initial one-click AppJail setup plan, tolerate a slow first start of
+  Podman's API service, show saved restart counts in **If unhealthy**, and
+  refresh stack status promptly when a busy lock clears. (#299, #305, #307,
+  #313, #314, #317, #320, #325, #329, #354, #397)
 - Expanded automated Playwright UI and Go e2e test coverage for System
   tabs, ZFS dataset migration, restore points, kept-data reinstalls,
   failure notices, log excerpts, jobs banner, and network editing. (#308,
