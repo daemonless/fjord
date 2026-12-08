@@ -23,6 +23,7 @@ type fsRow struct {
 	name       string
 	mountpoint string
 	canmount   string
+	mounted    string
 }
 
 // checkMountDir reports an error reason when dir already exists on disk and is
@@ -69,12 +70,16 @@ func validLocationComponent(s string) bool {
 }
 
 func listFilesystems(ctx context.Context) ([]fsRow, error) {
-	out, err := run(ctx, "list", "-H", "-o", "name,mountpoint,canmount", "-t", "filesystem")
-	if err != nil {
-		out, err = run(ctx, "list", "-H", "-o", "name,mountpoint", "-t", "filesystem")
-		if err != nil {
-			return nil, err
+	out, err := run(ctx, "list", "-H", "-o", "name,mountpoint,canmount,mounted", "-t", "filesystem")
+	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
+		if out3, err3 := run(ctx, "list", "-H", "-o", "name,mountpoint,canmount", "-t", "filesystem"); err3 == nil && len(strings.TrimSpace(string(out3))) > 0 {
+			out, err = out3, nil
+		} else if out2, err2 := run(ctx, "list", "-H", "-o", "name,mountpoint", "-t", "filesystem"); err2 == nil {
+			out, err = out2, nil
 		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	var rows []fsRow
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -89,16 +94,24 @@ func listFilesystems(ctx context.Context) ([]fsRow, error) {
 		if len(f) >= 3 && strings.TrimSpace(f[2]) != "" {
 			cm = strings.TrimSpace(f[2])
 		}
+		mtd := "yes"
+		if cm == "off" {
+			mtd = "no"
+		}
+		if len(f) >= 4 && strings.TrimSpace(f[3]) != "" {
+			mtd = strings.TrimSpace(f[3])
+		}
 		rows = append(rows, fsRow{
 			name:       strings.TrimSpace(f[0]),
 			mountpoint: strings.TrimSpace(f[1]),
 			canmount:   cm,
+			mounted:    mtd,
 		})
 	}
 	return rows, nil
 }
 
-func usableMountpoint(r fsRow) string {
+func configuredMountpoint(r fsRow) string {
 	if r.canmount == "off" {
 		return ""
 	}
@@ -107,6 +120,13 @@ func usableMountpoint(r fsRow) string {
 		return ""
 	}
 	return filepath.Clean(r.mountpoint)
+}
+
+func usableMountpoint(r fsRow) string {
+	if r.mounted != "yes" {
+		return ""
+	}
+	return configuredMountpoint(r)
 }
 
 // PlanLocation inspects ZFS filesystems and the local directory state to
@@ -130,31 +150,47 @@ func PlanLocation(ctx context.Context, dir string) LocationPlan {
 	var firstPool string
 	var parent fsRow
 	var parentMP string
+	var unmountedParent fsRow
+	var unmountedParentMP string
 
 	for _, r := range rows {
 		existing[r.name] = r
 		if firstPool == "" && r.name != "" && !strings.Contains(r.name, "/") {
 			firstPool = r.name
 		}
-		mp := usableMountpoint(r)
-		if mp == "" {
+		cfgMP := configuredMountpoint(r)
+		if cfgMP == "" {
 			continue
 		}
-		if mp == clean {
+		if cfgMP == clean {
 			if IsBootEnv(r.name) {
 				plan.Reason = clean + " sits on a ZFS boot environment"
+				return plan
+			}
+			if r.mounted != "yes" {
+				plan.Dataset = r.name
+				plan.Reason = fmt.Sprintf("ZFS dataset %s at %s is not mounted", r.name, clean)
 				return plan
 			}
 			plan.Dataset = r.name
 			plan.AlreadyDataset = true
 			return plan
 		}
-		if mp == "/" || strings.HasPrefix(clean, mp+"/") {
-			if parentMP == "" || len(mp) > len(parentMP) {
-				parent = r
-				parentMP = mp
+		if cfgMP == "/" || strings.HasPrefix(clean, cfgMP+"/") {
+			if r.mounted == "yes" {
+				if parentMP == "" || len(cfgMP) > len(parentMP) {
+					parent = r
+					parentMP = cfgMP
+				}
+			} else if unmountedParentMP == "" || len(cfgMP) > len(unmountedParentMP) {
+				unmountedParent = r
+				unmountedParentMP = cfgMP
 			}
 		}
+	}
+	if unmountedParentMP != "" && len(unmountedParentMP) > len(parentMP) {
+		plan.Reason = fmt.Sprintf("parent ZFS dataset %s at %s is not mounted", unmountedParent.name, unmountedParentMP)
+		return plan
 	}
 	if firstPool == "" && rows[0].name != "" {
 		firstPool = strings.Split(rows[0].name, "/")[0]

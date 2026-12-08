@@ -20,17 +20,22 @@ type LiveDataset struct {
 	UsedBytes  int64
 }
 
-// ListLive returns every live dataset carrying fjord's stack tag, kept copies
-// left out. No zfs or no pool is an error the caller may ignore.
+// ListLive returns every live dataset locally carrying fjord's stack tag, kept
+// copies and user-created inherited child datasets left out. No zfs or no pool
+// is an error the caller may ignore.
 func ListLive(ctx context.Context) ([]LiveDataset, error) {
 	out, err := run(ctx, "list", "-H", "-p", "-o", "name,mountpoint,used,"+Tag+","+PropKeptKind, "-t", "filesystem")
 	if err != nil {
 		return nil, err
 	}
+	sources := localTagSources(ctx)
 	var res []LiveDataset
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) != 5 || f[3] == "" || f[3] == "-" {
+			continue
+		}
+		if sources != nil && !isLocalTagSource(sources[f[0]]) {
 			continue
 		}
 		if f[4] != "" && f[4] != "-" {
