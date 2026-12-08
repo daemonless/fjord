@@ -1,3 +1,4 @@
+import './demo/boot'
 import { mount } from 'svelte'
 import { loadLocale } from 'wuchale/load-utils'
 import './locales/main.loader.svelte.js'
