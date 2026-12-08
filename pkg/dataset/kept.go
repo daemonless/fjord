@@ -38,17 +38,28 @@ func Exists(ctx context.Context, name string) bool {
 	return err == nil
 }
 
-// Mountpoint returns the current mountpoint of dataset name, or "" if none.
+// Mountpoint returns the active mountpoint of dataset name, or "" if none or
+// unmounted.
 func Mountpoint(ctx context.Context, name string) string {
 	if !validDatasetName(name) {
 		return ""
 	}
-	out, err := run(ctx, "list", "-H", "-o", "mountpoint", "-t", "filesystem", name)
-	if err != nil {
+	out, err := run(ctx, "list", "-H", "-o", "mountpoint,canmount,mounted", "-t", "filesystem", name)
+	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
+		out, err = run(ctx, "list", "-H", "-o", "mountpoint", "-t", "filesystem", name)
+		if err != nil {
+			return ""
+		}
+	}
+	f := strings.Split(strings.TrimSpace(string(out)), "\t")
+	mp := strings.TrimSpace(f[0])
+	if mp == "" || mp == "none" || mp == "legacy" || mp == "-" {
 		return ""
 	}
-	mp := strings.TrimSpace(string(out))
-	if mp == "" || mp == "none" || mp == "legacy" || mp == "-" {
+	if len(f) >= 2 && strings.TrimSpace(f[1]) == "off" {
+		return ""
+	}
+	if len(f) >= 3 && strings.TrimSpace(f[2]) != "" && strings.TrimSpace(f[2]) != "yes" {
 		return ""
 	}
 	return mp

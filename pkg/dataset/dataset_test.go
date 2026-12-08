@@ -95,7 +95,9 @@ func TestCreate(t *testing.T) {
 
 func TestDestroyOnlyWhatFjordMade(t *testing.T) {
 	ctx := context.Background()
-	mine := &fake{answers: map[string]string{"list -H -r": "zroot/containers/immich\timmich\nzroot/containers/immich/db\timmich\n"}}
+	mine := &fake{answers: map[string]string{
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": "zroot/containers/immich\timmich\tlocal\nzroot/containers/immich/db\timmich\treceived\n",
+	}}
 	mine.install(t)
 	if err := Destroy(ctx, "zroot/containers/immich", "immich"); err != nil {
 		t.Fatal(err)
@@ -104,9 +106,33 @@ func TestDestroyOnlyWhatFjordMade(t *testing.T) {
 		t.Fatalf("ran %v", mine.ran)
 	}
 
-	foreign := &fake{answers: map[string]string{"list -H -r": "zroot/containers/immich\timmich\nzroot/containers/immich/extra\t-\n"}}
-	foreign.install(t)
+	inherited := &fake{answers: map[string]string{
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": "zroot/containers/immich\timmich\tlocal\nzroot/containers/immich/my-photos\timmich\tinherited from zroot/containers/immich\n",
+	}}
+	inherited.install(t)
 	err := Destroy(ctx, "zroot/containers/immich", "immich")
+	if err == nil || !strings.Contains(err.Error(), "zroot/containers/immich/my-photos wasn't made by fjord") {
+		t.Fatalf("expected inherited child rejection, got %v", err)
+	}
+	for _, c := range inherited.ran {
+		if strings.HasPrefix(c, "destroy") {
+			t.Fatal("destroyed with a user-created child that inherited fjord:stack")
+		}
+	}
+
+	inheritedSelf := &fake{answers: map[string]string{
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": "zroot/containers/immich/my-photos\timmich\tinherited from zroot/containers/immich\n",
+	}}
+	inheritedSelf.install(t)
+	if err := Owned(ctx, "zroot/containers/immich/my-photos", "immich"); err == nil || !strings.Contains(err.Error(), "wasn't made by fjord for immich") {
+		t.Fatalf("expected inherited self rejection, got %v", err)
+	}
+
+	foreign := &fake{answers: map[string]string{
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": "zroot/containers/immich\timmich\tlocal\nzroot/containers/immich/extra\t-\t-\n",
+	}}
+	foreign.install(t)
+	err = Destroy(ctx, "zroot/containers/immich", "immich")
 	if err == nil || !strings.Contains(err.Error(), "zroot/containers/immich/extra wasn't made by fjord") {
 		t.Fatalf("got %v", err)
 	}
@@ -116,10 +142,32 @@ func TestDestroyOnlyWhatFjordMade(t *testing.T) {
 		}
 	}
 
-	other := &fake{answers: map[string]string{"list -H -r": "zroot/containers/immich\tsomething-else\n"}}
+	other := &fake{answers: map[string]string{
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": "zroot/containers/immich\tsomething-else\tlocal\n",
+	}}
 	other.install(t)
 	if err := Destroy(ctx, "zroot/containers/immich", "immich"); err == nil {
 		t.Fatal("destroyed a dataset tagged for another stack")
+	}
+}
+
+func TestLiveByTagIgnoresInheritedChildDatasets(t *testing.T) {
+	listOut := strings.Join([]string{
+		"zroot/containers/immich/my-photos\timmich\t-",
+		"zroot/containers/immich\timmich\t-",
+	}, "\n") + "\n"
+	getOut := strings.Join([]string{
+		"zroot/containers/immich\timmich\tlocal",
+		"zroot/containers/immich/my-photos\timmich\tinherited from zroot/containers/immich",
+	}, "\n") + "\n"
+	(&fake{answers: map[string]string{
+		"list -H -o name,fjord:stack,fjord:kept-kind":     listOut,
+		"get -H -t filesystem -o name,value,source fjord": getOut,
+	}}).install(t)
+
+	got, ok := LiveByTag(context.Background(), "immich")
+	if !ok || got != "zroot/containers/immich" {
+		t.Fatalf("LiveByTag = %q, %v; want zroot/containers/immich", got, ok)
 	}
 }
 
@@ -288,8 +336,8 @@ func TestScheduledSnapshotAndPruneAutomatic(t *testing.T) {
 func TestDestroySnapshotAllKinds(t *testing.T) {
 	ds := "zroot/containers/app"
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": ds + "\tapp\n",
-		"list -H -p -o used":             "4096\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
+		"list -H -p -o used": "4096\n",
 	}}
 	f.install(t)
 
@@ -377,7 +425,7 @@ func TestSnapshotKeepForeverPruneAndDelete(t *testing.T) {
 
 	// 1. SetSnapshotKeep toggles fjord:keep=1 and inherit fjord:keep.
 	fToggle := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": ds + "\tapp\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
 	}}
 	fToggle.install(t)
 	if err := SetSnapshotKeep(context.Background(), ds, keptOld, "app", true); err != nil {
@@ -438,8 +486,8 @@ func TestSnapshotKeepForeverPruneAndDelete(t *testing.T) {
 
 	// 4. Delete still works on a kept snapshot.
 	fDel := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": ds + "\tapp\n",
-		"list -H -p -o used":             "8192\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
+		"list -H -p -o used": "8192\n",
 	}}
 	fDel.install(t)
 	if used, err := DestroySnapshot(context.Background(), ds, keptNewest, "app"); err != nil || used != 8192 {

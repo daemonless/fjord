@@ -9,14 +9,14 @@ import (
 )
 
 const stockFreeBSDZFS = "" +
-	"zroot\tnone\ton\n" +
-	"zroot/ROOT\tnone\ton\n" +
-	"zroot/ROOT/default\t/\tnoauto\n" +
-	"zroot/home\t/home\ton\n" +
-	"zroot/tmp\t/tmp\ton\n" +
-	"zroot/usr\t/usr\toff\n" +
-	"zroot/var\t/var\toff\n" +
-	"zroot/var/log\t/var/log\ton\n"
+	"zroot\tnone\ton\tno\n" +
+	"zroot/ROOT\tnone\ton\tno\n" +
+	"zroot/ROOT/default\t/\tnoauto\tyes\n" +
+	"zroot/home\t/home\ton\tyes\n" +
+	"zroot/tmp\t/tmp\ton\tyes\n" +
+	"zroot/usr\t/usr\toff\tno\n" +
+	"zroot/var\t/var\toff\tno\n" +
+	"zroot/var/log\t/var/log\ton\tyes\n"
 
 func stubEmptyDirs(t *testing.T, nonEmpty ...string) {
 	t.Helper()
@@ -36,7 +36,7 @@ func stubEmptyDirs(t *testing.T, nonEmpty ...string) {
 
 func TestPlanLocationStockFreeBSDZFS(t *testing.T) {
 	(&fake{answers: map[string]string{
-		"list -H -o name,mountpoint,canmount -t filesystem": stockFreeBSDZFS,
+		"list -H -o name,mountpoint,canmount,mounted -t filesystem": stockFreeBSDZFS,
 	}}).install(t)
 	stubEmptyDirs(t)
 
@@ -56,10 +56,10 @@ func TestPlanLocationStockFreeBSDZFS(t *testing.T) {
 
 func TestPlanLocationSecondaryPoolAndAlreadyMounted(t *testing.T) {
 	zfsOut := stockFreeBSDZFS +
-		"zroot/containers\t/containers\ton\n" +
-		"tank\t/mnt/tank\ton\n"
+		"zroot/containers\t/containers\ton\tyes\n" +
+		"tank\t/mnt/tank\ton\tyes\n"
 	(&fake{answers: map[string]string{
-		"list -H -o name,mountpoint,canmount -t filesystem": zfsOut,
+		"list -H -o name,mountpoint,canmount,mounted -t filesystem": zfsOut,
 	}}).install(t)
 	stubEmptyDirs(t)
 
@@ -77,9 +77,9 @@ func TestPlanLocationSecondaryPoolAndAlreadyMounted(t *testing.T) {
 }
 
 func TestPlanLocationRefusesNonEmptyAndExistingDatasetCollision(t *testing.T) {
-	zfsOut := stockFreeBSDZFS + "zroot/apps\t/elsewhere\ton\n"
+	zfsOut := stockFreeBSDZFS + "zroot/apps\t/elsewhere\ton\tyes\n"
 	(&fake{answers: map[string]string{
-		"list -H -o name,mountpoint,canmount -t filesystem": zfsOut,
+		"list -H -o name,mountpoint,canmount,mounted -t filesystem": zfsOut,
 	}}).install(t)
 	stubEmptyDirs(t, "/containers")
 
@@ -135,7 +135,7 @@ func TestDefaultCheckMountDirRealFilesystem(t *testing.T) {
 
 func TestCreateLocationRunsZFSCreateWithoutStackTag(t *testing.T) {
 	f := &fake{answers: map[string]string{
-		"list -H -o name,mountpoint,canmount -t filesystem": stockFreeBSDZFS,
+		"list -H -o name,mountpoint,canmount,mounted -t filesystem": stockFreeBSDZFS,
 	}}
 	f.install(t)
 	stubEmptyDirs(t)
@@ -156,5 +156,39 @@ func TestCreateLocationRunsZFSCreateWithoutStackTag(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("did not run %q; ran %v", wantCmd, f.ran)
+	}
+}
+
+func TestAtMountpointAndPlanLocationRejectUnmountedDatasets(t *testing.T) {
+	zfsOut := stockFreeBSDZFS +
+		"zroot/containers\t/containers\tnoauto\tno\n" +
+		"tank\t/mnt/tank\tnoauto\tno\n"
+	(&fake{answers: map[string]string{
+		"list -H -o name,mountpoint,canmount,mounted -t filesystem":             zfsOut,
+		"list -H -o mountpoint,canmount,mounted -t filesystem zroot/containers": "/containers\tnoauto\tno\n",
+	}}).install(t)
+	stubEmptyDirs(t)
+
+	// Unmounted noauto / locked encrypted dataset at /containers must NOT be
+	// treated as mounted by At or Mountpoint (which would write into /).
+	if ds, ok := At(context.Background(), "/containers"); ok {
+		t.Fatalf("At(/containers) matched unmounted dataset %q", ds)
+	}
+	if mp := Mountpoint(context.Background(), "zroot/containers"); mp != "" {
+		t.Fatalf("Mountpoint(zroot/containers) = %q, want empty while unmounted", mp)
+	}
+
+	// PlanLocation must report neither AlreadyDataset nor Creatable when a
+	// dataset configured at /containers is currently unmounted.
+	p := PlanLocation(context.Background(), "/containers")
+	if p.AlreadyDataset || p.Creatable || !strings.Contains(p.Reason, "not mounted") {
+		t.Fatalf("PlanLocation(/containers) on unmounted dataset = %+v, want not-mounted rejection", p)
+	}
+
+	// A child path inside an unmounted parent pool must also be rejected rather
+	// than falling through to / or creating under an unmounted parent.
+	sub := PlanLocation(context.Background(), "/mnt/tank/apps")
+	if sub.AlreadyDataset || sub.Creatable || !strings.Contains(sub.Reason, "parent ZFS dataset tank at /mnt/tank is not mounted") {
+		t.Fatalf("PlanLocation(/mnt/tank/apps) on unmounted parent = %+v, want unmounted-parent rejection", sub)
 	}
 }

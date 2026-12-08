@@ -14,7 +14,7 @@ func TestRestoreWithKeepPreservesLocalPropsAndTagsBeforeClone(t *testing.T) {
 	kept := ds + ".kept-2026-11-27-053000"
 
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": ds + "\tapp\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
 		"get -H -o property,value,source -s local,received all " + ds: strings.Join([]string{
 			"fjord:stack\tapp\tlocal",
 			"compression\tzstd\tlocal",
@@ -68,8 +68,8 @@ func TestRestoreWithKeepRollsBackRenameOnCloneFailure(t *testing.T) {
 	kept := ds + ".kept-2026-11-27-053000"
 
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack":                              ds + "\tapp\n",
-		"get -H -o property,value,source -s local,received all " + ds: "fjord:stack\tapp\tlocal\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
+		"get -H -o property,value,source -s local,received all " + ds:     "fjord:stack\tapp\tlocal\n",
 		"clone ": "ERR clone failed",
 	}}
 	f.install(t)
@@ -85,8 +85,8 @@ func TestRestoreWithKeepRollsBackRenameOnCloneFailure(t *testing.T) {
 func TestDestroyKeptRefusesLiveDataset(t *testing.T) {
 	ds := "zroot/containers/app"
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack":        ds + "\tapp\n",
-		"get -H -o value fjord:kept-kind " + ds: "-\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
+		"get -H -o value fjord:kept-kind " + ds:                           "-\n",
 	}}
 	f.install(t)
 
@@ -109,10 +109,10 @@ func TestDestroyKeptPromotesDependentCloneFirst(t *testing.T) {
 	kept2 := ds + ".kept-2026-11-27-060000"
 
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack":              kept2 + "\tapp\n",
-		"get -H -o value fjord:kept-kind " + kept2:    "rollback\n",
-		"list -H -p -o used " + kept2:                 "4096\n",
-		"list -H -t snapshot -o clones -d 1 " + kept2: kept1 + "\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": kept2 + "\tapp\tlocal\n",
+		"get -H -o value fjord:kept-kind " + kept2:                        "rollback\n",
+		"list -H -p -o used " + kept2:                                     "4096\n",
+		"list -H -t snapshot -o clones -d 1 " + kept2:                     kept1 + "\n",
 	}}
 	f.install(t)
 
@@ -144,11 +144,12 @@ func TestRestoreKeptDestructiveSwapRollsBackOnFinalRenameFailure(t *testing.T) {
 	drop := ds + ".deleting-1795774600"
 
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack":          ds + "\tapp\n" + kept + "\tapp\n",
-		"get -H -o value fjord:kept-kind " + kept: "rollback\n",
-		"get -H -o property,value,source":         "fjord:stack\tapp\tlocal\n",
-		"list -H -p -t snapshot":                  "",
-		"rename -f " + kept + " " + ds:            "ERR target busy",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack " + ds:   ds + "\tapp\tlocal\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack " + kept: kept + "\tapp\tlocal\n",
+		"get -H -o value fjord:kept-kind " + kept:                                 "rollback\n",
+		"get -H -o property,value,source":                                         "fjord:stack\tapp\tlocal\n",
+		"list -H -p -t snapshot":                                                  "",
+		"rename -f " + kept + " " + ds:                                            "ERR target busy",
 	}}
 	f.install(t)
 
@@ -225,8 +226,8 @@ func TestSnapshotManualAndDestroy(t *testing.T) {
 	wantSnap := ds + "@fjord-manual-1795774500"
 
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": ds + "\tapp\n",
-		"list -H -p -o used " + wantSnap: "8192\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
+		"list -H -p -o used " + wantSnap:                                  "8192\n",
 	}}
 	f.install(t)
 
@@ -262,7 +263,7 @@ func TestSnapshotManualSanitizesTabAndControls(t *testing.T) {
 	ds := "zroot/containers/app"
 	now := time.Unix(1795774500, 0).UTC()
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": ds + "\tapp\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
 	}}
 	f.install(t)
 
@@ -302,8 +303,8 @@ func TestSnapshotManualResolvesSameSecondTimestampCollision(t *testing.T) {
 	second := ds + "@fjord-manual-1795774601"
 
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": ds + "\tapp\n",
-		"snapshot " + first:              "ERR cannot create snapshot '" + first + "': dataset already exists",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": ds + "\tapp\tlocal\n",
+		"snapshot " + first: "ERR cannot create snapshot '" + first + "': dataset already exists",
 	}}
 	f.install(t)
 

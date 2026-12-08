@@ -12,8 +12,15 @@ func TestListLiveSkipsKeptCopiesAndUntagged(t *testing.T) {
 		"list -H -p -o name,mountpoint,used,fjord:stack,fjord:kept-kind": "" +
 			"tank\t/tank\t900\t-\t-\n" +
 			"tank/apps/radarr\t/apps/radarr\t500\tradarr\t-\n" +
+			"tank/apps/radarr/user-media\t/apps/radarr/user-media\t300\tradarr\t-\n" +
 			"tank/apps/radarr.kept-2026-11-27-010203\t/apps/radarr.kept-2026-11-27-010203\t40\tradarr\trollback\n" +
 			"tank/apps/quiet\tnone\t7\tquiet\t-\n",
+		"get -H -t filesystem -o name,value,source fjord:stack": "" +
+			"tank\t-\t-\n" +
+			"tank/apps/radarr\tradarr\tlocal\n" +
+			"tank/apps/radarr/user-media\tradarr\tinherited from tank/apps/radarr\n" +
+			"tank/apps/radarr.kept-2026-11-27-010203\tradarr\tlocal\n" +
+			"tank/apps/quiet\tquiet\tlocal\n",
 	}}).install(t)
 	got, err := ListLive(context.Background())
 	if err != nil {
@@ -41,7 +48,7 @@ func TestListLiveNoZFS(t *testing.T) {
 // new live dataset made.
 func TestSetAside(t *testing.T) {
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": "tank/apps/radarr\tradarr\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": "tank/apps/radarr\tradarr\tlocal\n",
 	}}
 	f.install(t)
 	now := time.Date(2026, 11, 27, 1, 2, 3, 0, time.UTC)
@@ -76,7 +83,7 @@ func TestSetAside(t *testing.T) {
 // the fresh dataset.
 func TestSetAsideLocalMountpoint(t *testing.T) {
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack":                                         "tank/apps/radarr\tradarr\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack":        "tank/apps/radarr\tradarr\tlocal\n",
 		"get -H -o property,value,source -s local,received all tank/apps/radarr": "mountpoint\t/data/radarr\tlocal\n",
 	}}
 	f.install(t)
@@ -92,7 +99,7 @@ func TestSetAsideLocalMountpoint(t *testing.T) {
 // Someone else's dataset is never set aside.
 func TestSetAsideOnlyWhatFjordMade(t *testing.T) {
 	f := &fake{answers: map[string]string{
-		"list -H -r -o name,fjord:stack": "tank/apps/radarr\t-\n",
+		"get -H -r -t filesystem,volume -o name,value,source fjord:stack": "tank/apps/radarr\t-\t-\n",
 	}}
 	f.install(t)
 	if _, err := SetAside(context.Background(), "tank/apps/radarr", "radarr", KindFreshInstall, "", time.Now(), time.Hour); err == nil {

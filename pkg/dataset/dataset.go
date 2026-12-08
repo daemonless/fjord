@@ -70,26 +70,49 @@ var run = func(ctx context.Context, args ...string) ([]byte, error) {
 	return out, err
 }
 
-// At names the dataset mounted exactly at dir, if there is one. No zfs, no
-// pool, or a plain folder: ok is false.
+// At names the mounted dataset at dir, if there is one. Unmounted datasets
+// (canmount=off, unmounted canmount=noauto, or locked encrypted datasets), no
+// zfs, no pool, or a plain folder all return ok=false.
 func At(ctx context.Context, dir string) (name string, ok bool) {
 	dir = filepath.Clean(dir)
-	out, err := run(ctx, "list", "-H", "-o", "name,mountpoint", "-t", "filesystem")
+	rows, err := listFilesystems(ctx)
 	if err != nil {
 		return "", false
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Split(line, "\t")
-		if len(f) == 2 && filepath.Clean(f[1]) == dir {
-			return f[0], true
+	for _, r := range rows {
+		if mp := usableMountpoint(r); mp != "" && mp == dir {
+			return r.name, true
 		}
 	}
 	return "", false
 }
 
+func isLocalTagSource(src string) bool {
+	return src == "local" || src == "received"
+}
+
+// localTagSources maps dataset name -> property source for fjord:stack across
+// all filesystems when zfs get is available, so LiveByTag and ListLive ignore
+// user-created child datasets that merely inherited fjord:stack.
+func localTagSources(ctx context.Context) map[string]string {
+	out, err := run(ctx, "get", "-H", "-t", "filesystem", "-o", "name,value,source", Tag)
+	if err != nil || len(bytes.TrimSpace(out)) == 0 {
+		return nil
+	}
+	m := make(map[string]string)
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) == 3 {
+			m[f[0]] = f[2]
+		}
+	}
+	return m
+}
+
 // LiveByTag finds the live dataset tagged for stack, ignoring any kept-copy
 // datasets (which also carry fjord:stack for ownership checks, plus
-// fjord:kept-kind).
+// fjord:kept-kind) and any user-created child datasets that merely inherited
+// fjord:stack.
 func LiveByTag(ctx context.Context, stack string) (name string, ok bool) {
 	if stack == "" {
 		return "", false
@@ -98,9 +121,13 @@ func LiveByTag(ctx context.Context, stack string) (name string, ok bool) {
 	if err != nil {
 		return "", false
 	}
+	sources := localTagSources(ctx)
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) != 3 {
+			continue
+		}
+		if sources != nil && !isLocalTagSource(sources[f[0]]) {
 			continue
 		}
 		if f[1] == stack && (f[2] == "-" || f[2] == "") {
@@ -139,24 +166,28 @@ func validDatasetName(name string) bool {
 	return true
 }
 
-// Owned says whether name and every dataset under it carry stack's tag. A
-// child fjord did not make is named in the error, so it is never destroyed
-// along with the app.
+// Owned says whether name and every dataset under it carry stack's tag locally
+// (or received from a stream), never merely inherited from a parent. A child
+// fjord did not make is named in the error, so it is never destroyed along
+// with the app.
 func Owned(ctx context.Context, name, stack string) error {
 	if !validDatasetName(name) {
 		return fmt.Errorf("invalid dataset name %q", name)
 	}
-	out, err := run(ctx, "list", "-H", "-r", "-o", "name,"+Tag, "-t", "filesystem,volume", name)
+	if stack == "" || stack == "-" {
+		return fmt.Errorf("invalid stack name %q", stack)
+	}
+	out, err := run(ctx, "get", "-H", "-r", "-t", "filesystem,volume", "-o", "name,value,source", Tag, name)
 	if err != nil {
-		return fmt.Errorf("zfs list %s: %w", name, err)
+		return fmt.Errorf("zfs get %s %s: %w", Tag, name, err)
 	}
 	found := false
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 2 {
+		if len(f) != 3 {
 			continue
 		}
-		if f[1] != stack {
+		if f[1] != stack || !isLocalTagSource(f[2]) {
 			if f[0] == name {
 				return fmt.Errorf("%s wasn't made by fjord for %s", name, stack)
 			}
