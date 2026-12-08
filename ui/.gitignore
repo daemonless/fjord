@@ -9,6 +9,7 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-demo
 dist-ssr
 # wuchale's compiled catalogs, rebuilt from the .po files
 src/locales/.wuchale

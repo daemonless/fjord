@@ -5,7 +5,8 @@ import tailwindcss from '@tailwindcss/vite'
 import { wuchale } from 'wuchale/vite'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: mode === 'demo' ? './' : '/',
   plugins: [
     tailwindcss(),
     wuchale(),
@@ -27,4 +28,4 @@ export default defineConfig({
       '/api': { target: 'http://localhost:3567', changeOrigin: false, ws: true }
     }
   }
-})
+}))
