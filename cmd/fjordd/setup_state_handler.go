@@ -55,36 +55,16 @@ func newDefaults(sources []catalog.Source, given []string, bootstrapped bool, de
 	return out, given
 }
 
-// presetCatalogs are the catalogs Settings and Setup offer to add in one click
-// for this OS: every default catalog (so a removed default is one click to put
-// back) plus optional community catalogs that run natively on this host.
-func presetCatalogs(goos string) []catalog.Source {
-	out := slices.Clone(defaultCatalogs(goos))
-	if goos != "linux" {
-		out = append(out, catalog.Source{
-			ID:   "appjail-makejails",
-			Name: "AppJail Makejails",
-			URL:  "https://appjail-makejails.github.io/central/v1/AppJail",
-		})
-	}
-	return out
-}
-
-func setupStatePayload(goos string, done bool) map[string]any {
-	d := defaultCatalogs(goos)[0]
-	return map[string]any{
-		"done":               done,
-		"defaultCatalog":     d.URL,
-		"defaultCatalogName": d.ID,
-		"catalogPresets":     presetCatalogs(goos),
-	}
-}
-
 func (s *server) handleSetupState(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(setupStatePayload(runtime.GOOS, loadSettings(s.fjordRoot).SetupDone))
+		id, url := defaultCatalog()
+		json.NewEncoder(w).Encode(map[string]any{
+			"done":               loadSettings(s.fjordRoot).SetupDone,
+			"defaultCatalog":     url,
+			"defaultCatalogName": id,
+		})
 	case http.MethodPost:
 		var req struct {
 			Done bool `json:"done"`

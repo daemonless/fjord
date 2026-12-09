@@ -825,36 +825,52 @@
   let confirmDelete = '';
   $: movableCount = catalogs.filter((c) => !c.builtin).length;
 
-  type CatalogPreset = { id: string; name: string; url: string };
+  type DirectoryCatalog = {
+    id: string;
+    name: string;
+    description?: string;
+    maintainer?: string;
+    url: string;
+    icon?: string;
+    os?: string[];
+    engines?: string[];
+  };
   let defaultCatalogURL = '';
   let defaultCatalogName = 'daemonless';
-  let catalogPresets: CatalogPreset[] = [];
+  let catalogDirectory: DirectoryCatalog[] = [];
+  let brokenDirIcons: Record<string, boolean> = {};
+  let showCustomCatalog = false;
+  let addingURL = '';
   function normCatalogURL(u: string): string {
     return (u || '').trim().replace(/\/+$/, '').replace(/\/catalog\.json$/i, '').replace(/\/+$/, '');
   }
   async function loadCatalogs() {
     try {
-      const res = await fetch('/api/catalogs');
+      const [res, st, dirRes] = await Promise.all([
+        fetch('/api/catalogs'),
+        fetch('/api/setup/state'),
+        fetch('/api/catalogs/directory'),
+      ]);
       if (res.ok) catalogs = await res.json();
-      const st = await fetch('/api/setup/state');
       if (st.ok) {
         const j = await st.json();
         defaultCatalogURL = j.defaultCatalog || '';
         defaultCatalogName = j.defaultCatalogName || defaultCatalogName;
-        catalogPresets = Array.isArray(j.catalogPresets) ? j.catalogPresets : [];
+      }
+      if (dirRes.ok) {
+        const dir = await dirRes.json();
+        catalogDirectory = Array.isArray(dir) ? dir : [];
+      } else if (defaultCatalogURL) {
+        catalogDirectory = [{ id: defaultCatalogName, name: defaultCatalogName, url: defaultCatalogURL }];
       }
     } catch {
       // list stays stale; individual actions surface their own errors
     }
   }
   onMount(loadCatalogs);
-  $: effectivePresets = catalogPresets.length
-    ? catalogPresets
-    : defaultCatalogURL
-      ? [{ id: defaultCatalogName, name: defaultCatalogName, url: defaultCatalogURL }]
-      : [];
-  $: missingPresets = effectivePresets.filter(
-    (p) => p.url && !catalogs.some((c: any) => normCatalogURL(c.url) === normCatalogURL(p.url)),
+  $: configuredCatalogURLs = new Set(catalogs.map((c: any) => normCatalogURL(c.url)).filter(Boolean));
+  $: availableCatalogs = catalogDirectory.filter(
+    (d) => d.url && !configuredCatalogURLs.has(normCatalogURL(d.url)),
   );
 
   async function addCatalogSource(name: string, rawURL: string, clearInputs: boolean) {
@@ -862,6 +878,7 @@
     const cleanURL = normCatalogURL(rawURL);
     if (!cleanName || !cleanURL) return;
     adding = true;
+    addingURL = cleanURL;
     try {
       const res = await fetch('/api/catalogs', {
         method: 'POST',
@@ -870,16 +887,18 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const added = await res.json();
-      toast(`Catalog "${added.name}" added — ${added.apps} apps`, { kind: 'success' });
+      toast(`Catalog "${added.name}" added (${added.apps} apps)`, { kind: 'success' });
       if (clearInputs) {
         newName = '';
         newURL = '';
+        showCustomCatalog = false;
       }
       await loadCatalogs();
     } catch (e: any) {
       toast(e.message || 'Add failed', { kind: 'error' });
     } finally {
       adding = false;
+      addingURL = '';
     }
   }
 
@@ -1566,43 +1585,82 @@
           <p class="text-xs text-fjord-fg-faint italic mb-3">No catalogs configured — the App Store is empty.</p>
         {/if}
 
-        <div class="flex gap-2">
-          <input
-            bind:value={newName}
-            placeholder="name (e.g. daemonless)"
-            class="w-44 shrink-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
-          />
-          <input
-            bind:value={newURL}
-            placeholder={defaultCatalogURL || 'https://…/v1/<source>'}
-            class="flex-1 min-w-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body font-mono focus:outline-none focus:border-fjord-accent"
-          />
-          <button
-            on:click={addCatalog}
-            disabled={adding || !newName.trim() || !newURL.trim()}
-            class="shrink-0 flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white text-sm font-medium py-2 px-4 rounded-lg disabled:opacity-50"
-            ><Icon name="plus" size={13} /> {adding ? 'Adding…' : 'Add'}</button
-          >
-        </div>
-        {#if missingPresets.length > 0}
-          <div class="mt-3 flex flex-wrap gap-2" data-catalog-presets>
-            {#each missingPresets as p (p.url)}
-              {#if defaultCatalogURL && normCatalogURL(p.url) === normCatalogURL(defaultCatalogURL)}
-                <button
-                  on:click={() => addCatalogSource(p.name, p.url, false)}
-                  disabled={adding}
-                  class="flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1 px-2.5 rounded-md border border-fjord-border hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
-                  ><Icon name="plus" size={12} /> Re-add the {p.name} catalog</button
-                >
-              {:else}
-                <button
-                  on:click={() => addCatalogSource(p.name, p.url, false)}
-                  disabled={adding}
-                  class="flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1 px-2.5 rounded-md border border-fjord-border hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
-                  ><Icon name="plus" size={12} /> Add {p.name} catalog</button
-                >
-              {/if}
-            {/each}
+        {#if availableCatalogs.length > 0}
+          <div class="mt-4" data-available-catalogs>
+            <div class="text-xs font-semibold text-fjord-fg-secondary uppercase tracking-wide mb-2 px-0.5">Available</div>
+            <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
+              {#each availableCatalogs as d (d.url)}
+                <div class="flex items-center gap-3 px-4 py-3">
+                  <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden text-fjord-fg-muted">
+                    {#if d.icon && !brokenDirIcons[d.url]}
+                      <img
+                        src={d.icon}
+                        alt=""
+                        class="w-5 h-5 object-contain"
+                        on:error={() => (brokenDirIcons = { ...brokenDirIcons, [d.url]: true })}
+                      />
+                    {:else}
+                      <Icon name="globe" size={16} />
+                    {/if}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-sm font-medium text-fjord-fg">{d.name}</span>
+                      {#each d.engines || [] as eng}
+                        <span class="text-[10px] font-medium font-mono px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">{eng}</span>
+                      {/each}
+                    </div>
+                    {#if d.description}
+                      <div class="text-xs text-fjord-fg-dim">{d.description}</div>
+                    {:else}
+                      <div class="text-xs text-fjord-fg-dim font-mono truncate" title={d.url}>{d.url}</div>
+                    {/if}
+                  </div>
+                  <button
+                    type="button"
+                    on:click={() => addCatalogSource(d.name, d.url, false)}
+                    disabled={adding}
+                    class="shrink-0 flex items-center gap-1.5 text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors disabled:opacity-40"
+                  >{#if adding && addingURL === normCatalogURL(d.url)}<Spinner size={12} /> Adding...{:else}Add{/if}</button>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        {#if showCustomCatalog}
+          <div class="mt-4 flex flex-wrap items-center gap-2" data-custom-catalog-form>
+            <input
+              bind:value={newName}
+              placeholder="name (e.g. homelab)"
+              class="w-44 shrink-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
+            />
+            <input
+              bind:value={newURL}
+              placeholder={defaultCatalogURL || 'https://.../v1/<source>'}
+              class="flex-1 min-w-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body font-mono focus:outline-none focus:border-fjord-accent"
+            />
+            <button
+              type="button"
+              on:click={addCatalog}
+              disabled={adding || !newName.trim() || !newURL.trim()}
+              class="shrink-0 flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white text-sm font-medium py-2 px-4 rounded-lg disabled:opacity-50"
+            ><Icon name="plus" size={13} /> {adding && addingURL === normCatalogURL(newURL) ? 'Adding...' : 'Add'}</button>
+            <button
+              type="button"
+              on:click={() => { showCustomCatalog = false; newName = ''; newURL = ''; }}
+              disabled={adding}
+              class="shrink-0 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-2 px-2.5 rounded-lg transition-colors"
+            >Cancel</button>
+          </div>
+        {:else}
+          <div class="mt-3">
+            <button
+              type="button"
+              data-custom-catalog-toggle
+              on:click={() => (showCustomCatalog = true)}
+              class="inline-flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors"
+            ><Icon name="plus" size={13} /> Add custom URL</button>
           </div>
         {/if}
       </div>

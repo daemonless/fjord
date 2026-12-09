@@ -86,6 +86,8 @@ msgstr "Monter dans <0/> — modifie le compose, <1>Enregistrer</1> pour appliqu
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/Settings.svelte
+#: src/SetupWizard.svelte
 #: src/SetupWizard.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
@@ -154,6 +156,8 @@ msgstr "Parcourir…"
 #: src/AddMount.svelte
 #: src/RemoteFolderForm.svelte
 #: src/Settings.svelte
+#: src/Settings.svelte
+#: src/SetupWizard.svelte
 #: src/SetupWizard.svelte
 msgid "Add"
 msgstr "Ajouter"
@@ -2655,10 +2659,8 @@ msgstr "Actualisation automatique désactivée"
 msgid "Catalogs refresh {0}"
 msgstr "Les catalogues s'actualisent : {0}"
 
-#. 0: added.name; 1: added.apps
-#: src/Settings.svelte
-msgid "Catalog \"{0}\" added — {1} apps"
-msgstr "Catalogue \"{0}\" ajouté — {1} applications"
+#~ msgid "Catalog \"{0}\" added — {1} apps"
+#~ msgstr "Catalogue \"{0}\" ajouté — {1} applications"
 
 #: src/Settings.svelte
 msgid "Refresh failed"
@@ -2945,9 +2947,8 @@ msgstr "Recharger ce catalogue"
 msgid "No catalogs configured — the App Store is empty."
 msgstr "Aucun catalogue configuré — la boutique est vide."
 
-#: src/Settings.svelte
-msgid "Adding…"
-msgstr "Ajout…"
+#~ msgid "Adding…"
+#~ msgstr "Ajout…"
 
 #~ msgid "<0/> Re-add the daemonless catalog"
 #~ msgstr ""
@@ -3168,10 +3169,8 @@ msgstr "{0} retiré"
 msgid "Could not remove the catalog"
 msgstr "Impossible de retirer le catalogue"
 
-#. 0: added.apps
-#: src/SetupWizard.svelte
-msgid "Catalog added — {0} apps"
-msgstr "Catalogue ajouté — {0} applications"
+#~ msgid "Catalog added — {0} apps"
+#~ msgstr "Catalogue ajouté — {0} applications"
 
 #: src/SetupWizard.svelte
 msgid "Could not add the catalog"
@@ -3241,17 +3240,15 @@ msgstr "{0} applications prêtes. Le catalogue daemonless est celui par défaut 
 msgid "No catalog configured — the store will be empty until one is added."
 msgstr "Aucun catalogue configuré — la boutique restera vide tant qu'aucun n'est ajouté."
 
-#: src/SetupWizard.svelte
-msgid "<0/> Fetching…"
-msgstr "<0/> Récupération…"
+#~ msgid "<0/> Fetching…"
+#~ msgstr "<0/> Récupération…"
 
 #: src/SetupWizard.svelte
 msgid "Where apps come from. A catalog is a URL publishing an app list, icons and install manifests. The daemonless catalog is the default; your own, or another fjord's <0>/catalog</0>, works the same way."
 msgstr "D'où viennent les applications. Un catalogue est une URL publiant une liste d'applications, des icônes et des manifestes d'installation. Le catalogue daemonless est celui par défaut ; le vôtre, ou le <0>/catalog</0> d'un autre fjord, fonctionne de la même façon."
 
-#: src/SetupWizard.svelte
-msgid "Add another catalog"
-msgstr "Ajouter un autre catalogue"
+#~ msgid "Add another catalog"
+#~ msgstr "Ajouter un autre catalogue"
 
 #: src/SetupWizard.svelte
 msgid "<0/> Looking for containers and jails already running…"
@@ -4528,12 +4525,8 @@ msgstr "Noms"
 msgid "Account"
 msgstr "Compte"
 
-#. 0: p.name
-#. 0: p.name
-#: src/Settings.svelte
-#: src/SetupWizard.svelte
-msgid "<0/> Re-add the {0} catalog"
-msgstr "<0/> Rajouter le catalogue {0}"
+#~ msgid "<0/> Re-add the {0} catalog"
+#~ msgstr "<0/> Rajouter le catalogue {0}"
 
 #: src/Settings.svelte
 msgid "Everything else comes from the daemon's environment (<0/> variables — via rc.conf on FreeBSD, the systemd unit on Linux, or the container environment). Host readiness checks live on the <1>System</1> page."
@@ -7322,9 +7315,39 @@ msgstr "Crée <0/> pour que chaque application ait ses propres points de restaur
 msgid "Backed by <0/>. Each app gets its own dataset and restore points."
 msgstr "Sur <0/>. Chaque application a son propre jeu de données et ses points de restauration."
 
-#. 0: p.name
-#. 0: p.name
+#. 0: added.apps
+#: src/SetupWizard.svelte
+msgid "Catalog added ({0} apps)"
+msgstr "Catalogue ajouté ({0} applications)"
+
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
-msgid "<0/> Add {0} catalog"
-msgstr "<0/> Ajouter le catalogue {0}"
+msgid "<0/> Adding..."
+msgstr "<0/> Ajout..."
+
+#: src/Settings.svelte
+#: src/SetupWizard.svelte
+msgid "Available"
+msgstr "Disponibles"
+
+#: src/SetupWizard.svelte
+msgid "<0/> Fetching..."
+msgstr "<0/> Récupération..."
+
+#: src/SetupWizard.svelte
+msgid "Custom catalog URL"
+msgstr "URL de catalogue personnalisée"
+
+#: src/Settings.svelte
+#: src/SetupWizard.svelte
+msgid "<0/> Add custom URL"
+msgstr "<0/> Ajouter une URL personnalisée"
+
+#. 0: added.name; 1: added.apps
+#: src/Settings.svelte
+msgid "Catalog \"{0}\" added ({1} apps)"
+msgstr "Catalogue \"{0}\" ajouté ({1} applications)"
+
+#: src/Settings.svelte
+msgid "Adding..."
+msgstr "Ajout..."
