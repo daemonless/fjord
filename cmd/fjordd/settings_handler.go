@@ -215,7 +215,7 @@ func (s *server) handleCatalogs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Name = strings.TrimSpace(req.Name)
-		req.URL = strings.TrimRight(strings.TrimSpace(req.URL), "/")
+		req.URL = catalog.NormalizeSourceURL(req.URL)
 		if req.Name == "" {
 			http.Error(w, "catalog name required", 400)
 			return
@@ -224,34 +224,54 @@ func (s *server) handleCatalogs(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		sources := s.cat.Sources()
 		id := slugify(req.Name)
 		if id == "" || id == catalog.LocalID {
 			http.Error(w, "invalid catalog name", 400)
 			return
 		}
-		for _, src := range sources {
+		for _, src := range s.cat.Sources() {
 			if src.ID == id {
 				http.Error(w, "a catalog with that name already exists", 409)
 				return
 			}
+			if catalog.NormalizeSourceURL(src.URL) == req.URL {
+				http.Error(w, "that catalog URL is already configured as "+src.Name, 409)
+				return
+			}
 		}
-		sources = append(sources, catalog.Source{ID: id, Name: req.Name, URL: req.URL})
+		newSrc := catalog.Source{ID: id, Name: req.Name, URL: req.URL}
+		// Validate and fetch synchronously before saving so a typo or broken URL
+		// never persists an unusable source into settings.json.
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		if err := s.cat.StageSource(ctx, newSrc); err != nil {
+			http.Error(w, "could not fetch catalog: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		s.catalogCfgMu.Lock()
+		sources := s.cat.Sources()
+		for _, src := range sources {
+			if src.ID == id || catalog.NormalizeSourceURL(src.URL) == req.URL {
+				s.catalogCfgMu.Unlock()
+				http.Error(w, "a catalog with that name or URL already exists", 409)
+				return
+			}
+		}
+		sources = append(sources, newSrc)
 		if err := updateSettings(s.fjordRoot, func(st *savedSettings) { st.Catalogs = sources }); err != nil {
+			s.catalogCfgMu.Unlock()
+			_ = s.cat.RemoveSourceFiles(id)
 			http.Error(w, "persist: "+err.Error(), 500)
 			return
 		}
 		s.cat.SetSources(sources)
-		// Fetch synchronously: adding a catalog whose URL is wrong should fail
-		// the add visibly, not log to a file nobody watches.
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-		defer cancel()
-		if err := s.cat.RefreshOne(ctx, id); err != nil {
-			http.Error(w, "added, but fetch failed: "+err.Error(), 502)
-			return
-		}
+		s.catalogCfgMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(catalogInfo{ID: id, Name: req.Name, URL: req.URL, Apps: s.cat.AppCount(id)})
+		json.NewEncoder(w).Encode(catalogInfo{
+			ID: id, Name: req.Name, URL: req.URL, Enabled: true,
+			Apps: s.cat.AppCount(id), Icon: s.cat.CatalogIcon(id),
+			FetchedAt: rfc3339OrEmpty(s.cat.FetchedAt(id)),
+		})
 
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -276,6 +296,7 @@ func (s *server) handleCatalogRoutes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid JSON payload", 400)
 			return
 		}
+		s.catalogCfgMu.Lock()
 		bySrc := map[string]catalog.Source{}
 		for _, s := range s.cat.Sources() {
 			bySrc[s.ID] = s
@@ -293,10 +314,12 @@ func (s *server) handleCatalogRoutes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err := updateSettings(s.fjordRoot, func(st *savedSettings) { st.Catalogs = reordered }); err != nil {
+			s.catalogCfgMu.Unlock()
 			http.Error(w, "persist: "+err.Error(), 500)
 			return
 		}
 		s.cat.SetSources(reordered)
+		s.catalogCfgMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"reordered"}`))
 
@@ -320,6 +343,7 @@ func (s *server) handleCatalogRoutes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid JSON payload", 400)
 			return
 		}
+		s.catalogCfgMu.Lock()
 		sources := s.cat.Sources()
 		found := false
 		for i := range sources {
@@ -329,14 +353,17 @@ func (s *server) handleCatalogRoutes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
+			s.catalogCfgMu.Unlock()
 			http.Error(w, "no such catalog", 404)
 			return
 		}
 		if err := updateSettings(s.fjordRoot, func(st *savedSettings) { st.Catalogs = sources }); err != nil {
+			s.catalogCfgMu.Unlock()
 			http.Error(w, "persist: "+err.Error(), 500)
 			return
 		}
 		s.cat.SetSources(sources)
+		s.catalogCfgMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(catalogInfo{ID: id, Enabled: req.Enabled, Apps: s.cat.AppCount(id)})
 
@@ -353,6 +380,7 @@ func (s *server) handleCatalogRoutes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "catalog name required", 400)
 			return
 		}
+		s.catalogCfgMu.Lock()
 		sources := s.cat.Sources()
 		found := false
 		for i := range sources {
@@ -362,19 +390,23 @@ func (s *server) handleCatalogRoutes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
+			s.catalogCfgMu.Unlock()
 			http.Error(w, "no such catalog", 404)
 			return
 		}
 		if err := updateSettings(s.fjordRoot, func(st *savedSettings) { st.Catalogs = sources }); err != nil {
+			s.catalogCfgMu.Unlock()
 			http.Error(w, "persist: "+err.Error(), 500)
 			return
 		}
 		s.cat.SetSources(sources)
+		s.catalogCfgMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "renamed", "name": name})
 
 	case len(parts) == 1 && r.Method == http.MethodDelete:
 		if id != catalog.LocalID {
+			s.catalogCfgMu.Lock()
 			var kept []catalog.Source
 			found := false
 			for _, src := range s.cat.Sources() {
@@ -385,16 +417,19 @@ func (s *server) handleCatalogRoutes(w http.ResponseWriter, r *http.Request) {
 				kept = append(kept, src)
 			}
 			if !found {
+				s.catalogCfgMu.Unlock()
 				http.Error(w, "no such catalog", 404)
 				return
 			}
 			// A deliberate removal must stick: an empty list is never "fresh
 			// install" again after this.
 			if err := updateSettings(s.fjordRoot, func(st *savedSettings) { st.Catalogs = kept; st.CatalogBootstrapped = true }); err != nil {
+				s.catalogCfgMu.Unlock()
 				http.Error(w, "persist: "+err.Error(), 500)
 				return
 			}
 			s.cat.SetSources(kept)
+			s.catalogCfgMu.Unlock()
 		}
 		if err := s.cat.RemoveSourceFiles(id); err != nil {
 			http.Error(w, "remove cache: "+err.Error(), 500)

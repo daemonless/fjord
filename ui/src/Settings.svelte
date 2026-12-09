@@ -825,8 +825,13 @@
   let confirmDelete = '';
   $: movableCount = catalogs.filter((c) => !c.builtin).length;
 
+  type CatalogPreset = { id: string; name: string; url: string };
   let defaultCatalogURL = '';
   let defaultCatalogName = 'daemonless';
+  let catalogPresets: CatalogPreset[] = [];
+  function normCatalogURL(u: string): string {
+    return (u || '').trim().replace(/\/+$/, '').replace(/\/catalog\.json$/i, '').replace(/\/+$/, '');
+  }
   async function loadCatalogs() {
     try {
       const res = await fetch('/api/catalogs');
@@ -836,41 +841,50 @@
         const j = await st.json();
         defaultCatalogURL = j.defaultCatalog || '';
         defaultCatalogName = j.defaultCatalogName || defaultCatalogName;
+        catalogPresets = Array.isArray(j.catalogPresets) ? j.catalogPresets : [];
       }
     } catch {
       // list stays stale; individual actions surface their own errors
     }
   }
   onMount(loadCatalogs);
-  // The default catalog is an ordinary source; once removed, one click puts it back.
-  $: hasDefault = !defaultCatalogURL || catalogs.some((c: any) => (c.url || '').replace(/\/+$/, '') === defaultCatalogURL.replace(/\/+$/, ''));
-  function readdDefault() {
-    newName = defaultCatalogName;
-    newURL = defaultCatalogURL;
-    addCatalog();
-  }
+  $: effectivePresets = catalogPresets.length
+    ? catalogPresets
+    : defaultCatalogURL
+      ? [{ id: defaultCatalogName, name: defaultCatalogName, url: defaultCatalogURL }]
+      : [];
+  $: missingPresets = effectivePresets.filter(
+    (p) => p.url && !catalogs.some((c: any) => normCatalogURL(c.url) === normCatalogURL(p.url)),
+  );
 
-  async function addCatalog() {
-    if (!newName.trim() || !newURL.trim()) return;
+  async function addCatalogSource(name: string, rawURL: string, clearInputs: boolean) {
+    const cleanName = name.trim();
+    const cleanURL = normCatalogURL(rawURL);
+    if (!cleanName || !cleanURL) return;
     adding = true;
     try {
       const res = await fetch('/api/catalogs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newName.trim(), url: newURL.trim() }),
+        body: JSON.stringify({ name: cleanName, url: cleanURL }),
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const added = await res.json();
       toast(`Catalog "${added.name}" added — ${added.apps} apps`, { kind: 'success' });
-      newName = '';
-      newURL = '';
+      if (clearInputs) {
+        newName = '';
+        newURL = '';
+      }
       await loadCatalogs();
     } catch (e: any) {
       toast(e.message || 'Add failed', { kind: 'error' });
-      await loadCatalogs(); // an add can persist but fail its first fetch
     } finally {
       adding = false;
     }
+  }
+
+  function addCatalog() {
+    return addCatalogSource(newName, newURL, true);
   }
 
   async function refreshCatalog(id: string) {
@@ -1570,13 +1584,26 @@
             ><Icon name="plus" size={13} /> {adding ? 'Adding…' : 'Add'}</button
           >
         </div>
-        {#if !hasDefault}
-          <button
-            on:click={readdDefault}
-            disabled={adding}
-            class="mt-3 flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1 px-2.5 rounded-md border border-fjord-border hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
-            ><Icon name="plus" size={12} /> Re-add the {defaultCatalogName} catalog</button
-          >
+        {#if missingPresets.length > 0}
+          <div class="mt-3 flex flex-wrap gap-2" data-catalog-presets>
+            {#each missingPresets as p (p.url)}
+              {#if defaultCatalogURL && normCatalogURL(p.url) === normCatalogURL(defaultCatalogURL)}
+                <button
+                  on:click={() => addCatalogSource(p.name, p.url, false)}
+                  disabled={adding}
+                  class="flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1 px-2.5 rounded-md border border-fjord-border hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
+                  ><Icon name="plus" size={12} /> Re-add the {p.name} catalog</button
+                >
+              {:else}
+                <button
+                  on:click={() => addCatalogSource(p.name, p.url, false)}
+                  disabled={adding}
+                  class="flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1 px-2.5 rounded-md border border-fjord-border hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
+                  ><Icon name="plus" size={12} /> Add {p.name} catalog</button
+                >
+              {/if}
+            {/each}
+          </div>
         {/if}
       </div>
 

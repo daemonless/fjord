@@ -2417,8 +2417,10 @@ export class DemoSandbox {
 
     if (method === 'POST' && path === '/api/catalogs') {
       const name = String(body.name || 'custom').trim();
-      const url = String(body.url || '').trim();
+      const url = String(body.url || '').trim().replace(/\/+$/, '').replace(/\/catalog\.json$/i, '').replace(/\/+$/, '');
       if (!url) return { status: 400, text: 'catalog URL is required' };
+      const dup = list.find((c) => String(c.url || '').trim().replace(/\/+$/, '').replace(/\/catalog\.json$/i, '').replace(/\/+$/, '') === url);
+      if (dup) return { status: 409, text: `that catalog URL is already configured as ${dup.name}` };
       let id = slugify(name || 'catalog');
       if (list.some((c) => c.id === id)) id = `${id}-${list.length + 1}`;
       const entry = {

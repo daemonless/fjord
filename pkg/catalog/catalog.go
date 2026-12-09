@@ -75,6 +75,24 @@ func New(dir string, sources []Source) *Cache {
 	}
 }
 
+// NormalizeSourceURL trims whitespace, trailing slashes, and a trailing
+// /catalog.json path segment so pasting a direct catalog.json link resolves to
+// its base directory.
+func NormalizeSourceURL(raw string) string {
+	s := strings.TrimRight(strings.TrimSpace(raw), "/")
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return s
+	}
+	p := strings.TrimRight(u.Path, "/")
+	if strings.HasSuffix(strings.ToLower(p), "/catalog.json") {
+		u.Path = strings.TrimRight(p[:len(p)-len("/catalog.json")], "/")
+		u.RawPath = ""
+		return strings.TrimRight(u.String(), "/")
+	}
+	return s
+}
+
 // ValidSourceURL checks that raw is a valid catalog URL: https:// is required
 // unless the host is localhost, loopback, or a private/link-local IP address.
 func ValidSourceURL(raw string) error {
@@ -161,6 +179,102 @@ func (c *Cache) RefreshAll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+type fetchedIcon struct {
+	rel  string
+	data []byte
+}
+
+type fetchedCatalog struct {
+	raw   []byte
+	icons []fetchedIcon
+}
+
+// fetchSource downloads and parses a source's catalog.json and icons in memory
+// with no cache lock held, so slow remote fetches never stall store or plan reads.
+func (c *Cache) fetchSource(ctx context.Context, src Source) (*fetchedCatalog, error) {
+	raw, err := c.fetch(ctx, src, "catalog.json")
+	if err != nil {
+		return nil, fmt.Errorf("fetch catalog.json: %w", err)
+	}
+	var doc struct {
+		Icon string           `json:"icon"` // catalog-level branding icon
+		Apps []map[string]any `json:"apps"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("parse catalog.json: %w", err)
+	}
+	if doc.Apps == nil {
+		return nil, errors.New("parse catalog.json: missing apps list")
+	}
+
+	type iconJob struct {
+		appID string // "" = catalog branding icon
+		icon  string
+	}
+	var jobs []iconJob
+	if doc.Icon != "" {
+		jobs = append(jobs, iconJob{icon: doc.Icon})
+	}
+	for _, a := range doc.Apps {
+		appID, _ := a["id"].(string)
+		icon, _ := a["icon"].(string)
+		if appID != "" && icon != "" {
+			jobs = append(jobs, iconJob{appID: appID, icon: icon})
+		}
+	}
+
+	results := make([]fetchedIcon, len(jobs))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, job := range jobs {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, j iconJob) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			data, ext, ok := c.pullIcon(ctx, src, j.icon)
+			if !ok {
+				return
+			}
+			rel := "icon" + ext
+			if j.appID != "" {
+				rel = filepath.Join("icons", safeID(j.appID)+ext)
+			}
+			results[idx] = fetchedIcon{rel: rel, data: data}
+		}(i, job)
+	}
+	wg.Wait()
+
+	icons := make([]fetchedIcon, 0, len(jobs))
+	for _, ic := range results {
+		if ic.rel != "" {
+			icons = append(icons, ic)
+		}
+	}
+	return &fetchedCatalog{raw: raw, icons: icons}, nil
+}
+
+// writeSource commits a fetched catalog and its icons under c.dir/<srcID>/.
+// Caller holds c.mu.Lock().
+func (c *Cache) writeSource(srcID string, fc *fetchedCatalog) error {
+	baseDir := filepath.Join(c.dir, safeID(srcID))
+	if err := os.MkdirAll(filepath.Join(baseDir, "icons"), 0o755); err != nil {
+		return err
+	}
+	for _, ic := range fc.icons {
+		writeAtomic(filepath.Join(baseDir, ic.rel), ic.data)
+	}
+	// Manifests are fetched lazily at install and cached; a refresh must drop
+	// them or the wizard keeps serving the manifest from the first install.
+	os.RemoveAll(filepath.Join(baseDir, "manifests"))
+	// The published document is stored verbatim: unknown fields survive, and
+	// all path rewriting happens at merge time.
+	return writeAtomic(filepath.Join(baseDir, "catalog.json"), fc.raw)
+}
+
 // RefreshOne re-fetches a single source's catalog.json + icons and clears its
 // cached manifests, which are re-fetched lazily on the next install.
 func (c *Cache) RefreshOne(ctx context.Context, id string) error {
@@ -168,51 +282,34 @@ func (c *Cache) RefreshOne(ctx context.Context, id string) error {
 	if !ok {
 		return fmt.Errorf("no such catalog %q", id)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	raw, err := c.fetch(ctx, src, "catalog.json")
+	fc, err := c.fetchSource(ctx, src)
 	if err != nil {
-		return fmt.Errorf("fetch catalog.json: %w", err)
-	}
-	var doc struct {
-		Icon string           `json:"icon"` // catalog-level branding icon
-		Apps []map[string]any `json:"apps"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("parse catalog.json: %w", err)
-	}
-
-	iconDir := filepath.Join(c.dir, src.ID, "icons")
-	if err := os.MkdirAll(iconDir, 0o755); err != nil {
 		return err
 	}
-
-	if doc.Icon != "" {
-		if data, ext, ok := c.pullIcon(ctx, src, doc.Icon); ok {
-			writeAtomic(filepath.Join(c.dir, src.ID, "icon"+ext), data)
-		}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Re-check under the lock so a source deleted mid-refresh never writes
+	// stale files back to disk.
+	cur, ok := c.source(id)
+	if !ok || NormalizeSourceURL(cur.URL) != NormalizeSourceURL(src.URL) {
+		return nil
 	}
-	for _, a := range doc.Apps {
-		appID, _ := a["id"].(string)
-		icon, _ := a["icon"].(string)
-		if appID == "" || icon == "" {
-			continue
-		}
-		data, ext, ok := c.pullIcon(ctx, src, icon)
-		if !ok {
-			continue // merge falls back to the letter placeholder
-		}
-		writeAtomic(filepath.Join(iconDir, safeID(appID)+ext), data)
+	return c.writeSource(src.ID, fc)
+}
+
+// StageSource validates and caches a newly submitted source before it is added
+// to settings, leaving disk and configured sources untouched if fetching fails.
+func (c *Cache) StageSource(ctx context.Context, src Source) error {
+	fc, err := c.fetchSource(ctx, src)
+	if err != nil {
+		return err
 	}
-
-	// Manifests are fetched lazily at install and cached; a refresh must drop
-	// them or the wizard keeps serving the manifest from the first install.
-	os.RemoveAll(filepath.Join(c.dir, src.ID, "manifests"))
-
-	// The published document is stored verbatim: unknown fields survive, and
-	// all path rewriting happens at merge time.
-	return writeAtomic(filepath.Join(c.dir, src.ID, "catalog.json"), raw)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.source(src.ID); exists {
+		return fmt.Errorf("a catalog with that name already exists")
+	}
+	return c.writeSource(src.ID, fc)
 }
 
 // Merged builds the store document served at /catalog/catalog.json: one entry
@@ -414,6 +511,8 @@ func (c *Cache) AppCount(id string) int {
 // manifests). For LocalID that means the root-level seed files only -- never
 // the per-source dirs beside them.
 func (c *Cache) RemoveSourceFiles(id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if id == LocalID {
 		var errs []error
 		errs = append(errs, os.Remove(filepath.Join(c.dir, "catalog.json")))

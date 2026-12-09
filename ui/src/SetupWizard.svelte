@@ -232,11 +232,16 @@
 
   // ---- 3. catalog ----
   type CatalogRow = { id: string; name: string; url: string; apps: number; icon?: string; builtin?: boolean };
+  type CatalogPreset = { id: string; name: string; url: string };
   let catalogs: CatalogRow[] = [];
   let catalogURL = ''; // "add another" input; the default catalog is already configured
   let defaultCatalogURL = '';
   let defaultCatalogName = 'daemonless';
+  let catalogPresets: CatalogPreset[] = [];
   let addingCatalog = false;
+  function normCatalogURL(u: string): string {
+    return (u || '').trim().replace(/\/+$/, '').replace(/\/catalog\.json$/i, '').replace(/\/+$/, '');
+  }
   async function loadCatalog() {
     try {
       const st = await fetch('/api/setup/state');
@@ -244,6 +249,7 @@
         const j = await st.json();
         defaultCatalogURL = j.defaultCatalog || '';
         defaultCatalogName = j.defaultCatalogName || defaultCatalogName;
+        catalogPresets = Array.isArray(j.catalogPresets) ? j.catalogPresets : [];
       }
       const r = await fetch('/api/catalogs');
       if (r.ok) catalogs = ((await r.json()) || []).filter((c: CatalogRow) => !c.builtin);
@@ -262,18 +268,25 @@
       toast(e.message || 'Could not remove the catalog', { kind: 'error' });
     }
   }
-  // The default catalog is just another source: once removed it can be put
-  // back with one click instead of retyping the URL.
-  $: hasDefault = !defaultCatalogURL || catalogs.some((c) => c.url.replace(/\/+$/, '') === defaultCatalogURL.replace(/\/+$/, ''));
-  async function addCatalog(raw = catalogURL) {
+  $: effectivePresets = catalogPresets.length
+    ? catalogPresets
+    : defaultCatalogURL
+      ? [{ id: defaultCatalogName, name: defaultCatalogName, url: defaultCatalogURL }]
+      : [];
+  $: missingPresets = effectivePresets.filter(
+    (p) => p.url && !catalogs.some((c) => normCatalogURL(c.url) === normCatalogURL(p.url)),
+  );
+  async function addCatalog(raw = catalogURL, explicitName = '') {
     addingCatalog = true;
     try {
-      const url = raw.trim().replace(/\/catalog\.json$/, '').replace(/\/+$/, '');
-      let name = 'daemonless';
-      try {
-        const u = new URL(url);
-        name = u.pathname.split('/').filter(Boolean).pop() || u.hostname.split('.')[0] || name;
-      } catch {}
+      const url = normCatalogURL(raw);
+      let name = explicitName.trim() || 'daemonless';
+      if (!explicitName.trim()) {
+        try {
+          const u = new URL(url);
+          name = u.pathname.split('/').filter(Boolean).pop() || u.hostname.split('.')[0] || name;
+        } catch {}
+      }
       const r = await fetch('/api/catalogs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -282,7 +295,7 @@
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
       const added = await r.json();
       toast(`Catalog added — ${added.apps} apps`, { kind: 'success' });
-      catalogURL = '';
+      if (!explicitName) catalogURL = '';
       await loadCatalog();
     } catch (e: any) {
       toast(e.message || 'Could not add the catalog', { kind: 'error' });
@@ -580,13 +593,26 @@
             >{#if addingCatalog}<Spinner size={13} /> Fetching…{:else}Add{/if}</button
           >
         </div>
-        {#if !hasDefault}
-          <button
-            on:click={() => addCatalog(defaultCatalogURL)}
-            disabled={addingCatalog}
-            class="mt-3 flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1 px-2.5 rounded-md border border-fjord-border hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
-            ><Icon name="plus" size={12} /> Re-add the {defaultCatalogName} catalog</button
-          >
+        {#if missingPresets.length > 0}
+          <div class="mt-3 flex flex-wrap gap-2" data-catalog-presets>
+            {#each missingPresets as p (p.url)}
+              {#if defaultCatalogURL && normCatalogURL(p.url) === normCatalogURL(defaultCatalogURL)}
+                <button
+                  on:click={() => addCatalog(p.url, p.name)}
+                  disabled={addingCatalog}
+                  class="flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1 px-2.5 rounded-md border border-fjord-border hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
+                  ><Icon name="plus" size={12} /> Re-add the {p.name} catalog</button
+                >
+              {:else}
+                <button
+                  on:click={() => addCatalog(p.url, p.name)}
+                  disabled={addingCatalog}
+                  class="flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1 px-2.5 rounded-md border border-fjord-border hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
+                  ><Icon name="plus" size={12} /> Add {p.name} catalog</button
+                >
+              {/if}
+            {/each}
+          </div>
         {/if}
       {:else if step === 3}
         {#if candidates.length || !candidatesLoading}
