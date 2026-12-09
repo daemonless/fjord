@@ -62,6 +62,7 @@ type server struct {
 
 	segs segmentCache // what each bridge's wire said when probed (network_segment.go)
 
+	catalogCfgMu   sync.Mutex // serializes configured catalog list edits (settings_handler.go)
 	catalogAutoMu  sync.Mutex // last automatic catalog refresh (catalog_scheduler.go)
 	catalogAutoAt  time.Time
 	catalogAutoErr string

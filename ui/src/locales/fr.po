@@ -1813,17 +1813,15 @@ msgstr "Pas sur AppJail avec ce catalogue : il n'a pas de forme AppJail pour cet
 msgid "Options <0/>"
 msgstr "Options <0/>"
 
-#: src/InstallWizard.svelte
-msgid "Only one catalog offers this app"
-msgstr "Un seul catalogue propose cette application"
+#~ msgid "Only one catalog offers this app"
+#~ msgstr "Un seul catalogue propose cette application"
 
 #: src/InstallWizard.svelte
 msgid "Choose which catalog to install from"
 msgstr "Choisir depuis quel catalogue installer"
 
-#: src/InstallWizard.svelte
-msgid "Repository"
-msgstr "Dépôt"
+#~ msgid "Repository"
+#~ msgstr "Dépôt"
 
 #: src/InstallWizard.svelte
 msgid "Loading versions…"
@@ -3135,6 +3133,7 @@ msgstr "Les applications tournent dans des jails FreeBSD, avec podman, AppJail, 
 msgid "Welcome"
 msgstr "Bienvenue"
 
+#: src/InstallWizard.svelte
 #: src/SetupWizard.svelte
 #: src/SetupWizard.svelte
 msgid "Catalog"
@@ -4529,8 +4528,8 @@ msgstr "Noms"
 msgid "Account"
 msgstr "Compte"
 
-#. 0: defaultCatalogName
-#. 0: defaultCatalogName
+#. 0: p.name
+#. 0: p.name
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
 msgid "<0/> Re-add the {0} catalog"
@@ -7322,3 +7321,10 @@ msgstr "Crée <0/> pour que chaque application ait ses propres points de restaur
 #: src/SetupWizard.svelte
 msgid "Backed by <0/>. Each app gets its own dataset and restore points."
 msgstr "Sur <0/>. Chaque application a son propre jeu de données et ses points de restauration."
+
+#. 0: p.name
+#. 0: p.name
+#: src/Settings.svelte
+#: src/SetupWizard.svelte
+msgid "<0/> Add {0} catalog"
+msgstr "<0/> Ajouter le catalogue {0}"

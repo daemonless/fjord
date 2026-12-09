@@ -967,14 +967,17 @@
   });
 
   // (Re)load the manifest whenever the chosen source changes. All per-manifest
-  // state is reset so switching repository can't leak the previous one's
-  // variables, trains or pins.
+  // state is reset so switching catalog can't leak the previous one's
+  // variables, trains or pins; manifestSeq drops any slower response from an
+  // earlier catalog selection.
   let loadedIdx = -1;
+  let manifestSeq = 0;
   $: if (activeSource && sourceIdx !== loadedIdx) {
     loadedIdx = sourceIdx;
     loadManifest();
   }
   async function loadManifest() {
+    const seq = ++manifestSeq;
     loading = true;
     error = null;
     manifestText = '';
@@ -991,19 +994,24 @@
     touched.clear();
     proxiedFor = null; // another catalog's manifest: set its own afresh
     await storageReady;
+    if (seq !== manifestSeq) return;
     try {
       const params = new URLSearchParams();
       if (activeSource?.catalog) params.set('catalog', activeSource.catalog);
       if (engineChoice) params.set('engine', engineChoice);
       if (appDataChoice) params.set('appData', appDataChoice);
       const planRes = appId ? await fetch(`/api/apps/${encodeURIComponent(appId)}/plan?${params}`, { cache: 'no-store' }) : null;
+      if (seq !== manifestSeq) return;
       const planData = planRes && planRes.ok ? await planRes.json() : null;
+      if (seq !== manifestSeq) return;
       if (planData) {
         manifestText = planData.manifest || '';
       } else {
         const res = await fetch(manifestUrl, { cache: 'no-store' });
+        if (seq !== manifestSeq) return;
         if (!res.ok) throw new Error('Failed to fetch manifest');
         manifestText = await res.text();
+        if (seq !== manifestSeq) return;
       }
       const parsed: any = yaml.load(manifestText);
       baseSvcNames = Object.keys(parsed?.services ?? {});
@@ -1083,9 +1091,10 @@
       }
       loadVersions();
     } catch (e: any) {
+      if (seq !== manifestSeq) return;
       error = e.message;
     } finally {
-      loading = false;
+      if (seq === manifestSeq) loading = false;
     }
   }
 
@@ -1161,7 +1170,29 @@
       >
     </div>
 
-    <div class="p-6 overflow-y-auto flex-1">
+    <div class="p-6 overflow-y-auto flex-1 space-y-5">
+      {#if sources.length > 1}
+        <div class="flex flex-col gap-1" data-wizard-catalog>
+          <label class="text-sm font-semibold text-fjord-fg-secondary" for="repo">Catalog</label>
+          <div class="flex items-center gap-2">
+            {#if activeSource?.catalog_icon}
+              <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden">
+                <img src={activeSource.catalog_icon} alt={activeSource.catalog_name} class="w-5 h-5 object-contain" />
+              </div>
+            {/if}
+            <select
+              id="repo"
+              bind:value={sourceIdx}
+              title="Choose which catalog to install from"
+              class="flex-1 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
+            >
+              {#each sources as s, i}
+                <option value={i}>{s.catalog_name}</option>
+              {/each}
+            </select>
+          </div>
+        </div>
+      {/if}
       {#if loading}
         <div class="flex items-center gap-3 text-fjord-fg-muted"><Spinner size={18} /> Loading configuration…</div>
       {:else if error}
@@ -1595,29 +1626,6 @@
 
           {#if showOptions}
             <div class="space-y-5">
-              {#if sources.length > 1}
-          <div class="flex flex-col gap-1">
-            <label class="text-sm font-semibold text-fjord-fg-secondary" for="repo">Repository</label>
-            <div class="flex items-center gap-2">
-              {#if activeSource?.catalog_icon}
-                <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden">
-                  <img src={activeSource.catalog_icon} alt={activeSource.catalog_name} class="w-5 h-5 object-contain" />
-                </div>
-              {/if}
-              <select
-                id="repo"
-                bind:value={sourceIdx}
-                disabled={sources.length < 2}
-                title={sources.length < 2 ? 'Only one catalog offers this app' : 'Choose which catalog to install from'}
-                class="flex-1 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {#each sources as s, i}
-                  <option value={i}>{s.catalog_name}</option>
-                {/each}
-              </select>
-            </div>
-          </div>
-              {/if}
           {#if variants.length}
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <!-- One variant (most apps): nothing to choose, only Updates. -->

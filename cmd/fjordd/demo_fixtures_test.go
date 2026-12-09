@@ -1801,6 +1801,7 @@ x-fjord:
 	about["hostTimezone"] = "UTC"
 	about["directHost"] = "192.168.1.10"
 	bundle.Get["/api/about"] = marshalJSON(about)
+	bundle.Get["/api/setup/state"] = marshalJSON(setupStatePayload("freebsd", true))
 
 	bundle.Get["/api/engine"] = marshalJSON(map[string]any{
 		"default": "podman",
