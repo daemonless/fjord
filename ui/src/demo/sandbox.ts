@@ -938,6 +938,29 @@ export class DemoSandbox {
       return { status: 200, json: { ok: true } };
     }
 
+    if (method === 'GET' && path === '/api/catalogs/directory') {
+      if (!Array.isArray(this.state.get['/api/catalogs/directory'])) {
+        const hostOS = String(this.state.get['/api/about']?.os || 'freebsd');
+        let entries: any[] = [];
+        try {
+          const res = await realFetch('https://catalog.daemonless.io/v1/catalogs.json');
+          if (res.ok) {
+            const doc = await res.json();
+            const raw = Array.isArray(doc) ? doc : Array.isArray(doc?.catalogs) ? doc.catalogs : [];
+            entries = raw.filter((e: any) => !Array.isArray(e?.os) || e.os.length === 0 || e.os.includes(hostOS));
+          }
+        } catch {}
+        if (entries.length === 0) {
+          const st = this.state.get['/api/setup/state'] || {};
+          if (st.defaultCatalog) {
+            entries = [{ id: st.defaultCatalogName || 'daemonless', name: st.defaultCatalogName || 'daemonless', url: st.defaultCatalog }];
+          }
+        }
+        this.state.get['/api/catalogs/directory'] = entries;
+      }
+      return { status: 200, json: this.state.get['/api/catalogs/directory'] };
+    }
+
     if (path === '/api/catalogs' || path.startsWith('/api/catalogs/')) {
       if (method !== 'GET') {
         return await this.mutateCatalogs(method, path, parseBody(), realFetch);

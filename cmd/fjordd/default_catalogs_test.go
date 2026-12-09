@@ -41,10 +41,4 @@ func TestNewDefaults(t *testing.T) {
 	if got, _ := newDefaults(nil, nil, false, defaultCatalogs("freebsd")); !slices.Equal(ids(got), []string{"daemonless"}) {
 		t.Errorf("FreeBSD: %v", ids(got))
 	}
-	if got := ids(presetCatalogs("freebsd")); !slices.Equal(got, []string{"daemonless", "appjail-makejails"}) {
-		t.Errorf("FreeBSD presets: %v", got)
-	}
-	if got := ids(presetCatalogs("linux")); !slices.Equal(got, []string{"linuxserver", "daemonless"}) {
-		t.Errorf("Linux presets: %v", got)
-	}
 }

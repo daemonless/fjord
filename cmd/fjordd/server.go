@@ -62,8 +62,9 @@ type server struct {
 
 	segs segmentCache // what each bridge's wire said when probed (network_segment.go)
 
-	catalogCfgMu   sync.Mutex // serializes configured catalog list edits (settings_handler.go)
-	catalogAutoMu  sync.Mutex // last automatic catalog refresh (catalog_scheduler.go)
+	catalogDir     catalogDirCache // remote catalog directory index (catalog_directory.go)
+	catalogCfgMu   sync.Mutex      // serializes configured catalog list edits (settings_handler.go)
+	catalogAutoMu  sync.Mutex      // last automatic catalog refresh (catalog_scheduler.go)
 	catalogAutoAt  time.Time
 	catalogAutoErr string
 }
@@ -306,6 +307,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/jobs/", s.handleJobByID)
 	mux.HandleFunc("/api/browse", s.handleBrowse)
 	mux.HandleFunc("/api/catalogs", s.handleCatalogs)
+	mux.HandleFunc("/api/catalogs/directory", s.handleCatalogDirectory)
 	mux.HandleFunc("/api/catalogs/", s.handleCatalogRoutes)
 }
 
