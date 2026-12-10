@@ -1,11 +1,35 @@
 <script lang="ts">
   import { joinable } from './planSeed';
-  import { onMount } from 'svelte';
+  import { createEventDispatcher, onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import EmptyState from './EmptyState.svelte';
   import { toast } from './toast';
   import FixSnippet from './FixSnippet.svelte';
+  import PublishedPorts, { type PortRow } from './PublishedPorts.svelte';
+
+  const dispatch = createEventDispatcher<{ selectStack: string }>();
+
+  let activeTab: 'networks' | 'ports' = 'networks';
+  let ports: PortRow[] = [];
+  let portsLoading = false;
+
+  async function loadPorts() {
+    portsLoading = true;
+    try {
+      const r = await fetch('/api/ports');
+      if (r.ok) ports = await r.json();
+    } catch {
+      // keep last known rows on transient error
+    } finally {
+      portsLoading = false;
+    }
+  }
+
+  function selectTab(tab: 'networks' | 'ports') {
+    activeTab = tab;
+    if (tab === 'ports') loadPorts();
+  }
 
   type NetworkUser = {
     stack?: string;
@@ -100,6 +124,7 @@
     const dflt = fetch('/api/settings/network')
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
+    const portsReq = loadPorts();
     try {
       const res = await fetch('/api/networks');
       if (!res.ok) throw new Error(await res.text());
@@ -112,6 +137,7 @@
     // Advisory: a failure here disables creating but must not hide, or delay,
     // the networks that already exist.
     await host;
+    await portsReq;
     const d = await dflt;
     defaultFor = d?.forEngine ?? {};
   }
@@ -808,12 +834,16 @@
     <div>
       <h2 class="text-2xl font-bold text-fjord-fg">Networks</h2>
       <p class="text-sm text-fjord-fg-dim">
-        Give a stack its own address instead of publishing ports on the host. Attach one when
-        installing, or from a stack's <b class="text-fjord-fg-muted">Resources</b> tab.
+        {#if activeTab === 'ports'}
+          Host ports currently published or reserved by containers on this host.
+        {:else}
+          Give a stack its own address instead of publishing ports on the host. Attach one when
+          installing, or from a stack's <b class="text-fjord-fg-muted">Resources</b> tab.
+        {/if}
       </p>
     </div>
     <div class="flex items-center gap-2 shrink-0">
-    {#if kinds.length > 0}
+    {#if kinds.length > 0 && activeTab === 'networks'}
       <button
         on:click={openCreate}
         class="flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm"
@@ -823,8 +853,35 @@
     </div>
   </div>
 
+  <div class="flex gap-1 mb-4 border-b border-fjord-border shrink-0">
+    <button
+      type="button"
+      on:click={() => selectTab('networks')}
+      class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'networks'
+        ? 'border-fjord-accent text-fjord-fg'
+        : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}"
+    >Networks</button>
+    <button
+      type="button"
+      on:click={() => selectTab('ports')}
+      class="px-4 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'ports'
+        ? 'border-fjord-accent text-fjord-fg'
+        : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}"
+    >Published ports</button>
+  </div>
+
   <div class="flex-1 overflow-y-auto">
-    {#if loading}
+    {#if activeTab === 'ports'}
+      {#if portsLoading && ports.length === 0}
+        <div class="flex items-center gap-3 text-fjord-fg-dim text-sm"><Spinner size={18} /> Loading…</div>
+      {:else}
+        <PublishedPorts
+          rows={ports}
+          {showEngines}
+          on:selectStack={(e) => dispatch('selectStack', e.detail)}
+        />
+      {/if}
+    {:else if loading}
       <div class="flex items-center gap-3 text-fjord-fg-dim text-sm"><Spinner size={18} /> Loading…</div>
     {:else if error}
       <EmptyState icon="alert" title="Networks Unavailable" description={error} />

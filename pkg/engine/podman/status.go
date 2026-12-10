@@ -45,6 +45,7 @@ type libpodPort struct {
 	HostPort      int    `json:"host_port"`
 	ContainerPort int    `json:"container_port"`
 	Protocol      string `json:"protocol"`
+	HostIP        string `json:"host_ip"`
 }
 
 // libpodPorts holds one entry per port. podman folds consecutive ports into
@@ -239,6 +240,67 @@ func (b *Backend) UsedPorts(ctx context.Context) (map[string]string, error) {
 	return out, nil
 }
 
+// PublishedPorts returns every running or created container's published host
+// ports on the Podman runtime, including standalone containers outside fjord.
+func (b *Backend) PublishedPorts(ctx context.Context) ([]engine.PublishedContainerPorts, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/containers/json?all=true", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := b.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("libpod containers/json: unexpected status %s", resp.Status)
+	}
+	var containers []libpodContainer
+	if err := json.NewDecoder(resp.Body).Decode(&containers); err != nil {
+		return nil, err
+	}
+	var out []engine.PublishedContainerPorts
+	for _, c := range containers {
+		if c.State != "running" && c.State != "created" && c.State != "configured" {
+			continue
+		}
+		var ports []engine.Port
+		for _, p := range c.Ports {
+			if p.HostPort > 0 {
+				proto := p.Protocol
+				if proto == "" {
+					proto = "tcp"
+				}
+				ports = append(ports, engine.Port{
+					HostIP:        p.HostIP,
+					HostPort:      p.HostPort,
+					ContainerPort: p.ContainerPort,
+					Protocol:      proto,
+				})
+			}
+		}
+		if len(ports) == 0 {
+			continue
+		}
+		name := ""
+		if len(c.Names) > 0 {
+			name = strings.TrimPrefix(c.Names[0], "/")
+		}
+		proj := c.Labels["io.podman.compose.project"]
+		if proj == "" {
+			proj = c.Labels["com.docker.compose.project"]
+		}
+		out = append(out, engine.PublishedContainerPorts{
+			Container: name,
+			Project:   proj,
+			Service:   composeService(c.Labels),
+			State:     c.State,
+			Ports:     ports,
+		})
+	}
+	return out, nil
+}
+
 // composeService is the compose service a container runs. Older podman-compose
 // labels it io.podman.compose.service; 1.3.0 (Debian 13) writes only
 // com.docker.compose.service, and reading the first alone left every service
@@ -285,7 +347,7 @@ func aggregateStatusWithRestarts(containers []libpodContainer, restarts map[stri
 		var ports []engine.Port
 		for _, p := range c.Ports {
 			if p.HostPort > 0 {
-				ports = append(ports, engine.Port{HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Protocol})
+				ports = append(ports, engine.Port{HostIP: p.HostIP, HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Protocol})
 			}
 		}
 		cs := engine.ContainerStatus{Name: name, ID: c.ID, Service: composeService(c.Labels), State: c.State, Ports: ports, Exposed: exposedTCP(c),

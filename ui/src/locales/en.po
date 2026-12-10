@@ -451,6 +451,7 @@ msgstr "Multi-service stack"
 #: src/AppStore.svelte
 #: src/AppStore.svelte
 #: src/Dashboard.svelte
+#: src/PublishedPorts.svelte
 msgid "Stack"
 msgstr "Stack"
 
@@ -536,6 +537,7 @@ msgstr "Groups"
 
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
+#: src/PublishedPorts.svelte
 #: src/Sidebar.svelte
 msgid "Engine"
 msgstr "Engine"
@@ -883,7 +885,11 @@ msgstr "Runtime engine"
 #~ msgid "A stack on its own IP publishes nothing on the host, so there is no link to open until the network gives it an address."
 #~ msgstr "A stack on its own IP publishes nothing on the host, so there is no link to open until the network gives it an address."
 
+#. 0: openUrlFor(r)
+#. 0: openUrlFor(p)
 #. 0: openUrl
+#: src/PublishedPorts.svelte
+#: src/PublishedPorts.svelte
 #: src/StackDetail.svelte
 msgid "Open {0}"
 msgstr "Open {0}"
@@ -1563,6 +1569,7 @@ msgstr "Choose a directory"
 #: src/Account.svelte
 #: src/DirPicker.svelte
 #: src/Networks.svelte
+#: src/Networks.svelte
 #: src/Settings.svelte
 #: src/Volumes.svelte
 msgid "<0/> Loading…"
@@ -2018,6 +2025,8 @@ msgid "Delete failed"
 msgstr "Delete failed"
 
 #: src/Networks.svelte
+#: src/Networks.svelte
+#: src/PublishedPorts.svelte
 msgid "Networks"
 msgstr "Networks"
 
@@ -7362,3 +7371,155 @@ msgstr "Catalog \"{0}\" added ({1} apps)"
 #: src/Settings.svelte
 msgid "Adding..."
 msgstr "Adding..."
+
+#: src/Networks.svelte
+msgid "Host ports currently published or reserved by containers on this host."
+msgstr "Host ports currently published or reserved by containers on this host."
+
+#: src/Networks.svelte
+msgid "Published ports"
+msgstr "Published ports"
+
+#: src/PublishedPorts.svelte
+#: src/PublishedPorts.svelte
+#: src/PublishedPorts.svelte
+msgid "All networks"
+msgstr "All networks"
+
+#: src/PublishedPorts.svelte
+msgid "Conflicts only"
+msgstr "Conflicts only"
+
+#. 0: f.slice(4)
+#: src/PublishedPorts.svelte
+msgid "Network: {0}"
+msgstr "Network: {0}"
+
+#: src/PublishedPorts.svelte
+msgid "All interfaces (0.0.0.0)"
+msgstr "All interfaces (0.0.0.0)"
+
+#: src/PublishedPorts.svelte
+msgid "Localhost (127.0.0.1)"
+msgstr "Localhost (127.0.0.1)"
+
+#. 0: text
+#: src/PublishedPorts.svelte
+msgid "Copied {0}"
+msgstr "Copied {0}"
+
+#: src/PublishedPorts.svelte
+msgid "1 host port is claimed by more than one container."
+msgstr "1 host port is claimed by more than one container."
+
+#. 0: conflictPortCount
+#: src/PublishedPorts.svelte
+msgid "{0} host ports are claimed by more than one container."
+msgstr "{0} host ports are claimed by more than one container."
+
+#. 0: conflictPortCount === 1 ? '1 host port is claimed by more than one container.' \\: `${conflictPortCount} host ports are claimed by more than one container.`
+#: src/PublishedPorts.svelte
+msgid "{0} Starting both will fail until one moves to another port."
+msgstr "{0} Starting both will fail until one moves to another port."
+
+#: src/PublishedPorts.svelte
+msgid "Show all"
+msgstr "Show all"
+
+#: src/PublishedPorts.svelte
+msgid "Show conflicts"
+msgstr "Show conflicts"
+
+#: src/PublishedPorts.svelte
+msgid "Filter ports, IPs, or apps"
+msgstr "Filter ports, IPs, or apps"
+
+#: src/PublishedPorts.svelte
+msgid "Clear filter"
+msgstr "Clear filter"
+
+#: src/PublishedPorts.svelte
+msgid "Filter by network or bound address"
+msgstr "Filter by network or bound address"
+
+#: src/PublishedPorts.svelte
+msgid "All interfaces <0/>"
+msgstr "All interfaces <0/>"
+
+#: src/PublishedPorts.svelte
+msgid "Localhost <0/>"
+msgstr "Localhost <0/>"
+
+#: src/PublishedPorts.svelte
+msgid "Bound address"
+msgstr "Bound address"
+
+#: src/PublishedPorts.svelte
+msgid "<0/> Stopped"
+msgstr "<0/> Stopped"
+
+#: src/PublishedPorts.svelte
+msgid "Group rows by port or by stack"
+msgstr "Group rows by port or by stack"
+
+#: src/PublishedPorts.svelte
+msgid "<0/> By port"
+msgstr "<0/> By port"
+
+#: src/PublishedPorts.svelte
+msgid "<0/> By stack"
+msgstr "<0/> By stack"
+
+#: src/PublishedPorts.svelte
+msgid "No containers are publishing ports on this host."
+msgstr "No containers are publishing ports on this host."
+
+#: src/PublishedPorts.svelte
+msgid "No published ports match the current filter."
+msgstr "No published ports match the current filter."
+
+#: src/PublishedPorts.svelte
+msgid "Port"
+msgstr "Port"
+
+#: src/PublishedPorts.svelte
+msgid "Bound on"
+msgstr "Bound on"
+
+#: src/PublishedPorts.svelte
+msgid "Container"
+msgstr "Container"
+
+#. 0: r.containerPort
+#: src/PublishedPorts.svelte
+msgid "Maps to container port {0}"
+msgstr "Maps to container port {0}"
+
+#: src/PublishedPorts.svelte
+msgid "conflict"
+msgstr "conflict"
+
+#: src/PublishedPorts.svelte
+msgid "Reachable only from this host"
+msgstr "Reachable only from this host"
+
+#: src/PublishedPorts.svelte
+msgid "Service runs on the host network stack"
+msgstr "Service runs on the host network stack"
+
+#: src/PublishedPorts.svelte
+#: src/PublishedPorts.svelte
+msgid "host"
+msgstr "host"
+
+#: src/PublishedPorts.svelte
+#: src/PublishedPorts.svelte
+msgid "unmanaged"
+msgstr "unmanaged"
+
+#. 0: targetHostFor(r); 1: r.hostPort
+#. 0: targetHostFor(p); 1: p.hostPort
+#: src/PublishedPorts.svelte
+#: src/PublishedPorts.svelte
+msgid "Copy {0}:{1}"
+msgstr "Copy {0}:{1}"

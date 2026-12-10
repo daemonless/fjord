@@ -1581,7 +1581,12 @@
       </div>
     {:else if currentView === 'networks'}
       <div class="p-6 h-full overflow-hidden">
-        {#key viewEpoch}<Networks />{/key}
+        {#key viewEpoch}<Networks
+          on:selectStack={(e) => {
+            const found = stacks.find((s) => s.name === e.detail);
+            if (found) selectStack(found);
+          }}
+        />{/key}
       </div>
     {:else if currentView === 'adopt'}
       <div class="p-6 h-full overflow-hidden">

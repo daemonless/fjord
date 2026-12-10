@@ -385,7 +385,7 @@ func jailStatus(ctx context.Context, svc composepkg.Service, name string, nets [
 		}
 	}
 	for _, p := range svc.Ports {
-		cs.Ports = append(cs.Ports, engine.Port{HostPort: p.Host, ContainerPort: p.Container, Protocol: p.Proto})
+		cs.Ports = append(cs.Ports, engine.Port{HostIP: p.IP, HostPort: p.Host, ContainerPort: p.Container, Protocol: p.Proto})
 	}
 	return cs, true
 }
