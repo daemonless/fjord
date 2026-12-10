@@ -74,6 +74,23 @@ type Port struct {
 	HostPort      int    `json:"hostPort"`
 	ContainerPort int    `json:"containerPort"`
 	Protocol      string `json:"protocol,omitempty"`
+	HostIP        string `json:"hostIp,omitempty"`
+}
+
+// PublishedContainerPorts describes one container's published host ports across
+// the engine (managed or unmanaged), used by the host-wide ports summary.
+type PublishedContainerPorts struct {
+	Container string
+	Project   string
+	Service   string
+	State     string
+	Ports     []Port
+}
+
+// PortLister is implemented by backends that can enumerate published ports across
+// all containers on the runtime, including containers outside fjord stacks.
+type PortLister interface {
+	PublishedPorts(ctx context.Context) ([]PublishedContainerPorts, error)
 }
 
 // ContainerStatus describes a single container observed via the runtime's

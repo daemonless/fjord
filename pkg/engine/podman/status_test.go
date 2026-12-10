@@ -31,7 +31,11 @@ func TestPortRangeExpands(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		t.Fatal(err)
 	}
-	want := libpodPorts{{3000, 3000, "tcp"}, {3001, 3001, "tcp"}, {5353, 53, "udp"}}
+	want := libpodPorts{
+		{HostPort: 3000, ContainerPort: 3000, Protocol: "tcp"},
+		{HostPort: 3001, ContainerPort: 3001, Protocol: "tcp"},
+		{HostPort: 5353, ContainerPort: 53, Protocol: "udp"},
+	}
 	if !reflect.DeepEqual(c.Ports, want) {
 		t.Errorf("ports %+v, want %+v", c.Ports, want)
 	}

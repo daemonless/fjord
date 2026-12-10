@@ -57,6 +57,7 @@ type PortMap struct {
 	Host      int
 	Container int
 	Proto     string // "tcp" | "udp"
+	IP        string
 }
 
 // VolMount is one mount of a service: a host-path bind, or a named volume.
@@ -219,13 +220,21 @@ func parsePort(spec string) (PortMap, bool) {
 		proto = spec[s+1:]
 		spec = spec[:s]
 	}
+	ip := ""
+	if strings.HasPrefix(spec, "[") {
+		if i := strings.Index(spec, "]:"); i >= 0 {
+			ip = spec[1:i]
+		}
+	} else if parts := strings.Split(spec, ":"); len(parts) >= 3 {
+		ip = strings.Join(parts[:len(parts)-2], ":")
+	}
 	host, cont := SplitPortSpec(spec)
 	h, err1 := strconv.Atoi(host)
 	c, err2 := strconv.Atoi(cont)
 	if err1 != nil || err2 != nil || h <= 0 {
 		return PortMap{}, false
 	}
-	return PortMap{Host: h, Container: c, Proto: proto}, true
+	return PortMap{IP: ip, Host: h, Container: c, Proto: proto}, true
 }
 
 // SplitPortSpec returns the host and container ports of a compose port spec
