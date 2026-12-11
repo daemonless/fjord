@@ -21,6 +21,7 @@
             "id": { "type": "string", "pattern": "^[a-z0-9._-]+$" },
             "name": { "type": "string" },
             "description": { "type": "string" },
+            "notes": { "type": "string" },
             "category": { "type": "string" },
             "class": { "type": "string", "enum": ["service", "stack", "part", "agent", "cli", "gui"] },
             "icon": { "type": "string" },

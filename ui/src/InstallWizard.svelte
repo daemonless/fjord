@@ -24,6 +24,8 @@
   import { isoDate } from './when';
   import TimezoneField from './TimezoneField.svelte';
   import { isTimezoneVar } from './timezone';
+  import { notesTeaser, parseMarkdownNotes, type NoteBlock } from './markdownNotes';
+  import MarkdownNotes from './MarkdownNotes.svelte';
   import { DEFAULT_RETRIES } from './restartPolicy';
   import {
     boolChecked,
@@ -248,6 +250,10 @@
   let loading = true;
   let error: string | null = null;
   let manifestText = '';
+  let appNotes = '';
+  let notesOpen = false;
+  $: noteBlocks = appNotes ? parseMarkdownNotes(appNotes) : ([] as NoteBlock[]);
+  $: noteSummary = noteBlocks.length > 0 ? notesTeaser(noteBlocks) : '';
   let variables: any[] = [];
   let fjordFills = new Set<string>(); // variables fjord fills itself (a names provider's pairing)
   let formData: Record<string, string> = {};
@@ -981,6 +987,8 @@
     loading = true;
     error = null;
     manifestText = '';
+    appNotes = '';
+    notesOpen = false;
     variables = [];
     formData = {};
     paths = {};
@@ -1019,6 +1027,7 @@
       declaredNet = parsed?.['x-fjord']?.networking ?? {};
       choices = parsed?.['x-fjord']?.choices ?? [];
       webPortHint = String(parsed?.['x-fjord']?.info?.web_port ?? '');
+      appNotes = typeof parsed?.['x-fjord']?.info?.notes === 'string' ? parsed['x-fjord'].info.notes.trim() : '';
       givesNames = !!parsed?.['x-fjord']?.provides?.names;
       // A names provider's key, setup token, fjord's address, id and name are
       // fjord's to fill at install (install_handler), not the person's: never
@@ -1162,14 +1171,28 @@
   aria-label="Install {appName}"
   tabindex="-1"
 >
-  <div class="bg-fjord-bg border border-fjord-border rounded-xl shadow-2xl w-full max-w-2xl flex flex-col overflow-hidden max-h-full">
-    <div class="p-6 border-b border-fjord-border flex justify-between items-center bg-fjord-card">
-      <h3 class="text-2xl font-bold text-fjord-fg">Install {appName}</h3>
-      <button on:click={close} title="Close" class="p-1.5 rounded-full text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border"
-        ><Icon name="close" size={16} /></button
-      >
+  <div class="bg-fjord-bg border border-fjord-border rounded-xl shadow-2xl w-full {notesOpen ? 'max-w-5xl' : 'max-w-2xl'} flex flex-col overflow-hidden max-h-full transition-[max-width] duration-200">
+    <div class="p-6 border-b border-fjord-border flex justify-between items-center gap-3 bg-fjord-card">
+      <h3 class="text-2xl font-bold text-fjord-fg truncate">Install {appName}</h3>
+      <div class="flex items-center gap-2 shrink-0">
+        {#if noteBlocks.length > 0 && notesOpen}
+          <button
+            type="button"
+            data-wizard-notes-btn
+            on:click={() => (notesOpen = false)}
+            class="px-2.5 py-1.5 rounded-md border border-fjord-accent/60 bg-fjord-accent/15 hover:bg-fjord-accent/25 text-xs font-medium text-fjord-fg flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Icon name="logs" size={14} class="text-fjord-accent" />
+            Hide notes
+          </button>
+        {/if}
+        <button on:click={close} title="Close" class="p-1.5 rounded-full text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border"
+          ><Icon name="close" size={16} /></button
+        >
+      </div>
     </div>
 
+    <div class="flex-1 min-h-0 flex flex-col {notesOpen ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_24rem]' : ''}">
     <div class="p-6 overflow-y-auto flex-1 space-y-5">
       {#if sources.length > 1}
         <div class="flex flex-col gap-1" data-wizard-catalog>
@@ -1199,6 +1222,29 @@
         <p class="text-fjord-danger">{error}</p>
       {:else}
         <div class="space-y-5">
+          {#if noteBlocks.length > 0 && !notesOpen}
+            <div
+              data-wizard-notes-banner
+              class="rounded-lg border border-fjord-accent/30 bg-fjord-accent/10 px-3.5 py-2.5 flex items-center justify-between gap-3 text-sm"
+            >
+              <div class="flex items-center gap-2 min-w-0">
+                <Icon name="logs" size={15} class="text-fjord-accent shrink-0" />
+                <span class="text-fjord-fg-body truncate">
+                  <strong class="font-semibold text-fjord-fg">Setup note:</strong>
+                  {noteSummary || 'Read before installing'}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-wizard-notes-open
+                on:click={() => (notesOpen = true)}
+                class="shrink-0 text-xs font-semibold text-fjord-accent hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                Read notes
+                <Icon name="chevron-right" size={13} />
+              </button>
+            </div>
+          {/if}
           <div class="flex flex-col gap-1">
             <label class="text-sm font-semibold text-fjord-fg-secondary" for="stackname">Name</label>
             <input
@@ -1910,6 +1956,16 @@
           {/if}
         </div>
       {/if}
+    </div>
+    {#if notesOpen && noteBlocks.length > 0}
+      <aside
+        data-wizard-notes
+        class="border-t lg:border-t-0 lg:border-l border-fjord-border bg-fjord-card/40 p-6 overflow-y-auto max-h-72 lg:max-h-none"
+      >
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-fjord-fg-dim mb-3.5">Setup notes</div>
+        <MarkdownNotes blocks={noteBlocks} />
+      </aside>
+    {/if}
     </div>
 
     {#if requestedCapabilities.length > 0 && !loading && !error}
