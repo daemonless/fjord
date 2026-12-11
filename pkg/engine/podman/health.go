@@ -69,7 +69,7 @@ var (
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		return demuxLogs(b)
 	}
-	logClient = sync.OnceValue(newSocketClient)
+	logClient = sync.OnceValue(newRawSocketClient)
 )
 
 // logTailWindow is how far before a crash-looping container's last start its

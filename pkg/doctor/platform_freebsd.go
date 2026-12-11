@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -992,7 +993,37 @@ func appjailDNSProbe(ctx context.Context) (Status, string) {
 	// line (a config set by hand still counts).
 	conf := strings.TrimSpace(firstLine(run(ctx, "sysrc", "-n", "dnsmasq_conf")))
 	args := strings.TrimSpace(run(ctx, "pgrep", "-fl", "dnsmasq"))
-	return appjailDNSStatus(rcErr == nil, dnsmasqErr == nil, dnsmasqRunning, conf, args, appjailRunning)
+	resolved := ""
+	if appjailRunning && !runsWith(appjail.DNSConf, conf, args) {
+		resolved = probeAppjailDNSResolve(ctx)
+	}
+	return appjailDNSStatus(rcErr == nil, dnsmasqErr == nil, dnsmasqRunning, conf, args, appjailRunning, resolved)
+}
+
+// probeAppjailDNSResolve asks each AppJail virtualnet gateway's DNS server for
+// <net>.appjail (written by appjail-dns). Returning a resolved name proves jail
+// name resolution works regardless of which dnsmasq config or resolver answers.
+func probeAppjailDNSResolve(ctx context.Context) string {
+	for _, vn := range appjail.Virtualnets(ctx) {
+		if vn.Name == "" || vn.Gateway == "" {
+			continue
+		}
+		target := net.JoinHostPort(vn.Gateway, "53")
+		r := &net.Resolver{
+			PreferGo: true,
+			Dial: func(dctx context.Context, network, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(dctx, network, target)
+			},
+		}
+		qctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		addrs, err := r.LookupHost(qctx, vn.Name+".appjail")
+		cancel()
+		if err == nil && len(addrs) > 0 {
+			return vn.Name + ".appjail"
+		}
+	}
+	return ""
 }
 
 // defaultDHCPProbe reads ifconfig_DEFAULT and the NIC the default route
@@ -1022,8 +1053,12 @@ func defaultDHCPStatus(value, nic string) (Status, string) {
 }
 
 // appjailDNSStatus is the verdict from the facts, in the order an operator
-// would fix them.
-func appjailDNSStatus(installed, dnsmasqInstalled, dnsmasqRunning bool, dnsmasqConf, dnsmasqArgs string, appjailRunning bool) (Status, string) {
+// would fix them. Outcome-first: if appjail-dns is running and <net>.appjail
+// resolves (or AppJail.setup's dnsmasq.conf is active), the check passes.
+func appjailDNSStatus(installed, dnsmasqInstalled, dnsmasqRunning bool, dnsmasqConf, dnsmasqArgs string, appjailRunning bool, resolved string) (Status, string) {
+	if appjailRunning && resolved != "" {
+		return OK, fmt.Sprintf("running: %s resolves (fjord's bridge-scoped config is optional for split LAN DNS)", resolved)
+	}
 	switch {
 	case !installed:
 		return Warn, "appjail-dns is not installed -- jails cannot find each other by name"
@@ -1031,14 +1066,21 @@ func appjailDNSStatus(installed, dnsmasqInstalled, dnsmasqRunning bool, dnsmasqC
 		return Warn, "dnsmasq is not installed -- appjail-dns only writes a hosts file, dnsmasq is what answers; jails cannot find each other by name"
 	case !dnsmasqRunning:
 		return Warn, "dnsmasq is not running -- appjail-dns only writes a hosts file, dnsmasq is what answers; jails cannot find each other by name"
+	case runsWith(appjail.DNSConf, dnsmasqConf, dnsmasqArgs):
+		if !appjailRunning {
+			return Warn, "dnsmasq is ready, but appjail-dns is not running -- nothing writes the jail names for it"
+		}
+		return OK, "running: appjail-dns writes the names, dnsmasq answers them on the AppJail networks only"
+	case runsWith(appjail.SetupDNSConf, dnsmasqConf, dnsmasqArgs):
+		if !appjailRunning {
+			return Warn, "dnsmasq is ready, but appjail-dns is not running -- nothing writes the jail names for it"
+		}
+		return OK, fmt.Sprintf("running with %s (fjord's bridge-scoped config is optional for split LAN DNS)", appjail.SetupDNSConf)
 	case runsWith(appjailDNSMasqConf, dnsmasqConf, dnsmasqArgs):
 		return Warn, "dnsmasq answers with appjail's stock config: on every interface, your LAN included, and only through OpenDNS, so jails lose your LAN's names -- Install switches it to fjord's"
-	case !runsWith(appjail.DNSConf, dnsmasqConf, dnsmasqArgs):
+	default:
 		return Warn, "dnsmasq is running with another config (" + cmp.Or(dnsmasqConf, "its default") + "), so the jail names are not in what it answers; fjord leaves a dnsmasq it did not set up alone"
-	case !appjailRunning:
-		return Warn, "dnsmasq is ready, but appjail-dns is not running -- nothing writes the jail names for it"
 	}
-	return OK, "running: appjail-dns writes the names, dnsmasq answers them on the AppJail networks only"
 }
 
 // podmanServiceStaleProbe reports a podman API service older than the podman

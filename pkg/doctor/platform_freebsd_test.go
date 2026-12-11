@@ -113,28 +113,34 @@ func TestHostZone(t *testing.T) {
 // appjail-dns is only "running" when dnsmasq answers with appjail's config;
 // each missing piece is named, in the order it gets fixed.
 func TestAppjailDNSStatus(t *testing.T) {
-	conf, stock := appjail.DNSConf, appjailDNSMasqConf
+	conf, stock, setupConf := appjail.DNSConf, appjailDNSMasqConf, appjail.SetupDNSConf
 	cases := []struct {
 		name                                        string
 		installed, dnsmasqInstalled, dnsmasqRunning bool
 		dnsmasqConf, dnsmasqArgs                    string
 		appjailRunning                              bool
+		resolved                                    string
 		want                                        Status
 		saying                                      string
 	}{
-		{"nothing installed", false, false, false, "", "", false, Warn, "appjail-dns is not installed"},
-		{"no dnsmasq", true, false, false, "", "", true, Warn, "dnsmasq is not installed"},
-		{"dnsmasq stopped (fjordfresh, netlab)", true, true, false, "", "", true, Warn, "dnsmasq is not running"},
-		{"dnsmasq on its own config", true, true, true, "/usr/local/etc/dnsmasq.conf", "123 dnsmasq -C /usr/local/etc/dnsmasq.conf", true, Warn, "fjord leaves a dnsmasq it did not set up alone"},
-		{"dnsmasq on its default file", true, true, true, "", "123 dnsmasq", true, Warn, "its default"},
-		// netlab, 2026-10-17: *:53 and OpenDNS.
-		{"appjail's stock config", true, true, true, stock, "", true, Warn, "every interface, your LAN included"},
-		{"dnsmasq right, appjail-dns stopped", true, true, true, conf, "", false, Warn, "appjail-dns is not running"},
-		{"all there, by rc var", true, true, true, conf, "", true, OK, "AppJail networks only"},
-		{"all there, config on the command line", true, true, true, "", "123 dnsmasq -C " + conf, true, OK, "running"},
+		{"nothing installed", false, false, false, "", "", false, "", Warn, "appjail-dns is not installed"},
+		{"no dnsmasq", true, false, false, "", "", true, "", Warn, "dnsmasq is not installed"},
+		{"dnsmasq stopped", true, true, false, "", "", true, "", Warn, "dnsmasq is not running"},
+		{"dnsmasq on its own config", true, true, true, "/usr/local/etc/dnsmasq.conf", "123 dnsmasq -C /usr/local/etc/dnsmasq.conf", true, "", Warn, "fjord leaves a dnsmasq it did not set up alone"},
+		{"dnsmasq on its default file", true, true, true, "", "123 dnsmasq", true, "", Warn, "its default"},
+		{"appjail's stock config without live resolution", true, true, true, stock, "", true, "", Warn, "every interface, your LAN included"},
+		{"dnsmasq right, appjail-dns stopped", true, true, true, conf, "", false, "", Warn, "appjail-dns is not running"},
+		{"all there, by rc var", true, true, true, conf, "", true, "", OK, "AppJail networks only"},
+		{"all there, config on the command line", true, true, true, "", "123 dnsmasq -C " + conf, true, "", OK, "running"},
+		{"AppJail.setup config running", true, true, true, setupConf, "", true, "", OK, setupConf},
+		{"AppJail.setup config on command line", true, true, true, "", "123 dnsmasq -C " + setupConf, true, "", OK, "split LAN DNS"},
+		{"AppJail.setup config with appjail-dns stopped", true, true, true, setupConf, "", false, "", Warn, "appjail-dns is not running"},
+		{"live resolution with custom dnsmasq", true, true, true, "/usr/local/etc/dnsmasq.conf", "", true, "ajnet.appjail", OK, "ajnet.appjail resolves"},
+		{"live resolution without dnsmasq binary (other resolver)", true, false, false, "", "", true, "ajnet.appjail", OK, "ajnet.appjail resolves"},
+		{"live resolution ignored when appjail-dns stopped", true, true, true, conf, "", false, "ajnet.appjail", Warn, "appjail-dns is not running"},
 	}
 	for _, c := range cases {
-		got, msg := appjailDNSStatus(c.installed, c.dnsmasqInstalled, c.dnsmasqRunning, c.dnsmasqConf, c.dnsmasqArgs, c.appjailRunning)
+		got, msg := appjailDNSStatus(c.installed, c.dnsmasqInstalled, c.dnsmasqRunning, c.dnsmasqConf, c.dnsmasqArgs, c.appjailRunning, c.resolved)
 		if got != c.want || !strings.Contains(msg, c.saying) {
 			t.Errorf("%s: %v %q, want %v saying %q", c.name, got, msg, c.want, c.saying)
 		}

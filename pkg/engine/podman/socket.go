@@ -2,11 +2,14 @@ package podman
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -50,13 +53,42 @@ func Ping(ctx context.Context) error {
 var (
 	sharedClientMu   sync.Mutex
 	sharedClientPath string
-	sharedClient     *http.Client
+	sharedClient     *socketClient
 )
+
+// httpDoer is implemented by *socketClient and *http.Client (used in tests).
+type httpDoer interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
+// socketClient wraps *http.Client to strip Go net/http's dummy "http://d/..."
+// URL prefix from Unix-socket request errors.
+type socketClient struct {
+	*http.Client
+}
+
+func (c *socketClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return nil, cleanSocketErr(err)
+	}
+	return resp, nil
+}
+
+// cleanSocketErr unwraps a *url.Error whose URL is the dummy "http://d/..."
+// Unix-socket host so genuine socket errors report the socket path cleanly.
+func cleanSocketErr(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) && strings.HasPrefix(ue.URL, "http://d/") && ue.Err != nil {
+		return ue.Err
+	}
+	return err
+}
 
 // sharedSocketClient reuses one pooled client per socket path so one-shot
 // libpod probes (Ping, NetworkBackendInfo, DNSContainers) do not leak an
 // idle http.Transport and Unix domain socket FD on every call.
-func sharedSocketClient() *http.Client {
+func sharedSocketClient() *socketClient {
 	sockPath := socketPath()
 	sharedClientMu.Lock()
 	defer sharedClientMu.Unlock()
@@ -71,14 +103,20 @@ func sharedSocketClient() *http.Client {
 	return sharedClient
 }
 
-// newSocketClient returns an http.Client that talks to the libpod REST API
+// newSocketClient returns a socketClient that talks to the libpod REST API
 // over the podman unix socket.
-func newSocketClient() *http.Client {
+func newSocketClient() *socketClient {
 	return newSocketClientFor(socketPath())
 }
 
-func newSocketClientFor(sockPath string) *http.Client {
-	return &http.Client{
+// newRawSocketClient returns the underlying *http.Client for callers that
+// require a concrete *http.Client (such as logTail's test hook).
+func newRawSocketClient() *http.Client {
+	return newSocketClientFor(socketPath()).Client
+}
+
+func newSocketClientFor(sockPath string) *socketClient {
+	return &socketClient{Client: &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
@@ -89,5 +127,5 @@ func newSocketClientFor(sockPath string) *http.Client {
 			IdleConnTimeout:     30 * time.Second,
 		},
 		Timeout: 10 * time.Second,
-	}
+	}}
 }

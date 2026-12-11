@@ -3,9 +3,11 @@ package podman
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -18,6 +20,13 @@ import (
 // MAC for a macvlan container, so that run line is the only faithful
 // source of its network address. Storage-only records are skipped.
 func (b *Backend) UnmanagedContainers(ctx context.Context, skip func(name, project string) bool) ([]engine.Unmanaged, error) {
+	// Skip probing quietly when the podman socket file is absent (e.g.
+	// AppJail-only hosts where podman_service is not enabled).
+	if b.sock != "" {
+		if _, err := os.Stat(b.sock); errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+	}
 	q := url.Values{}
 	q.Set("all", "true")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/containers/json?"+q.Encode(), nil)

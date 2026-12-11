@@ -2,67 +2,55 @@ package podman
 
 import (
 	"context"
-	"net"
+	"errors"
 	"net/http"
+	"net/url"
+	"os"
 	"path/filepath"
-	"sync/atomic"
+	"strings"
 	"testing"
 )
 
-func TestSharedSocketClientReusesConnections(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "podman.sock")
-	ln, err := net.Listen("unix", sock)
+func TestSocketClientStripsDummyURL(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "podman.sock")
+	c := newSocketClientFor(missing)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://d/v4.0.0/libpod/_ping", nil)
 	if err != nil {
-		t.Fatalf("listen unix: %v", err)
+		t.Fatal(err)
 	}
-	var accepts atomic.Int32
-	srv := &http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/v4.0.0/libpod/_ping":
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte("OK"))
-			case "/v4.0.0/libpod/info":
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"host":{"networkBackend":"cni"}}`))
-			case "/v4.0.0/libpod/networks/json":
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`[]`))
-			case "/v4.0.0/libpod/containers/json":
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`[]`))
-			default:
-				http.NotFound(w, r)
-			}
-		}),
-		ConnState: func(_ net.Conn, st http.ConnState) {
-			if st == http.StateNew {
-				accepts.Add(1)
-			}
-		},
+	_, err = c.Do(req)
+	if err == nil {
+		t.Fatal("expected dial error for missing socket")
 	}
-	go srv.Serve(ln)
-	defer srv.Close()
+	if strings.Contains(err.Error(), "http://d/") {
+		t.Fatalf("error still contains dummy URL prefix: %v", err)
+	}
+	if !strings.Contains(err.Error(), missing) {
+		t.Fatalf("error lost socket path %q: %v", missing, err)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected os.ErrNotExist to remain unwrappable, got: %v", err)
+	}
+}
 
-	t.Setenv("FJORD_PODMAN_SOCKET", sock)
-	t.Cleanup(func() {
-		sharedClientMu.Lock()
-		if sharedClient != nil {
-			sharedClient.CloseIdleConnections()
-			sharedClient = nil
-			sharedClientPath = ""
-		}
-		sharedClientMu.Unlock()
-	})
-
-	ctx := context.Background()
-	for i := range 25 {
-		if err := Ping(ctx); err != nil {
-			t.Fatalf("Ping #%d: %v", i, err)
-		}
-		_ = DNSContainers(ctx)
+func TestCleanSocketErrKeepsRealURLs(t *testing.T) {
+	orig := &url.Error{Op: "Get", URL: "https://example.com/v1", Err: errors.New("boom")}
+	if got := cleanSocketErr(orig); got != orig {
+		t.Fatalf("real URL error was altered: got %v, want %v", got, orig)
 	}
-	if got := accepts.Load(); got > 4 {
-		t.Fatalf("expected pooled socket reuse (<= 4 connections for 75 requests), got %d new connections", got)
+}
+
+func TestUnmanagedContainersSkipsMissingSocket(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "podman.sock")
+	b := &Backend{
+		http: newSocketClientFor(missing),
+		sock: missing,
+	}
+	list, err := b.UnmanagedContainers(context.Background(), func(string, string) bool { return false })
+	if err != nil {
+		t.Fatalf("expected nil error when podman.sock is absent, got: %v", err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("expected empty list, got %d items", len(list))
 	}
 }

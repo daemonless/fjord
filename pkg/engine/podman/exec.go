@@ -33,7 +33,7 @@ type apiExecSession struct {
 	container string
 	argv0     string // what was exec'd; reap checks the pid still runs it
 	shellEnv  string // FJORD_SHELL=<token> inherited by children in the jail
-	http      *http.Client
+	http      httpDoer
 }
 
 func (s *apiExecSession) Read(p []byte) (int, error)  { return s.rd.Read(p) }
