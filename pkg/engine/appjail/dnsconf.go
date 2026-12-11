@@ -22,6 +22,7 @@ import (
 const (
 	DNSConf      = "/usr/local/etc/fjord/dnsmasq-appjail.conf"
 	StockDNSConf = "/usr/local/share/appjail/files/dnsmasq.conf"
+	SetupDNSConf = "/usr/local/etc/appjail/dnsmasq.conf"
 )
 
 // dnsConfBody is the config for these AppJail network bridges. dnsmasq binds

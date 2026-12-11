@@ -25,9 +25,9 @@ import (
 
 // Backend implements the engine.Backend interface for Podman.
 type Backend struct {
-	http *http.Client // libpod REST API over the podman unix socket, see socket.go
-	sock string       // socket path, for raw-dialing the exec hijack
-	net  netBackend   // podman's network backend, see netbackend.go
+	http httpDoer // libpod REST API over the podman unix socket, see socket.go
+	sock string   // socket path, for raw-dialing the exec hijack
+	net  netBackend
 }
 
 // NewBackend initializes the Podman execution engine.
