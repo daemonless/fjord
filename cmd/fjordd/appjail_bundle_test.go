@@ -159,16 +159,32 @@ func TestDirectorEnvKeepsDeclaredKeys(t *testing.T) {
 	t.Errorf("no TZ line at all:\n%s", out)
 }
 
-// Every kept volume is nullfs, sub-mounts included; appjail's default
-// <pseudofs> fails on an image folder that is empty (MariaDB's log/mysql).
-func TestMaterializeDirectorNullfs(t *testing.T) {
+// Volumes keep whatever type the bundle declares: omitted type stays omitted so
+// Director uses its default <pseudofs>, while explicit type (such as nullfs on
+// dbuild deploy bundles) is preserved across sub-mount expansion too.
+func TestMaterializeDirectorPreservesVolumeType(t *testing.T) {
 	out, _, _, err := materializeDirector(testDirector, "7", map[string]string{
 		"/config": "/c", "/movies/a": "/m/a", "/movies/b": "/m/b"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(out, "type: nullfs"); n != 3 {
-		t.Fatalf("want 3 nullfs volumes, got %d:\n%s", n, out)
+	if strings.Contains(out, "type:") {
+		t.Fatalf("omitted volume type should stay unset for Director default, got:\n%s", out)
+	}
+
+	typed := strings.ReplaceAll(testDirector,
+		"device: !ENV '${CONFIG}'",
+		"device: !ENV '${CONFIG}'\n    type: nullfs")
+	typed = strings.ReplaceAll(typed,
+		"device: !ENV '${MOVIES_PATH}'",
+		"device: !ENV '${MOVIES_PATH}'\n    type: nullfs")
+	out2, _, _, err := materializeDirector(typed, "7", map[string]string{
+		"/config": "/c", "/movies/a": "/m/a", "/movies/b": "/m/b"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out2, "type: nullfs"); n != 3 {
+		t.Fatalf("want 3 preserved nullfs volumes (including expanded sub-mounts), got %d:\n%s", n, out2)
 	}
 }
 

@@ -334,14 +334,21 @@ func materializeDirector(directorYML, stackID string, container2host map[string]
 					}
 				}
 				sort.Strings(subs)
+				volType := mapValue(body, "type")
 				for n, dest := range subs {
 					sub := placeholder + "_" + strconv.Itoa(n+1)
 					placeholders[sub] = container2host[dest]
 					allVol[sub] = true
 					dev := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!ENV", Style: yaml.SingleQuotedStyle, Value: "${" + sub + "}"}
+					fields := []*yaml.Node{{Kind: yaml.ScalarNode, Value: "device"}, dev}
+					if volType != nil && volType.Kind == yaml.ScalarNode && volType.Value != "" {
+						fields = append(fields,
+							&yaml.Node{Kind: yaml.ScalarNode, Value: "type"},
+							&yaml.Node{Kind: yaml.ScalarNode, Value: volType.Value})
+					}
 					kept = append(kept,
 						&yaml.Node{Kind: yaml.ScalarNode, Value: sub},
-						&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: "device"}, dev}})
+						&yaml.Node{Kind: yaml.MappingNode, Content: fields})
 					expand[volName] = append(expand[volName], subMount{sub, dest})
 				}
 				if len(subs) > 0 {
@@ -352,15 +359,6 @@ func materializeDirector(directorYML, stackID string, container2host map[string]
 			drop[volName] = true
 		}
 		volumes.Content = kept
-		// nullfs, as podman bind-mounts: appjail's default <pseudofs> copies the
-		// image's files out first and fails on an empty image folder.
-		for i := 1; i < len(kept); i += 2 {
-			if body := kept[i]; body.Kind == yaml.MappingNode && mapValue(body, "type") == nil {
-				body.Content = append(body.Content,
-					&yaml.Node{Kind: yaml.ScalarNode, Value: "type"},
-					&yaml.Node{Kind: yaml.ScalarNode, Value: "nullfs"})
-			}
-		}
 	}
 
 	// Rewrite each service's volume list: dropped volumes go, expanded ones are
