@@ -299,6 +299,9 @@ type NetworkKind struct {
 	// Without it the radio is simply absent, which reads as something fjord
 	// forgot rather than something the kind cannot have.
 	AddressNote string `json:"addressNote,omitempty"`
+	// AddressNoteCheck optionally names a doctor check ID (such as
+	// "dhcp-proxy") so the UI can link directly to System > Checks.
+	AddressNoteCheck string `json:"addressNoteCheck,omitempty"`
 	// SupportsDHCP: addresses can come from the segment's own DHCP server
 	// instead of a range podman's IPAM allocates from. When available it is
 	// the better
