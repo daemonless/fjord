@@ -3,6 +3,46 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
+## 0.5.1 — 2026-12-12
+
+Published ports overview, install wizard setup notes, faster ZFS and
+AppJail status queries, catalog directory support, and FreeBSD/Linux
+networking fixes.
+
+- **Published ports summary tab.** **Networks** now includes a
+  **Published ports** tab showing every host-published port across
+  running and stopped stacks, with filtering by interface binding,
+  stack grouping, and port sorting. (#409)
+- **Setup notes in the install wizard.** Catalog manifests carrying
+  `x-fjord.info.notes` surface a compact **Setup note** banner at the
+  top of the install wizard that opens a side-by-side reading pane with
+  copyable code blocks. (#415)
+- **Catalog directory and validation.** Replaced hardcoded catalog
+  presets with a live catalog directory, validated catalog URLs before
+  saving, unlocked external icon fetches, and lifted the catalog picker
+  up front when an app exists in multiple catalogs. (#405, #406)
+- **Static browser demo mode.** Added an interactive static demo build
+  of the UI so users can explore fjord in a browser without a running
+  daemon. (#404)
+- **AppJail Director volumes and DNS checks.** Preserved explicit
+  AppJail Director volume types instead of forcing `nullfs`, switched
+  the `appjail-dns` check to an outcome-first live lookup, skipped
+  Podman adoption when `podman.sock` is absent, and stripped raw Go
+  socket URLs from Podman error messages. (#412, #413)
+- **Faster ZFS storage and AppJail polling.** Batched ZFS dataset
+  lookups per request so **Settings > Storage** and bulk migration
+  scans stay fast on hosts with hundreds of datasets, batched AppJail
+  status polls through a single `jls -N` call, and replaced read-only
+  `ifconfig` calls with `net.Interfaces()`. (#417, #418)
+- **FreeBSD `rcorder` and Linux macvlan DHCP hint.** Dropped static
+  engine `REQUIRE` entries from `fjordd.rc` so single-engine FreeBSD
+  hosts boot cleanly without `rcorder` warnings, and added an inline
+  hint linking to **System > Checks** when Linux macvlan DHCP needs
+  `netavark-dhcp-proxy.socket`. (#416)
+- **Security and dependency updates.** Bumped the Go toolchain to
+  1.26.12 (`golang.org/x/net` v0.64.0, `golang.org/x/crypto` v0.60.0)
+  and updated UI npm dependencies. (#396, #410)
+
 ## 0.5.0 — 2026-12-07
 
 Per-app ZFS datasets and restore points, automatic updates with snapshot
