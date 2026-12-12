@@ -259,7 +259,7 @@ func (b *Backend) createLANNetavark(ctx context.Context, spec engine.NetworkSpec
 	if _, ok := hostnet.Get(spec.Name); ok {
 		return engine.Network{}, fmt.Errorf("a network named %q already exists", spec.Name)
 	}
-	if err := exec.CommandContext(ctx, "ifconfig", spec.Parent).Run(); err != nil {
+	if _, err := net.InterfaceByName(spec.Parent); err != nil {
 		return engine.Network{}, fmt.Errorf("this host has no bridge %s", spec.Parent)
 	}
 	if out, err := exec.CommandContext(ctx, "podman", args...).CombinedOutput(); err != nil {

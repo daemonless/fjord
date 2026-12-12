@@ -40,7 +40,7 @@ func ProbeSegment(ctx context.Context, bridge string) (engine.Segment, error) {
 	if bridge == "" || isRuntimeBridge(bridge) {
 		return engine.Segment{}, fmt.Errorf("%q is not a bridge a LAN network can use", bridge)
 	}
-	if err := exec.CommandContext(ctx, "ifconfig", bridge).Run(); err != nil {
+	if _, err := net.InterfaceByName(bridge); err != nil {
 		return engine.Segment{}, fmt.Errorf("no bridge %q on this host", bridge)
 	}
 	probeMu.Lock()

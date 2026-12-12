@@ -102,24 +102,25 @@ func (b *Backend) CreateNetwork(ctx context.Context, spec engine.NetworkSpec) (e
 
 // overlapsHost names a segment the host already has an address on that the
 // given range would collide with, or "".
-func overlapsHost(ctx context.Context, cidr *net.IPNet) string {
-	out, err := exec.CommandContext(ctx, "ifconfig", "-a").Output()
+func overlapsHost(_ context.Context, cidr *net.IPNet) string {
+	ifaces, err := net.Interfaces()
 	if err != nil {
 		return ""
 	}
-	iface := ""
-	for _, ln := range strings.Split(string(out), "\n") {
-		if len(ln) > 0 && ln[0] != ' ' && ln[0] != '\t' {
-			iface = strings.TrimSuffix(strings.Fields(ln)[0], ":")
+	for _, ifc := range ifaces {
+		addrs, err := ifc.Addrs()
+		if err != nil {
 			continue
 		}
-		f := strings.Fields(ln)
-		if len(f) < 2 || f[0] != "inet" {
-			continue
-		}
-		ip := net.ParseIP(f[1])
-		if ip != nil && !ip.IsLoopback() && cidr.Contains(ip) {
-			return fmt.Sprintf("%s on %s", ip, iface)
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipNet.IP.To4()
+			if ip != nil && !ip.IsLoopback() && cidr.Contains(ip) {
+				return fmt.Sprintf("%s on %s", ip, ifc.Name)
+			}
 		}
 	}
 	return ""
@@ -206,6 +207,7 @@ func answers(ctx context.Context, ip string) bool {
 }
 
 // interfaceExists reports whether the host already has an interface by name.
-func interfaceExists(ctx context.Context, name string) bool {
-	return exec.CommandContext(ctx, "ifconfig", name).Run() == nil
+func interfaceExists(_ context.Context, name string) bool {
+	_, err := net.InterfaceByName(name)
+	return err == nil
 }
