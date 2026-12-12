@@ -265,12 +265,49 @@ func expandDirectorDependents(composeYAML string, allJails []svcJail, services [
 
 // noneRunning reports whether none of the jails is up.
 func noneRunning(ctx context.Context, jails []svcJail) bool {
+	running, haveBatch := runningJailJIDs(ctx)
 	for _, sj := range jails {
-		if exec.CommandContext(ctx, "appjail", "status", "-q", sj.jail).Run() == nil {
+		if _, up := jailRunning(ctx, sj.jail, running, haveBatch); up {
 			return false
 		}
 	}
 	return true
+}
+
+// runningJailJIDs returns a name -> jid map of all running jails via a single
+// jls -N call (<1 ms). Returns (nil, false) if jls is unavailable so callers
+// can fall back to per-jail `appjail status -q`.
+func runningJailJIDs(ctx context.Context) (map[string]string, bool) {
+	out, err := exec.CommandContext(ctx, "jls", "-N", "-h", "jid", "name").Output()
+	if err != nil {
+		return nil, false
+	}
+	return parseJLS(string(out)), true
+}
+
+// parseJLS parses `jls -N -h jid name` (or headerless `jls -N jid name`)
+// output into a jail-name -> jid map.
+func parseJLS(out string) map[string]string {
+	jids := make(map[string]string)
+	for _, ln := range strings.Split(out, "\n") {
+		f := strings.Fields(ln)
+		if len(f) < 2 {
+			continue
+		}
+		if f[0] == "jid" && f[1] == "name" {
+			continue
+		}
+		jids[f[1]] = f[0]
+	}
+	return jids
+}
+
+func jailRunning(ctx context.Context, name string, running map[string]string, haveBatch bool) (string, bool) {
+	if haveBatch {
+		jid, up := running[name]
+		return jid, up
+	}
+	return "", exec.CommandContext(ctx, "appjail", "status", "-q", name).Run() == nil
 }
 
 // Status reports each service jail's state. Ports come from the compose (appjail
@@ -318,6 +355,10 @@ func (b *Backend) Status(ctx context.Context, s *stack.Stack) (engine.StackStatu
 	}
 	subnetOf := func(n string) string { return subnets[n] }
 
+	// One jls -N call checks every jail at once instead of N `appjail status`
+	// shell invocations, and hands each up jail its jid for port probing.
+	running, haveBatch := runningJailJIDs(ctx)
+
 	// The jails at once, not one after another: each costs a few appjail
 	// calls (appjail is shell, ~0.3 s apiece), and immich's five in a row ran
 	// past the page's wait, which then said "appjail is busy" and showed the
@@ -332,7 +373,7 @@ func (b *Backend) Status(ctx context.Context, s *stack.Stack) (engine.StackStatu
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			containers[i], jailUp[i] = jailStatus(ctx, sj.svc, sj.jail, netsOf(sj.svc.Name), subnetOf, attached)
+			containers[i], jailUp[i] = jailStatus(ctx, sj.svc, sj.jail, running, haveBatch, netsOf(sj.svc.Name), subnetOf, attached)
 		}()
 	}
 	wg.Wait()
@@ -358,15 +399,16 @@ func (b *Backend) Status(ctx context.Context, s *stack.Stack) (engine.StackStatu
 }
 
 // jailStatus is one service jail's status, and whether the jail is up at all.
-func jailStatus(ctx context.Context, svc composepkg.Service, name string, nets []string, subnetOf func(string) string, attached string) (engine.ContainerStatus, bool) {
+func jailStatus(ctx context.Context, svc composepkg.Service, name string, running map[string]string, haveBatch bool, nets []string, subnetOf func(string) string, attached string) (engine.ContainerStatus, bool) {
 	cs := engine.ContainerStatus{Name: name, Service: svc.Name, State: "stopped"}
-	if exec.CommandContext(ctx, "appjail", "status", "-q", name).Run() != nil {
+	jid, up := jailRunning(ctx, name, running, haveBatch)
+	if !up {
 		return cs, false
 	}
 	// A jail being up says nothing about the app inside it: a .NET
 	// service missing allow.mlock crash-loops forever behind an
 	// "up" jail. Ask the app itself.
-	cs.State, cs.Detail = serviceHealth(ctx, name, svc)
+	cs.State, cs.Detail = serviceHealthWithJID(ctx, name, jid, svc)
 	cs.Address = hostnet.JailAddress(ctx, name)
 	if len(nets) > 0 {
 		cs.Addresses = map[string]string{}
@@ -396,6 +438,10 @@ func jailStatus(ctx context.Context, svc composepkg.Service, name string, nets [
 // listens and the container log shows s6 restarting the service, else
 // "starting" (booting, or an app that hasn't bound yet).
 func serviceHealth(ctx context.Context, jail string, svc composepkg.Service) (state, detail string) {
+	return serviceHealthWithJID(ctx, jail, "", svc)
+}
+
+func serviceHealthWithJID(ctx context.Context, jail, jid string, svc composepkg.Service) (state, detail string) {
 	// s6 restarting the service in the last few log lines. Only a fallback:
 	// a healthy but quiet service logs nothing new, so its tail still shows
 	// the last crash before it recovered -- a listening port must override it.
@@ -423,8 +469,12 @@ func serviceHealth(ctx context.Context, jail string, svc composepkg.Service) (st
 	// check it FIRST, ahead of the crash log.
 	if len(svc.Ports) > 0 {
 		// Probe published ports from the host with sockstat -j <jid> (no jexec).
-		if jidOut, err := exec.CommandContext(ctx, "jls", "-j", jail, "jid").Output(); err == nil {
-			jid := strings.TrimSpace(string(jidOut))
+		if jid == "" {
+			if jidOut, err := exec.CommandContext(ctx, "jls", "-j", jail, "jid").Output(); err == nil {
+				jid = strings.TrimSpace(string(jidOut))
+			}
+		}
+		if jid != "" {
 			for _, p := range svc.Ports {
 				proto := "tcp"
 				if p.Proto != "" {

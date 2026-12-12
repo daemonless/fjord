@@ -814,7 +814,7 @@ func pfUp(ctx context.Context) (Status, string, bool) {
 // route's interface alone broke a two-network host completely: traffic to the
 // other network (its DNS server included) left un-NATed and was never answered.
 func natIfaces() []string {
-	out, err := exec.Command("ifconfig", "-l", "inet").Output()
+	ifaces, err := ipv4InterfaceNames()
 	if err != nil {
 		return []string{defaultIface()}
 	}
@@ -824,10 +824,33 @@ func natIfaces() []string {
 		nets, _ := exec.Command("appjail", "network", "list", "-HIp", "name").Output()
 		skip = strings.Fields(string(nets))
 	}
-	if got := natCandidates(strings.Fields(string(out)), defaultIface(), skip); len(got) > 0 {
+	if got := natCandidates(ifaces, defaultIface(), skip); len(got) > 0 {
 		return got
 	}
 	return []string{defaultIface()}
+}
+
+// ipv4InterfaceNames lists host interfaces holding at least one IPv4 address
+// via net.Interfaces() instead of shelling out to `ifconfig -l inet`.
+func ipv4InterfaceNames() ([]string, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, ifc := range ifaces {
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP.To4() != nil {
+				names = append(names, ifc.Name)
+				break
+			}
+		}
+	}
+	return names, nil
 }
 
 // natCandidates keeps the host's own interfaces -- not loopback, pf's, or the
