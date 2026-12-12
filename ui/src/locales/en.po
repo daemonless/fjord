@@ -924,6 +924,7 @@ msgid "Revert"
 msgstr "Revert"
 
 #: src/HistoryList.svelte
+#: src/InstallWizard.svelte
 #: src/Networks.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -7554,3 +7555,20 @@ msgstr "<0/> Copy"
 #: src/Networks.svelte
 msgid "Enable in System > Checks"
 msgstr "Enable in System > Checks"
+
+#: src/InstallWizard.svelte
+msgid "Bring the stack up as soon as it is created."
+msgstr "Bring the stack up as soon as it is created."
+
+#: src/InstallWizard.svelte
+msgid "Create the stack stopped so you can edit compose.yaml or .env before the first start."
+msgstr "Create the stack stopped so you can edit compose.yaml or .env before the first start."
+
+#: src/InstallWizard.svelte
+#: src/InstallWizard.svelte
+msgid "Start after install"
+msgstr "Start after install"
+
+#: src/InstallWizard.svelte
+msgid "Create stopped"
+msgstr "Create stopped"
