@@ -155,6 +155,7 @@
   let engines: { name: string; available: boolean; default: boolean; warning?: string; restartPolicies?: string[]; restartOnExit?: boolean; keepsUpToDate?: boolean }[] = [];
   // Keep up to date: starts from the host default (off until turned on in Settings or Setup).
   let keepUpToDate = false;
+  let startAfterInstall = true;
   // The restart policy, from the engine's choices, starting from its default
   // in Settings; picking another engine starts again from that one's. An
   // engine that offers none installs without one.
@@ -1156,6 +1157,7 @@
       restart: restartPolicies.includes(restartPolicy) ? { policy: restartPolicy, retries: restartPolicy === 'on-failure' ? restartRetries : 0 } : undefined,
       keepUpToDate: canKeepUpToDate ? keepUpToDate : undefined,
       freshData: keptData && freshData ? true : undefined,
+      start: startAfterInstall ? undefined : false,
     });
   }
 
@@ -1911,13 +1913,25 @@
               </div>
             {/if}
 
-              {#if advancedVars.length || availableEngines.length > 1 || variants.length}
-                <details class="group border-t border-fjord-border pt-4" open={advancedOpen}>
-                  <summary class="flex items-center gap-1.5 cursor-pointer text-sm font-semibold text-fjord-fg-secondary hover:text-fjord-fg select-none list-none">
-                    <Icon name="chevron-right" size={14} class="transition-transform group-open:rotate-90" />
-                    Advanced
-                  </summary>
-                  <div class="mt-4 space-y-5">
+              <details class="group border-t border-fjord-border pt-4" open={advancedOpen}>
+                <summary class="flex items-center gap-1.5 cursor-pointer text-sm font-semibold text-fjord-fg-secondary hover:text-fjord-fg select-none list-none">
+                  <Icon name="chevron-right" size={14} class="transition-transform group-open:rotate-90" />
+                  Advanced
+                </summary>
+                <div class="mt-4 space-y-5">
+                  <div class="flex items-start justify-between gap-3" data-wizard-start-after-install>
+                    <div class="flex flex-col gap-0.5">
+                      <span class="text-sm font-semibold text-fjord-fg-secondary">Start after install</span>
+                      <span class="text-xs text-fjord-fg-dim">
+                        {#if startAfterInstall}
+                          Bring the stack up as soon as it is created.
+                        {:else}
+                          Create the stack stopped so you can edit compose.yaml or .env before the first start.
+                        {/if}
+                      </span>
+                    </div>
+                    <Switch bind:checked={startAfterInstall} label="Start after install" />
+                  </div>
           {#if availableEngines.length > 1}
             <div class="flex flex-col gap-1">
               <label class="text-sm font-semibold text-fjord-fg-secondary" for="engine">Engine</label>
@@ -1951,7 +1965,6 @@
                     {#each advancedVars as v}{@render varField(v)}{/each}
                   </div>
                 </details>
-              {/if}
             </div>
           {/if}
         </div>
@@ -2003,7 +2016,7 @@
         class="bg-fjord-accent hover:bg-fjord-accent-hover text-white px-6 py-2 rounded-md font-medium shadow-lg transition-all disabled:opacity-50 flex items-center gap-2"
       >
         {#if busy}<Spinner size={14} />{/if}
-        {busy ? 'Installing…' : 'Install'}
+        {busy ? (startAfterInstall ? 'Installing…' : 'Creating…') : (startAfterInstall ? 'Install' : 'Create stopped')}
       </button>
     </div>
   </div>

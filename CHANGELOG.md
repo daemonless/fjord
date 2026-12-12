@@ -17,6 +17,10 @@ networking fixes.
   `x-fjord.info.notes` surface a compact **Setup note** banner at the
   top of the install wizard that opens a side-by-side reading pane with
   copyable code blocks. (#415)
+- **Create stack stopped option.** Added a **Start after install**
+  toggle under **Options > Advanced** in the install wizard so a stack
+  can be created stopped for editing `compose.yaml` or `.env` before
+  its first start. (#390)
 - **Catalog directory and validation.** Replaced hardcoded catalog
   presets with a live catalog directory, validated catalog URLs before
   saving, unlocked external icon fetches, and lifted the catalog picker

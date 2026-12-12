@@ -213,6 +213,10 @@ type installRequest struct {
 	// FreshData starts over when an earlier install left data where this
 	// one puts its own: that data is set aside, not used and not deleted.
 	FreshData bool `json:"freshData,omitempty"`
+	// Start brings the stack up after creating it. Nil or true starts it
+	// immediately; false saves the stack stopped so the user can edit
+	// compose.yaml or .env before the first start.
+	Start *bool `json:"start,omitempty"`
 }
 
 // handleInstall installs a catalog app end-to-end: resolve wizard input,
@@ -770,9 +774,14 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	if ownDataset != "" {
 		rpPolicy, _, _ = restorePointSettingsOf(loadSettings(s.fjordRoot))
 	}
+	startAfter := req.Start == nil || *req.Start
+	desiredState := "running"
+	if !startAfter {
+		desiredState = "stopped"
+	}
 	st.State = &stack.State{
 		Origin:             stack.OriginInfo{Type: "catalog", AppID: req.AppID, Catalog: strings.TrimSpace(req.Catalog)},
-		DesiredState:       "running",
+		DesiredState:       desiredState,
 		Engine:             eng,
 		Restart:            restartState,
 		DisplayName:        strings.TrimSpace(req.Name),
@@ -818,6 +827,12 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		if err := s.manager.SetUpdatePolicy(id, string(policy), nil); err != nil {
 			log.Printf("install %s: keep up to date: %v", id, err)
 		}
+	}
+	if !startAfter {
+		msg := asideNote + secretsNote(m, dataDir, reused, madeUp) +
+			"[fjord] Stack created (stopped). Edit compose.yaml or .env, then Start when ready.\n"
+		streamOutput(w, s.recordOutcome(id, "install", newNote(history.Install, triggerOf(r)), io.NopCloser(strings.NewReader(msg))))
+		return
 	}
 	// The stack is saved either way (so the user can edit ports and start it),
 	// but abort the bring-up with a clear message if it can't bind its ports.

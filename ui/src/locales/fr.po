@@ -922,6 +922,7 @@ msgid "Revert"
 msgstr "Rétablir"
 
 #: src/HistoryList.svelte
+#: src/InstallWizard.svelte
 #: src/Networks.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -7543,3 +7544,20 @@ msgstr "<0/> Copier"
 #: src/Networks.svelte
 msgid "Enable in System > Checks"
 msgstr "Activer dans Système > Vérifications"
+
+#: src/InstallWizard.svelte
+msgid "Bring the stack up as soon as it is created."
+msgstr "Démarrer la pile dès qu'elle est créée."
+
+#: src/InstallWizard.svelte
+msgid "Create the stack stopped so you can edit compose.yaml or .env before the first start."
+msgstr "Créer la pile arrêtée afin de modifier compose.yaml ou .env avant le premier démarrage."
+
+#: src/InstallWizard.svelte
+#: src/InstallWizard.svelte
+msgid "Start after install"
+msgstr "Démarrer après l'installation"
+
+#: src/InstallWizard.svelte
+msgid "Create stopped"
+msgstr "Créer arrêtée"
