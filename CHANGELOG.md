@@ -20,7 +20,11 @@ networking fixes.
 - **Create stack stopped option.** Added a **Start after install**
   toggle under **Options > Advanced** in the install wizard so a stack
   can be created stopped for editing `compose.yaml` or `.env` before
-  its first start. (#390)
+  its first start. (#390, #420)
+- **Skip stopped apps in update checks by default.** Intentionally
+  stopped stacks are omitted from update badges and **Update all**
+  unless opted in under **Settings > Updates** (**Check stopped apps
+  for updates**). Automatic updates continue to skip stopped apps. (#414)
 - **Catalog directory and validation.** Replaced hardcoded catalog
   presets with a live catalog directory, validated catalog URLs before
   saving, unlocked external icon fetches, and lifted the catalog picker

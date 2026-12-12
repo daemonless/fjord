@@ -282,8 +282,11 @@
         updateCheckedAt = Date.now();
         // The sidebar arrow and "N updates available" read the fleet list,
         // which only a refresh replaced: after an update the page said up to
-        // date while the list still said behind.
-        if (updateInfo) fleet = { ...fleet, [name]: updateInfo };
+        // date while the list still said behind. Skip merging for an
+        // intentionally stopped stack that the server omitted from fleet.
+        if (updateInfo && (selectedStack?.state?.desired_state !== 'stopped' || name in fleet)) {
+          fleet = { ...fleet, [name]: updateInfo };
+        }
       }
     } catch {
       // registry/socket unreachable -> leave it unknown, no badge

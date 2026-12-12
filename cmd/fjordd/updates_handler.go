@@ -72,6 +72,7 @@ type fleetUpdates struct {
 	results    map[string]updates.Status
 	checkedAt  time.Time
 	refreshing bool
+	rerun      bool // another refresh was requested while one was in flight (e.g. checkStopped turned on)
 	// touched is when each stack's entry was last replaced or dropped
 	// outside a refresh. A refresh checks stacks one by one for minutes; an
 	// update that finished meanwhile had its "behind" written straight back
@@ -121,13 +122,14 @@ func (s *server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	checkStopped := loadSettings(s.fjordRoot).CheckStoppedUpdates
 	s.fleet.mu.Lock()
 	stale := time.Since(s.fleet.checkedAt) > fleetCacheTTL
 	if (stale || r.URL.Query().Get("refresh") == "1") && !s.fleet.refreshing {
 		s.fleet.refreshing = true
 		go s.refreshFleet()
 	}
-	resp := fleetResponse{Stacks: s.fleet.current(s.manager), Refreshing: s.fleet.refreshing}
+	resp := fleetResponse{Stacks: s.fleet.current(s.manager, checkStopped), Refreshing: s.fleet.refreshing}
 	if !s.fleet.checkedAt.IsZero() {
 		resp.CheckedAt = s.fleet.checkedAt.UTC().Format(time.RFC3339)
 	}
@@ -164,8 +166,9 @@ func (s *server) handleUpdateAll(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	checkStopped := loadSettings(s.fjordRoot).CheckStoppedUpdates
 	s.fleet.mu.Lock()
-	cached := s.fleet.current(s.manager)
+	cached := s.fleet.current(s.manager, checkStopped)
 	s.fleet.mu.Unlock()
 
 	var targets []string
@@ -203,7 +206,7 @@ func (s *server) handleUpdateAll(w http.ResponseWriter, r *http.Request) {
 	skipped := []string{}
 	for _, name := range targets {
 		st, err := s.manager.Get(name)
-		if err != nil {
+		if err != nil || (!checkStopped && st.LeftStopped()) {
 			skipped = append(skipped, name)
 			continue
 		}
@@ -297,41 +300,62 @@ func (s *server) handleUpdateAll(w http.ResponseWriter, r *http.Request) {
 // refreshFleet re-checks every stack against the registry, then swaps the
 // cache in one shot. Serial on purpose: gentle on the registry.
 func (s *server) refreshFleet() {
-	started := time.Now()
-	results := map[string]updates.Status{}
-	if stacks, err := s.manager.List(); err == nil {
-		for _, st := range stacks {
-			full, err := s.manager.Get(st.Name)
-			if err != nil {
-				continue
+	for {
+		started := time.Now()
+		checkStopped := loadSettings(s.fjordRoot).CheckStoppedUpdates
+		results := map[string]updates.Status{}
+		if stacks, err := s.manager.List(); err == nil {
+			for _, st := range stacks {
+				if !checkStopped && st.LeftStopped() {
+					continue
+				}
+				full, err := s.manager.Get(st.Name)
+				if err != nil {
+					continue
+				}
+				// Re-check in case the stack was stopped while earlier stacks were queried.
+				if !checkStopped && full.LeftStopped() {
+					continue
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				up := updates.Check(ctx, s.backendFor(full), s.updateServices(ctx, full), s.schemeFor)
+				s.markCandidates(up)
+				results[st.Name] = s.applyAutoHold(ctx, full.State, up)
+				cancel()
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			up := updates.Check(ctx, s.backendFor(full), s.updateServices(ctx, full), s.schemeFor)
-			s.markCandidates(up)
-			results[st.Name] = s.applyAutoHold(ctx, full.State, up)
-			cancel()
 		}
-	}
-	s.fleet.mu.Lock()
-	s.fleet.swap(results, started)
-	s.fleet.checkedAt = time.Now()
-	s.fleet.refreshing = false
-	s.fleet.mu.Unlock()
-	if s.events != nil {
-		s.events.publish([]byte(`{"type":"fleet-updates"}`))
+		s.fleet.mu.Lock()
+		s.fleet.swap(results, started)
+		s.fleet.checkedAt = time.Now()
+		again := s.fleet.rerun
+		s.fleet.rerun = false
+		if !again {
+			s.fleet.refreshing = false
+		}
+		s.fleet.mu.Unlock()
+		if s.events != nil {
+			s.events.publish([]byte(`{"type":"fleet-updates"}`))
+		}
+		if !again {
+			return
+		}
 	}
 }
 
-// current returns the cached results restricted to stacks that still exist,
-// so a deleted stack's "update available" doesn't linger until the next
-// refresh. Caller holds mu.
-func (f *fleetUpdates) current(m *stack.Manager) map[string]updates.Status {
+// current returns the cached results restricted to stacks that still exist
+// (and, unless checkStopped is true, omitting intentionally stopped stacks),
+// so a deleted or stopped stack's "update available" doesn't linger until the
+// next refresh. Caller holds mu.
+func (f *fleetUpdates) current(m *stack.Manager, checkStopped bool) map[string]updates.Status {
 	stacks, err := m.List()
 	if err != nil {
 		return f.results
 	}
 	out := make(map[string]updates.Status, len(f.results))
 	for _, st := range stacks {
+		if !checkStopped && st.LeftStopped() {
+			continue
+		}
 		if r, ok := f.results[st.Name]; ok {
 			out[st.Name] = r
 		}

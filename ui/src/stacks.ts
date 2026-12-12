@@ -419,9 +419,9 @@ export function reduceStackEvent(
     let checkUpdate: string | undefined;
     if (!busy && wasBusy) {
       refreshState = ev.name;
-      if (wasBusy === 'update' || wasBusy === 'up') {
+      if (wasBusy === 'update' || wasBusy === 'up' || wasBusy === 'down' || wasBusy === 'stop') {
         refreshFleet = true;
-        if (selectedStack?.name === ev.name) checkUpdate = ev.name;
+        if ((wasBusy === 'update' || wasBusy === 'up') && selectedStack?.name === ev.name) checkUpdate = ev.name;
       }
     }
     return {

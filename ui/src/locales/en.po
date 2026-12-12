@@ -7572,3 +7572,21 @@ msgstr "Start after install"
 #: src/InstallWizard.svelte
 msgid "Create stopped"
 msgstr "Create stopped"
+
+#. 0: (await r?.text())?.trim() || 'not saved'
+#: src/Settings.svelte
+msgid "Check stopped apps for updates: {0}"
+msgstr "Check stopped apps for updates: {0}"
+
+#: src/Settings.svelte
+msgid "Update checks"
+msgstr "Update checks"
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Check stopped apps for updates"
+msgstr "Check stopped apps for updates"
+
+#: src/Settings.svelte
+msgid "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
+msgstr "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
