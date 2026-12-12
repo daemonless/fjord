@@ -75,6 +75,10 @@ var run = func(ctx context.Context, args ...string) ([]byte, error) {
 // zfs, no pool, or a plain folder all return ok=false.
 func At(ctx context.Context, dir string) (name string, ok bool) {
 	dir = filepath.Clean(dir)
+	if inv := inventoryFromContext(ctx); inv != nil {
+		ds, found := inv.byMount[dir]
+		return ds, found
+	}
 	rows, err := listFilesystems(ctx)
 	if err != nil {
 		return "", false
@@ -116,6 +120,10 @@ func localTagSources(ctx context.Context) map[string]string {
 func LiveByTag(ctx context.Context, stack string) (name string, ok bool) {
 	if stack == "" {
 		return "", false
+	}
+	if inv := inventoryFromContext(ctx); inv != nil {
+		ds, found := inv.liveByTag[stack]
+		return ds, found
 	}
 	out, err := run(ctx, "list", "-H", "-o", "name,"+Tag+","+PropKeptKind, "-t", "filesystem")
 	if err != nil {

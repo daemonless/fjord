@@ -34,6 +34,10 @@ func Exists(ctx context.Context, name string) bool {
 	if !validDatasetName(name) {
 		return false
 	}
+	if inv := inventoryFromContext(ctx); inv != nil {
+		_, ok := inv.byName[name]
+		return ok
+	}
 	_, err := run(ctx, "list", "-H", "-o", "name", "-t", "filesystem", name)
 	return err == nil
 }
@@ -43,6 +47,9 @@ func Exists(ctx context.Context, name string) bool {
 func Mountpoint(ctx context.Context, name string) string {
 	if !validDatasetName(name) {
 		return ""
+	}
+	if inv := inventoryFromContext(ctx); inv != nil {
+		return inv.byName[name].mountpoint
 	}
 	out, err := run(ctx, "list", "-H", "-o", "mountpoint,canmount,mounted", "-t", "filesystem", name)
 	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
@@ -67,12 +74,18 @@ func Mountpoint(ctx context.Context, name string) string {
 
 // HasZFS reports whether zfs is available with at least one filesystem.
 func HasZFS(ctx context.Context) bool {
-	out, err := run(ctx, "list", "-H", "-o", "name", "-t", "filesystem")
+	if inv := inventoryFromContext(ctx); inv != nil {
+		return inv.hasZFS
+	}
+	out, err := run(ctx, "list", "-H", "-d", "0", "-o", "name", "-t", "filesystem")
 	return err == nil && strings.TrimSpace(string(out)) != ""
 }
 
 // FirstPool returns the name of the first ZFS pool (e.g. "zroot"), or "".
 func FirstPool(ctx context.Context) string {
+	if inv := inventoryFromContext(ctx); inv != nil {
+		return inv.firstPool
+	}
 	out, err := run(ctx, "list", "-H", "-d", "0", "-o", "name", "-t", "filesystem")
 	if err != nil {
 		return ""
@@ -93,6 +106,9 @@ func IsBootEnv(ds string) bool {
 
 // AvailableBytes returns the free bytes available to dataset name on its pool.
 func AvailableBytes(ctx context.Context, name string) (int64, error) {
+	if inv := inventoryFromContext(ctx); inv != nil {
+		return inv.availableBytes(name)
+	}
 	out, err := run(ctx, "get", "-H", "-p", "-o", "value", "available", name)
 	if err != nil {
 		return 0, fmt.Errorf("zfs get available %s: %w", name, err)
