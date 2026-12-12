@@ -45,13 +45,14 @@ type savedSettings struct {
 	// DefaultRestartFor is the restart policy new installs take, per engine
 	// (each offers its own; see engine.Capabilities), as compose spells it;
 	// none = unless-stopped.
-	DefaultRestartFor map[string]string `json:"defaultRestartFor,omitempty"`
-	CatalogRefresh    string            `json:"catalogRefresh,omitempty"`    // automatic catalog refresh: off | 1h | 6h (default) | 24h
-	AutoUpdateStart   string            `json:"autoUpdateStart,omitempty"`   // automatic updates' window, HH:MM (default 03:00)
-	AutoUpdateEnd     string            `json:"autoUpdateEnd,omitempty"`     // and its end (default 05:00); may cross midnight
-	AutoUpdateDefault bool              `json:"autoUpdateDefault,omitempty"` // Keep up to date default for new installs (false = off)
-	AutoUpdateOffered bool              `json:"autoUpdateOffered,omitempty"` // the offer to turn it on for existing stacks was answered
-	SetupDone         bool              `json:"setupDone,omitempty"`         // first-run setup wizard finished (or skipped)
+	DefaultRestartFor   map[string]string `json:"defaultRestartFor,omitempty"`
+	CatalogRefresh      string            `json:"catalogRefresh,omitempty"`      // automatic catalog refresh: off | 1h | 6h (default) | 24h
+	AutoUpdateStart     string            `json:"autoUpdateStart,omitempty"`     // automatic updates' window, HH:MM (default 03:00)
+	AutoUpdateEnd       string            `json:"autoUpdateEnd,omitempty"`       // and its end (default 05:00); may cross midnight
+	AutoUpdateDefault   bool              `json:"autoUpdateDefault,omitempty"`   // Keep up to date default for new installs (false = off)
+	AutoUpdateOffered   bool              `json:"autoUpdateOffered,omitempty"`   // the offer to turn it on for existing stacks was answered
+	CheckStoppedUpdates bool              `json:"checkStoppedUpdates,omitempty"` // include intentionally stopped stacks in update badges and Update all (false = skip)
+	SetupDone           bool              `json:"setupDone,omitempty"`           // first-run setup wizard finished (or skipped)
 	// The default catalog was added once on first run. Never re-added after
 	// that, so removing it in Settings sticks across restarts.
 	CatalogBootstrapped bool `json:"catalogBootstrapped,omitempty"`

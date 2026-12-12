@@ -193,6 +193,8 @@
   let auEnd = '05:00';
   let auDefaultForNew = false;
   let auSavingDefault = false;
+  let auCheckStopped = false;
+  let auSavingCheckStopped = false;
   let auSavingAll = false;
   let auConfirmAll: boolean | null = null;
   let auLastRunOpen = true;
@@ -210,9 +212,11 @@
       if (au && !auLoaded) {
         ({ start: auStart, end: auEnd } = au);
         auDefaultForNew = !!au.defaultForNew;
+        auCheckStopped = !!au.checkStopped;
         auLoaded = true;
-      } else if (au && !auSavingDefault) {
-        auDefaultForNew = !!au.defaultForNew;
+      } else if (au) {
+        if (!auSavingDefault) auDefaultForNew = !!au.defaultForNew;
+        if (!auSavingCheckStopped) auCheckStopped = !!au.checkStopped;
       }
       if (au?.running) auPoll = setTimeout(loadAuto, 3000);
     } catch {
@@ -234,6 +238,22 @@
       toast(`Keep new apps up to date: ${(await r?.text())?.trim() || 'not saved'}`, { kind: 'error' });
     } else {
       auDefaultForNew = next;
+    }
+    await loadAuto();
+  }
+  async function saveCheckStopped(next: boolean) {
+    auSavingCheckStopped = true;
+    const r = await fetch('/api/autoupdate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checkStopped: next }),
+    }).catch(() => null);
+    auSavingCheckStopped = false;
+    if (!r?.ok) {
+      auCheckStopped = !next;
+      toast(`Check stopped apps for updates: ${(await r?.text())?.trim() || 'not saved'}`, { kind: 'error' });
+    } else {
+      auCheckStopped = next;
     }
     await loadAuto();
   }
@@ -1712,6 +1732,23 @@
               >Resume</button>
           </div>
         {/if}
+
+        <div>
+          <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2 px-0.5">
+            <h3 class="text-xs font-semibold text-fjord-fg-secondary uppercase tracking-wide">Update checks</h3>
+          </div>
+          <div class="rounded-xl border border-fjord-border bg-fjord-card divide-y divide-fjord-border overflow-hidden">
+            <div class="flex items-center justify-between gap-4 px-4 py-3" data-au-check-stopped>
+              <div class="min-w-0 max-w-prose">
+                <div class="text-sm font-medium text-fjord-fg">Check stopped apps for updates</div>
+                <p class="text-xs text-fjord-fg-muted mt-0.5">
+                  Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps.
+                </p>
+              </div>
+              <Switch checked={auCheckStopped} disabled={auSavingCheckStopped} label="Check stopped apps for updates" on:change={(e) => saveCheckStopped(e.detail)} />
+            </div>
+          </div>
+        </div>
 
         <div>
           <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2 px-0.5">

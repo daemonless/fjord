@@ -7561,3 +7561,21 @@ msgstr "Démarrer après l'installation"
 #: src/InstallWizard.svelte
 msgid "Create stopped"
 msgstr "Créer arrêtée"
+
+#. 0: (await r?.text())?.trim() || 'not saved'
+#: src/Settings.svelte
+msgid "Check stopped apps for updates: {0}"
+msgstr "Vérifier les mises à jour des applications arrêtées : {0}"
+
+#: src/Settings.svelte
+msgid "Update checks"
+msgstr "Vérifications des mises à jour"
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Check stopped apps for updates"
+msgstr "Vérifier les mises à jour des applications arrêtées"
+
+#: src/Settings.svelte
+msgid "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
+msgstr "Inclure les applications volontairement arrêtées dans les badges de mise à jour et Tout mettre à jour. Les mises à jour automatiques ignorent toujours les applications arrêtées."

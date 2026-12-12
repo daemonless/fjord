@@ -355,7 +355,7 @@ func (s *server) autoUpdate(trigger string, window time.Time, end string) bool {
 	jobID := s.jobs.start("auto-update", "Automatic updates", false, "Checking for updates", nil)
 	s.freshFleet()
 	s.fleet.mu.Lock()
-	cached := s.fleet.current(s.manager)
+	cached := s.fleet.current(s.manager, loadSettings(s.fjordRoot).CheckStoppedUpdates)
 	s.fleet.mu.Unlock()
 	names := make([]string, 0, len(cached))
 	for n := range cached {
@@ -804,6 +804,7 @@ func (s *server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 			"start":         start,
 			"end":           end,
 			"defaultForNew": saved.AutoUpdateDefault,
+			"checkStopped":  saved.CheckStoppedUpdates,
 			"stacksOn":      stacksOn,
 			"stacksTotal":   stacksTotal,
 			"running":       running,
@@ -817,14 +818,15 @@ func (s *server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 			Start         string `json:"start"`
 			End           string `json:"end"`
 			DefaultForNew *bool  `json:"defaultForNew"`
+			CheckStopped  *bool  `json:"checkStopped"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "invalid JSON payload", 400)
 			return
 		}
 		hasWindow := req.Start != "" || req.End != ""
-		if !hasWindow && req.DefaultForNew == nil {
-			http.Error(w, "start/end or defaultForNew is required", 400)
+		if !hasWindow && req.DefaultForNew == nil && req.CheckStopped == nil {
+			http.Error(w, "start/end, defaultForNew, or checkStopped is required", 400)
 			return
 		}
 		if hasWindow {
@@ -842,9 +844,26 @@ func (s *server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 			if req.DefaultForNew != nil {
 				st.AutoUpdateDefault = *req.DefaultForNew
 			}
+			if req.CheckStopped != nil {
+				st.CheckStoppedUpdates = *req.CheckStopped
+			}
 		}); err != nil {
 			http.Error(w, "persist: "+err.Error(), 500)
 			return
+		}
+		if req.CheckStopped != nil {
+			if *req.CheckStopped && s.manager != nil {
+				s.fleet.mu.Lock()
+				if s.fleet.refreshing {
+					s.fleet.rerun = true
+				} else {
+					s.fleet.refreshing = true
+					go s.refreshFleet()
+				}
+				s.fleet.mu.Unlock()
+			} else if s.events != nil {
+				s.events.publish([]byte(`{"type":"fleet-updates"}`))
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
