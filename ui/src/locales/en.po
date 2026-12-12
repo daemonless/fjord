@@ -7550,3 +7550,7 @@ msgstr "Setup notes"
 #: src/MarkdownNotes.svelte
 msgid "<0/> Copy"
 msgstr "<0/> Copy"
+
+#: src/Networks.svelte
+msgid "Enable in System > Checks"
+msgstr "Enable in System > Checks"

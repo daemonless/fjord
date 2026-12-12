@@ -7539,3 +7539,7 @@ msgstr "Notes d'installation"
 #: src/MarkdownNotes.svelte
 msgid "<0/> Copy"
 msgstr "<0/> Copier"
+
+#: src/Networks.svelte
+msgid "Enable in System > Checks"
+msgstr "Activer dans Système > Vérifications"

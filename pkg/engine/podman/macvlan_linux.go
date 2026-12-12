@@ -17,18 +17,27 @@ import (
 // interface. DHCP needs netavark's dhcp-proxy; without it only a pool is
 // offered.
 func lanKind() (engine.NetworkKind, bool) {
-	return engine.NetworkKind{
+	return lanKindFor(dhcpProxyActive()), true
+}
+
+func lanKindFor(dhcp bool) engine.NetworkKind {
+	k := engine.NetworkKind{
 		ID:    "lan",
 		Label: "macvlan",
 		Help: "Containers get their own address on the segment of the interface you pick, so they can bind :80/:443 " +
 			"without colliding with the host. The host itself cannot reach them through that interface (macvlan).",
 		ParentLabel:   "Interface",
-		SupportsDHCP:  dhcpProxyActive(),
+		SupportsDHCP:  dhcp,
 		NeedsGateway:  true,
 		SupportsMTU:   true,
 		SupportsRange: true,
 		NoStatic:      true,
-	}, true
+	}
+	if !dhcp {
+		k.AddressNote = "DHCP is unavailable while netavark-dhcp-proxy.socket is inactive; addresses come from the range below."
+		k.AddressNoteCheck = "dhcp-proxy"
+	}
+	return k
 }
 
 // dhcpProxyActive: netavark asks the segment's DHCP server through its

@@ -8,7 +8,7 @@
   import FixSnippet from './FixSnippet.svelte';
   import PublishedPorts, { type PortRow } from './PublishedPorts.svelte';
 
-  const dispatch = createEventDispatcher<{ selectStack: string }>();
+  const dispatch = createEventDispatcher<{ selectStack: string; openChecks: string }>();
 
   let activeTab: 'networks' | 'ports' = 'networks';
   let ports: PortRow[] = [];
@@ -80,6 +80,7 @@
     shared?: boolean;   // result belongs to the host, so any engine can attach
     supportsDhcp?: boolean;
     addressNote?: string;   // where addresses come from when DHCP is not offered
+    addressNoteCheck?: string; // optional doctor check ID linking to System > Checks
     supportsMtu?: boolean;
     supportsRange?: boolean;
     supportsDescription?: boolean;
@@ -1454,7 +1455,20 @@
             <!-- The DHCP choice is simply absent for a kind that cannot have
                  it, which reads as something fjord forgot. Say whose addresses
                  these are instead. -->
-            <p class="text-xs text-fjord-fg-dim -mt-1">{kind.addressNote}</p>
+            <p class="text-xs text-fjord-fg-dim -mt-1">
+              {kind.addressNote}
+              {#if kind.addressNoteCheck}
+                <button
+                  type="button"
+                  data-address-note-check={kind.addressNoteCheck}
+                  on:click={() => {
+                    creating = false;
+                    dispatch('openChecks', kind.addressNoteCheck ?? '');
+                  }}
+                  class="ml-1 text-fjord-accent hover:underline cursor-pointer"
+                >Enable in System > Checks</button>
+              {/if}
+            </p>
           {/if}
 
           {#if advanced}

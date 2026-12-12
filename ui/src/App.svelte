@@ -1586,6 +1586,10 @@
             const found = stacks.find((s) => s.name === e.detail);
             if (found) selectStack(found);
           }}
+          on:openChecks={() => {
+            currentView = 'system';
+            systemTab = 'checks';
+          }}
         />{/key}
       </div>
     {:else if currentView === 'adopt'}
