@@ -70,6 +70,12 @@ func validLocationComponent(s string) bool {
 }
 
 func listFilesystems(ctx context.Context) ([]fsRow, error) {
+	if inv := inventoryFromContext(ctx); inv != nil {
+		if !inv.hasZFS {
+			return nil, fmt.Errorf("zfs not available")
+		}
+		return inv.rows, nil
+	}
 	out, err := run(ctx, "list", "-H", "-o", "name,mountpoint,canmount,mounted", "-t", "filesystem")
 	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
 		if out3, err3 := run(ctx, "list", "-H", "-o", "name,mountpoint,canmount", "-t", "filesystem"); err3 == nil && len(strings.TrimSpace(string(out3))) > 0 {

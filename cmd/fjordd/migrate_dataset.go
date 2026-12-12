@@ -902,6 +902,7 @@ func (s *server) handleMigrateAll(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer s.migrateAll.finish()
 		scanCtx, scanCancel := context.WithTimeout(daemonCtx, 2*time.Minute)
+		scanCtx = dataset.WithInventory(scanCtx)
 		stacks, err := s.manager.List()
 		type candidate struct {
 			name string
@@ -1134,6 +1135,7 @@ func (s *server) handleStorageDatasets(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	ctx = dataset.WithInventory(ctx)
 
 	hasZFS := hasZFSStorageFn(ctx)
 	canCreate := hasZFS && !storageJailedFn()
