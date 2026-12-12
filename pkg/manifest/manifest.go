@@ -200,6 +200,7 @@ type Manifest struct {
 	appjail   *AppjailBundle
 	Variables []Var
 	Class     string
+	Notes     string
 	WebPort   string
 	WebHTTPS  bool
 	// OwnOrigin (info.own_origin): the app checks Origin and Referer against
@@ -385,6 +386,7 @@ func Parse(manifestYAML string) (*Manifest, error) {
 	var xf struct {
 		Info struct {
 			Class     string            `yaml:"class"`
+			Notes     string            `yaml:"notes"`
 			WebPort   string            `yaml:"web_port"`
 			WebHTTPS  bool              `yaml:"web_https"`
 			OwnOrigin bool              `yaml:"own_origin"`
@@ -483,6 +485,7 @@ func Parse(manifestYAML string) (*Manifest, error) {
 
 	m := &Manifest{compose: buf.String(), appjail: xf.Appjail, Variables: vars,
 		Class:   xf.Info.Class,
+		Notes:   strings.TrimSpace(xf.Info.Notes),
 		WebPort: xf.Info.WebPort, WebHTTPS: xf.Info.WebHTTPS, OwnOrigin: xf.Info.OwnOrigin,
 		NameEnv:    xf.Info.NameEnv,
 		Networking: xf.Networking, Hostnames: xf.Hostnames, Choices: choices, Login: xf.Login,

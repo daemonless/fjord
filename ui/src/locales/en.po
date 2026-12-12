@@ -1597,11 +1597,13 @@ msgid "Select this folder"
 msgstr "Select this folder"
 
 #: src/FixSnippet.svelte
+#: src/MarkdownNotes.svelte
 #: src/Terminal.svelte
 msgid "Copied"
 msgstr "Copied"
 
 #: src/FixSnippet.svelte
+#: src/MarkdownNotes.svelte
 msgid "Could not copy — select the text instead"
 msgstr "Could not copy — select the text instead"
 
@@ -1609,6 +1611,7 @@ msgstr "Could not copy — select the text instead"
 #: src/HistoryList.svelte
 #: src/LoginButton.svelte
 #: src/LoginButton.svelte
+#: src/MarkdownNotes.svelte
 #: src/Settings.svelte
 #: src/Terminal.svelte
 msgid "Copy"
@@ -7523,3 +7526,27 @@ msgstr "unmanaged"
 #: src/PublishedPorts.svelte
 msgid "Copy {0}:{1}"
 msgstr "Copy {0}:{1}"
+
+#: src/InstallWizard.svelte
+msgid "<0/> Hide notes"
+msgstr "<0/> Hide notes"
+
+#: src/InstallWizard.svelte
+msgid "Read before installing"
+msgstr "Read before installing"
+
+#: src/InstallWizard.svelte
+msgid "Setup note:"
+msgstr "Setup note:"
+
+#: src/InstallWizard.svelte
+msgid "Read notes <0/>"
+msgstr "Read notes <0/>"
+
+#: src/InstallWizard.svelte
+msgid "Setup notes"
+msgstr "Setup notes"
+
+#: src/MarkdownNotes.svelte
+msgid "<0/> Copy"
+msgstr "<0/> Copy"

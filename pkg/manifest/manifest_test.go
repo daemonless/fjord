@@ -291,3 +291,27 @@ x-fjord:
 		t.Errorf("expected above-max WORKERS to be rejected")
 	}
 }
+
+func TestParseInfoNotes(t *testing.T) {
+	m, err := Parse(`services:
+  app:
+    image: x
+x-fjord:
+  info:
+    id: app
+    notes: |
+      ## Networking
+
+      Use host networking for localhost without TLS.
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## Networking\n\nUse host networking for localhost without TLS."
+	if m.Notes != want {
+		t.Fatalf("Notes = %q, want %q", m.Notes, want)
+	}
+	if strings.Contains(m.Compose(), "notes:") {
+		t.Fatalf("compose should not contain x-fjord notes:\n%s", m.Compose())
+	}
+}
