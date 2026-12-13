@@ -674,7 +674,7 @@ func (s *server) autoRollback(act autoAction, prevCompose, prevEnv string, state
 	if !ok {
 		return false, "its engine can't recreate one service"
 	}
-	ctx, cancel := context.WithTimeout(daemonCtx, 20*time.Minute)
+	ctx, cancel := context.WithTimeout(daemonCtx, actionTimeout())
 	defer cancel()
 	started := time.Now()
 	note := newNote(history.Rollback, history.ByAutomatic, act.Services...)

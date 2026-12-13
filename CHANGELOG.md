@@ -47,6 +47,12 @@ networking fixes.
   hosts boot cleanly without `rcorder` warnings, and added an inline
   hint linking to **System > Checks** when Linux macvlan DHCP needs
   `netavark-dhcp-proxy.socket`. (#416)
+- **Longer action timeout and graceful `SIGTERM` cancellation.**
+  Raised the default install/start/update timeout from 20 minutes to
+  2 hours (overridable via `FJORD_ACTION_TIMEOUT`), and switched
+  `appjail-director`, `buildah`, and `podman-compose` cancellation to
+  send `SIGTERM` first with a 30-second grace period so cleanup
+  handlers run before `SIGKILL`.
 - **Security and dependency updates.** Bumped the Go toolchain to
   1.26.12 (`golang.org/x/net` v0.64.0, `golang.org/x/crypto` v0.60.0)
   and updated UI npm dependencies. (#396, #410)
