@@ -39,7 +39,8 @@ type engineInfo struct {
 	RestartOnExit   bool     `json:"restartOnExit,omitempty"`
 	// KeepsUpToDate: automatic updates can act on its stacks (they need an
 	// update of one service at a time, watched).
-	KeepsUpToDate bool `json:"keepsUpToDate,omitempty"`
+	KeepsUpToDate   bool `json:"keepsUpToDate,omitempty"`
+	DirectorBundles bool `json:"directorBundles,omitempty"`
 }
 
 // pinDefaultEngine writes the default that is in effect right now, so adding
@@ -69,17 +70,20 @@ func (s *server) handleEngine(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		host := doctor.Mode() == "host"
 		engines := []engineInfo{}
+		seen := map[string]bool{}
 		for _, d := range engineDescriptors {
+			seen[d.Name] = true
 			be, registered := s.backend(d.Name)
 			ok, reason, warning := d.Available()
 			info := engineInfo{
-				Name:        d.Name,
-				Description: d.Description,
-				Default:     d.Name == s.defaultEngine(),
-				Available:   ok,
-				Enabled:     registered,
-				Reason:      reason,
-				CanInstall:  !ok && host && d.Package != "",
+				Name:            d.Name,
+				Description:     d.Description,
+				Default:         d.Name == s.defaultEngine(),
+				Available:       ok,
+				Enabled:         registered,
+				Reason:          reason,
+				CanInstall:      !ok && host && d.Package != "",
+				DirectorBundles: d.DirectorBundles,
 			}
 			if ok {
 				info.Warning = warning
@@ -88,8 +92,29 @@ func (s *server) handleEngine(w http.ResponseWriter, r *http.Request) {
 				c := be.Capabilities()
 				info.RestartPolicies, info.RestartOnExit = c.RestartPolicies, c.RestartOnExit
 				info.KeepsUpToDate = c.UpdateServices
+				info.DirectorBundles = info.DirectorBundles || c.DirectorBundles
 			}
 			engines = append(engines, info)
+		}
+		for _, name := range s.engineNames() {
+			if seen[name] {
+				continue
+			}
+			be, ok := s.backend(name)
+			if !ok {
+				continue
+			}
+			c := be.Capabilities()
+			engines = append(engines, engineInfo{
+				Name:            name,
+				Default:         name == s.defaultEngine(),
+				Available:       true,
+				Enabled:         true,
+				RestartPolicies: c.RestartPolicies,
+				RestartOnExit:   c.RestartOnExit,
+				KeepsUpToDate:   c.UpdateServices,
+				DirectorBundles: c.DirectorBundles,
+			})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{

@@ -22,7 +22,6 @@ import (
 	"github.com/gorilla/websocket"
 	"golang.org/x/term"
 
-	composepkg "github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/updates"
 )
@@ -38,6 +37,10 @@ var cliSubcommands = map[string]bool{
 	"rollback": true,
 	"delete":   true,
 	"install":  true,
+	"history":  true,
+	"checks":   true,
+	"snapshot": true,
+	"validate": true,
 	"catalog":  true,
 	"prune":    true,
 	"exec":     true,
@@ -69,6 +72,8 @@ type cliClient struct {
 	stdout     io.Writer
 	stderr     io.Writer
 	execRunner func(stackName, container string) error
+	isTTY      func() bool
+	tuiIO      *installTUIIO
 }
 
 func newCLIClient(stdin io.Reader, stdout, stderr io.Writer) *cliClient {
@@ -217,7 +222,10 @@ func (c *cliClient) doRawStream(ctx context.Context, path string) error {
 func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	client := newCLIClient(stdin, stdout, stderr)
 	if err := client.run(context.Background(), args[1:]); err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		if !errors.Is(err, errSilent) {
 			fmt.Fprintf(stderr, "fjord: %v\n", err)
 		}
 		return 1
@@ -241,11 +249,38 @@ Commands:
   logs [-f] [--tail N] <stack> [svc...]      Stream container logs
   rollback <stack> [svc...]                  Roll back services to their previous image
   delete [--purge-data] [--yes] <stack>      Stop and remove a stack
-  install <app> [flags]                      Install an app from the catalog
+  install <app> [flags]                      Install an app from the catalog (or preview with --plan)
+  history [<stack>] [--limit N] [--json]     Show fleet or stack action history
+  checks [--fix <id>] [--json]               Show host readiness checks or apply a fix
+  snapshot <stack> [subcommand] [flags]      List, save, or restore ZFS restore points
+  validate <file> [--json]                   Validate an x-fjord manifest or catalog offline
   catalog refresh                            Re-fetch all configured catalogs
   prune [--engine <engine>] [--all-images]   Reclaim unused container/image disk space
   exec <stack> [svc]                         Open an interactive shell in a service container
   passwd [--user NAME] [--password-stdin]    Set the web UI's user name and password
+
+Install flags:
+  --plan [--json]                            Show the resolved install plan without deploying
+  -y, --yes                                  Install immediately without opening the TUI
+  --name NAME                                Display/stack name
+  --catalog ID                               Catalog source id
+  --engine ENGINE                            Runtime engine (podman|appjail)
+  --app-data DIR                             App data root folder
+  --tag TAG                                  Image tag or channel override
+  --choice ID=OPT                            Select a manifest choice (repeatable)
+  --set KEY=VAL                              Set variable value (repeatable)
+  --path KEY=DIR                             Set host folder list for a path variable (repeatable)
+  --network NET                              Stack/web network (bridge|host|none|<lan>)
+  --ip CIDR_OR_IP                            Pinned IPv4 address on --network
+  --ip6 IP6                                  Pinned IPv6 address on --network
+  --mac MAC                                  Pinned MAC address on --network
+  --service-net SVC=NET[:IP]                 Per-service network override (repeatable)
+  --given-name NAME                          Local HTTPS subdomain (or 'none' to skip)
+  --restart POLICY[:RETRIES]                 Restart policy (unless-stopped|always|on-failure[:N]|no)
+  --auto-update[=BOOL]                       Enable or disable nightly automatic updates
+  --fresh-data                               Set aside kept data instead of reusing it
+  --no-start                                 Create and provision the stack without starting containers
+  --allow-capabilities                       Approve host capabilities in non-TTY mode without -y
 `, version)
 }
 
@@ -285,6 +320,14 @@ func (c *cliClient) run(ctx context.Context, args []string) error {
 		return c.cmdDelete(ctx, rest)
 	case "install":
 		return c.cmdInstall(ctx, rest)
+	case "history":
+		return c.cmdHistory(ctx, rest)
+	case "checks":
+		return c.cmdChecks(ctx, rest)
+	case "snapshot":
+		return c.cmdSnapshot(ctx, rest)
+	case "validate":
+		return c.cmdValidate(rest)
 	case "catalog":
 		return c.cmdCatalog(ctx, rest)
 	case "prune":
@@ -496,10 +539,19 @@ func serviceNetSummary(svc serviceView) string {
 }
 
 func (c *cliClient) cmdSimpleLifecycle(ctx context.Context, action string, args []string) error {
-	if len(args) != 1 {
+	fs := flag.NewFlagSet(action, flag.ContinueOnError)
+	fs.SetOutput(c.stderr)
+	fs.Usage = func() {
+		fmt.Fprintf(c.stdout, "Usage: fjord %s <stack>\n", action)
+	}
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
 		return fmt.Errorf("usage: fjord %s <stack>", action)
 	}
-	st, err := c.resolveStack(ctx, args[0])
+	st, err := c.resolveStack(ctx, pos[0])
 	if err != nil {
 		return err
 	}
@@ -618,14 +670,23 @@ func resolveContainerForService(st stackWithStatus, svcOrCtr string) string {
 }
 
 func (c *cliClient) cmdRollback(ctx context.Context, args []string) error {
-	if len(args) < 1 {
-		return errors.New("usage: fjord rollback <stack> [svc...]")
+	fs := flag.NewFlagSet("rollback", flag.ContinueOnError)
+	fs.SetOutput(c.stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(c.stdout, "Usage: fjord rollback <stack> [svc...]")
 	}
-	st, err := c.resolveStack(ctx, args[0])
+	pos, err := parseInterspersedFlags(fs, args)
 	if err != nil {
 		return err
 	}
-	services := args[1:]
+	if len(pos) < 1 {
+		return errors.New("usage: fjord rollback <stack> [svc...]")
+	}
+	st, err := c.resolveStack(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	services := pos[1:]
 	if len(services) == 0 {
 		if st.State != nil && len(st.State.Rollback) > 0 {
 			for svc := range st.State.Rollback {
@@ -681,155 +742,17 @@ func (c *cliClient) cmdDelete(ctx context.Context, args []string) error {
 	return nil
 }
 
-type kvFlag []string
-
-func (f *kvFlag) String() string { return strings.Join(*f, ",") }
-func (f *kvFlag) Set(v string) error {
-	if !strings.Contains(v, "=") {
-		return fmt.Errorf("expected KEY=VAL, got %q", v)
-	}
-	*f = append(*f, v)
-	return nil
-}
-
-func (c *cliClient) cmdInstall(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+func (c *cliClient) cmdCatalog(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("catalog", flag.ContinueOnError)
 	fs.SetOutput(c.stderr)
-	name := fs.String("name", "", "display/stack name")
-	eng := fs.String("engine", "", "runtime engine (podman|appjail)")
-	catalogID := fs.String("catalog", "", "catalog source id")
-	appData := fs.String("app-data", "", "App data root folder")
-	tag := fs.String("tag", "", "image tag or train to deploy")
-	netName := fs.String("network", "", "network to attach to (or host|bridge|none)")
-	ipAddr := fs.String("ip", "", "pinned IPv4 address on --network")
-	macAddr := fs.String("mac", "", "pinned MAC address on --network")
-	givenName := fs.String("given-name", "", "local DNS name to assign (or 'none' to skip)")
-	var sets kvFlag
-	var choices kvFlag
-	fs.Var(&sets, "set", "override variable KEY=VAL (repeatable)")
-	fs.Var(&choices, "choice", "select choice ID=OPTION (repeatable)")
-
+	fs.Usage = func() {
+		fmt.Fprintln(c.stdout, "Usage: fjord catalog refresh")
+	}
 	pos, err := parseInterspersedFlags(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 {
-		return errors.New("usage: fjord install <app> [--name NAME] [--engine ENGINE] [--network NET] [--ip IP] [--set KEY=VAL...] [--choice ID=OPT...]")
-	}
-	appID := pos[0]
-
-	q := url.Values{}
-	if *eng != "" {
-		q.Set("engine", *eng)
-	}
-	if *catalogID != "" {
-		q.Set("catalog", *catalogID)
-	}
-	if *name != "" {
-		q.Set("name", *name)
-	}
-	if *appData != "" {
-		q.Set("appData", *appData)
-	}
-	for _, ch := range choices {
-		q.Add("choice", ch)
-	}
-	planPath := "/api/apps/" + url.PathEscape(appID) + "/plan"
-	if enc := q.Encode(); enc != "" {
-		planPath += "?" + enc
-	}
-	var plan installPlan
-	if err := c.doJSON(ctx, http.MethodGet, planPath, nil, &plan); err != nil {
-		return err
-	}
-	req := plan.installRequest
-	if req.Values == nil {
-		req.Values = map[string]string{}
-	}
-	for _, kv := range sets {
-		k, v, _ := strings.Cut(kv, "=")
-		req.Values[k] = v
-		if req.Paths != nil {
-			if _, isPath := req.Paths[k]; isPath {
-				req.Paths[k] = []string{v}
-			}
-		}
-	}
-	if *tag != "" {
-		req.Tag = *tag
-	}
-	if *givenName != "" {
-		if *givenName == "none" {
-			req.GivenName = ""
-		} else {
-			req.GivenName = *givenName
-		}
-	}
-	if *netName != "" || *ipAddr != "" || *macAddr != "" {
-		applyInstallCLIOverride(&req, plan.Interfaces, *netName, *ipAddr, *macAddr)
-	}
-	return c.doActionStream(ctx, http.MethodPost, "/api/apps/install", req)
-}
-
-// applyInstallCLIOverride applies --network / --ip / --mac overrides to the
-// daemon's install plan.
-func applyInstallCLIOverride(req *installRequest, planIfaces map[string][]planIface, netName, ipAddr, macAddr string) {
-	if composepkg.BuiltIn(netName) {
-		req.Network = netName
-		req.IP = ""
-		req.MAC = ""
-		req.Networks = nil
-		req.NetworkModes = nil
-		return
-	}
-	if len(req.Networks) == 0 && len(req.NetworkModes) == 0 {
-		if netName != "" {
-			req.Network = netName
-		}
-		if ipAddr != "" {
-			req.IP = ipAddr
-		}
-		if macAddr != "" {
-			req.MAC = macAddr
-		}
-		return
-	}
-	// Per-service plan: update the primary service's first non-private interface
-	// (or its single built-in mode row when switching to a named network).
-	var svcs []string
-	for svc := range planIfaces {
-		svcs = append(svcs, svc)
-	}
-	slices.Sort(svcs)
-	updated := false
-	for _, svc := range svcs {
-		rows := planIfaces[svc]
-		for i := range rows {
-			if rows[i].Network != "private" && !updated {
-				if netName != "" {
-					rows[i].Network = netName
-				}
-				if ipAddr != "" {
-					rows[i].IP = ipAddr
-				}
-				if macAddr != "" {
-					rows[i].MAC = macAddr
-				}
-				planIfaces[svc] = rows
-				updated = true
-				break
-			}
-		}
-		if updated {
-			break
-		}
-	}
-	req.Networks, req.NetworkModes = splitPlanInterfaces(planIfaces, svcs)
-	req.Network = ""
-}
-
-func (c *cliClient) cmdCatalog(ctx context.Context, args []string) error {
-	if len(args) != 1 || args[0] != "refresh" {
+	if len(pos) != 1 || pos[0] != "refresh" {
 		return errors.New("usage: fjord catalog refresh")
 	}
 	if err := c.doJSON(ctx, http.MethodPost, "/api/catalog/refresh", map[string]string{}, nil); err != nil {
@@ -879,10 +802,19 @@ func (c *cliClient) cmdPrune(ctx context.Context, args []string) error {
 }
 
 func (c *cliClient) cmdExec(ctx context.Context, args []string) error {
-	if len(args) < 1 || len(args) > 2 {
+	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
+	fs.SetOutput(c.stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(c.stdout, "Usage: fjord exec <stack> [svc]")
+	}
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 || len(pos) > 2 {
 		return errors.New("usage: fjord exec <stack> [svc]")
 	}
-	st, err := c.resolveStack(ctx, args[0])
+	st, err := c.resolveStack(ctx, pos[0])
 	if err != nil {
 		return err
 	}
@@ -890,8 +822,8 @@ func (c *cliClient) cmdExec(ctx context.Context, args []string) error {
 		return fmt.Errorf("%s has no running containers", st.Name)
 	}
 	container := st.Status.Containers[0].Name
-	if len(args) == 2 {
-		container = resolveContainerForService(st, args[1])
+	if len(pos) == 2 {
+		container = resolveContainerForService(st, pos[1])
 	}
 	if c.execRunner != nil {
 		return c.execRunner(st.Name, container)
