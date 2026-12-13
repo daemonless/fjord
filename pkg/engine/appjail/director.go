@@ -19,6 +19,7 @@ import (
 	"time"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/stack"
 	"gopkg.in/yaml.v3"
 )
@@ -105,6 +106,7 @@ func reportDirectorFailure(ctx context.Context, w io.Writer, dir, action string,
 // "nothing happened" -- and returns a copy of what it printed.
 func directorOnce(ctx context.Context, w io.Writer, dir string, args []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "appjail-director", args...)
+	engine.GracefulCancel(cmd, engine.DefaultCancelGrace)
 	cmd.Dir = dir
 	cmd.Env = directorEnv(dir)
 	var buf bytes.Buffer
@@ -589,6 +591,7 @@ func pullNamedImages(ctx context.Context, w io.Writer, jails []svcJail) error {
 		// --policy always: the default is "missing", which is satisfied by the
 		// stale copy this is here to replace.
 		cmd := exec.CommandContext(ctx, "buildah", "pull", "--policy", "always", sj.from)
+		engine.GracefulCancel(cmd, engine.DefaultCancelGrace)
 		cmd.Stdout, cmd.Stderr = w, w
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(w, "[error] pull %s (%s): %v -- nothing was changed\n", sj.from, sj.svc.Name, err)

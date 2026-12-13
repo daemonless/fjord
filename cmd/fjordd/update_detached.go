@@ -8,7 +8,6 @@ import (
 	"log"
 	"slices"
 	"strings"
-	"time"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/history"
@@ -82,7 +81,7 @@ func (s *server) updateDetached(name string, unlock func(), services []string, t
 // could not start before touching running containers.
 func (s *server) runDetachedUpdate(name string, services []string, trigger string) error {
 	note := newNote(history.Update, trigger, services...)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), actionTimeout())
 	defer cancel()
 	if trigger == history.ByAutomatic {
 		ctx = withRequireSnapshot(ctx)

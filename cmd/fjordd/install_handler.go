@@ -812,7 +812,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), actionTimeout())
 	defer cancel()
 	// The client sent a display name but the stack's id was allocated here --
 	// hand it back on EVERY response from here on (the stack exists on disk

@@ -909,6 +909,7 @@ func (b *Backend) Logs(ctx context.Context, s *stack.Stack, tail int, follow boo
 func (b *Backend) runStreaming(ctx context.Context, w io.Writer, dir, name string, args ...string) error {
 	fmt.Fprintf(w, "$ %s %s\n", name, strings.Join(args, " "))
 	cmd := exec.CommandContext(ctx, name, args...)
+	engine.GracefulCancel(cmd, engine.DefaultCancelGrace)
 	cmd.Dir = dir
 	cmd.Stdout = w
 	cmd.Stderr = w

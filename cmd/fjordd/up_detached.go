@@ -5,7 +5,6 @@ import (
 	"io"
 	"log"
 	"strings"
-	"time"
 
 	"github.com/daemonless/fjord/pkg/history"
 )
@@ -24,7 +23,7 @@ func (s *server) upDetached(name, action, trigger string) {
 // upNow is upDetached's start, waited for: "" when the stack came up, else
 // why not. For a job that starts stacks one after another.
 func (s *server) upNow(name, action, trigger string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), actionTimeout())
 	defer cancel()
 	st, err := s.manager.Get(name)
 	if err != nil {

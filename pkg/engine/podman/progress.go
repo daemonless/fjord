@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/registry"
 )
 
@@ -57,6 +58,7 @@ func (b *Backend) runNoticed(ctx context.Context, w io.Writer, dir, what, name s
 	stop := quietNotice(out, what)
 	defer stop()
 	cmd := exec.CommandContext(ctx, name, args...)
+	engine.GracefulCancel(cmd, engine.DefaultCancelGrace)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = out, out
 	return cmd.Run()

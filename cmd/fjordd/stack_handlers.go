@@ -1521,7 +1521,7 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 	}
 
 	// Generous timeout: update pulls images, which can be slow.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), actionTimeout())
 	defer cancel()
 
 	// One line per operator action: without it an incident has to be
