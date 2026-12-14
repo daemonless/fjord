@@ -2,8 +2,13 @@
   import Spinner from './Spinner.svelte';
   import { jobsStore, cancelJob, dismissJob, jobPercent, jobStepLine, type BgJob } from './jobs';
 
+  export let stackNames: string[] = [];
+  export let onOpenStack: (name: string, drawer?: 'output' | 'logs') => void = () => {};
+
   let expanded: Record<string, boolean> = {};
   let stoppingIds: Record<string, boolean> = {};
+
+  $: knownStacks = new Set(stackNames);
 
   function toggle(id: string) {
     expanded = { ...expanded, [id]: !expanded[id] };
@@ -136,13 +141,35 @@
           <ul class="mt-2.5 pt-2 border-t border-fjord-border/60 divide-y divide-fjord-border/40 max-h-48 overflow-y-auto">
             {#each items as item (item.name)}
               {@const badge = itemBadge(item.status)}
-              <li class="py-1 flex items-center justify-between gap-3">
-                <span class="font-medium text-fjord-fg-body truncate">{item.name}</span>
+              {@const canOpen = knownStacks.has(item.name)}
+              <li class="py-1 flex items-center justify-between gap-3 flex-wrap">
+                {#if canOpen}
+                  <button
+                    type="button"
+                    on:click={() => onOpenStack(item.name)}
+                    class="font-medium text-fjord-fg hover:text-fjord-accent hover:underline truncate text-left transition-colors"
+                  >{item.name}</button>
+                {:else}
+                  <span class="font-medium text-fjord-fg-body truncate">{item.name}</span>
+                {/if}
                 <span class="flex items-center gap-2 shrink-0 text-[11px]">
                   {#if item.detail}
                     <span class="text-fjord-fg-muted max-w-[32ch] truncate" title={item.detail}>{item.detail}</span>
                   {/if}
                   <span class={badge.cls}>{badge.label}</span>
+                  {#if canOpen && item.status !== 'queued'}
+                    <span class="text-fjord-border" aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      on:click={() => onOpenStack(item.name, 'output')}
+                      class="text-fjord-accent hover:underline transition-colors"
+                    >Output</button>
+                    <button
+                      type="button"
+                      on:click={() => onOpenStack(item.name, 'logs')}
+                      class="text-fjord-accent hover:underline transition-colors"
+                    >Logs</button>
+                  {/if}
                 </span>
               </li>
             {/each}

@@ -422,6 +422,17 @@
       : window.confirm(`Discard unsaved changes to ${selectedStack.name}?`);
   }
 
+  async function openJobStack(name: string, drawer?: 'output' | 'logs') {
+    const target = stacks.find((s) => s.name === name);
+    if (!target) return;
+    if (!confirmDiscardIfDirty(target.name)) return;
+    if (drawer) {
+      drawerTab = drawer;
+      drawerOpen = true;
+    }
+    await selectStack(target, 'net');
+  }
+
   async function selectStack(stack: Stack | null, initialTab?: string) {
     // Only when moving to a DIFFERENT stack. Re-selecting the one already open
     // is a refresh, not navigation -- and the install flow does exactly that
@@ -1520,7 +1531,7 @@
       ><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button
     >
     <ConditionsBanner {conditions} on:changed={loadConditions} />
-    <JobsBanner />
+    <JobsBanner stackNames={stacks.map((s) => s.name)} onOpenStack={openJobStack} />
     {#if !selectedStack && currentView === 'stacks'}<AutoUpdateOffer />{/if}
     {#if selectedStack}
       <StackDetail

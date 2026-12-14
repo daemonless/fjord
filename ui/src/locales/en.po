@@ -7590,3 +7590,11 @@ msgstr "Check stopped apps for updates"
 #: src/Settings.svelte
 msgid "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
 msgstr "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
+
+#: src/JobsBanner.svelte
+msgid "Output"
+msgstr "Output"
+
+#: src/JobsBanner.svelte
+msgid "Logs"
+msgstr "Logs"

@@ -7579,3 +7579,11 @@ msgstr "Vérifier les mises à jour des applications arrêtées"
 #: src/Settings.svelte
 msgid "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
 msgstr "Inclure les applications volontairement arrêtées dans les badges de mise à jour et Tout mettre à jour. Les mises à jour automatiques ignorent toujours les applications arrêtées."
+
+#: src/JobsBanner.svelte
+msgid "Output"
+msgstr "Sortie"
+
+#: src/JobsBanner.svelte
+msgid "Logs"
+msgstr "Journaux"
