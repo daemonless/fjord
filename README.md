@@ -204,6 +204,29 @@ Everything else (App data locations, folder sets, catalogs, engines,
 plugins, and display/timezone preferences) lives in Settings and is persisted
 in `<fjord root>/settings.json`.
 
+## CLI
+
+Symlinking `fjordd` to `fjord` (or running `fjordd <command>`) provides a CLI
+that talks to the local daemon over `<fjord root>/fjordd.sock` (or `FJORD_URL`
+with `FJORD_SESSION`):
+
+- `fjord ls [--json]`: list stacks and their status
+- `fjord status <stack> [--json]`: show detailed stack and service status
+- `fjord up|down|restart <stack>`: start, stop, or restart a stack
+- `fjord update <stack|--all> [svc...]`: pull and recreate a stack or all updatable stacks
+- `fjord logs [-f] [--tail N] <stack> [svc...]`: stream container logs
+- `fjord rollback <stack> [svc...]`: roll back services to their previous image
+- `fjord delete [--purge-data] [--yes] <stack>`: stop and remove a stack
+- `fjord install <app> [flags]`: install an app from the catalog
+- `fjord history [<stack>] [--limit N] [--json]`: show fleet or stack action history and latest failure excerpts
+- `fjord checks [--fix <id>] [--json]`: inspect host readiness checks or run an installable fix
+- `fjord snapshot <stack> [list|save|restore <snap>] [--note TEXT] [--keep-forever] [--app-only] [--yes] [--json]`: list, save, or restore ZFS restore points
+- `fjord validate <file> [--json]`: validate an `x-fjord` manifest (YAML/JSON) or `catalog.json` offline without connecting to `fjordd`
+- `fjord catalog refresh`: re-fetch all configured catalogs
+- `fjord prune [--engine <engine>] [--all-images] [--volumes]`: reclaim unused container/image disk space
+- `fjord exec <stack> [svc]`: open an interactive shell in a service container
+- `fjordd passwd [--user NAME] [--password-stdin]`: set the web UI's user name and password
+
 ## Notes and limitations
 
 - Bridge-network port publishing on FreeBSD needs pf with podman's rdr
