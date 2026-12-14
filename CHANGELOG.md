@@ -3,12 +3,22 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
-## 0.5.1 — 2026-12-12
+## 0.5.1 — 2026-12-14
 
-Published ports overview, install wizard setup notes, faster ZFS and
-AppJail status queries, catalog directory support, and FreeBSD/Linux
-networking fixes.
+Interactive `fjord install` TUI and 0.5.0 CLI parity, published ports
+overview, install wizard setup notes, faster ZFS and AppJail status
+queries, catalog directory support, and FreeBSD/Linux networking fixes.
 
+- **Interactive `fjord install` TUI and CLI parity.** Running
+  `fjord install <app>` on a terminal now opens a three-level
+  configurator matching the web wizard, while `--plan [--json]` and
+  full install flags (`--path`, `--service-net`, `--restart`,
+  `--auto-update`, `--fresh-data`, `--no-start`,
+  `--allow-capabilities`, `-y`) keep scripts and non-TTY installs
+  deterministic. Added `fjord history`, `fjord checks [--fix]`,
+  `fjord snapshot`, and offline `fjord validate <file>`. (#423)
+- **Clickable job banner rows.** Active job banner rows now link
+  directly to the stack page, **Output**, and **Logs**. (#426)
 - **Published ports summary tab.** **Networks** now includes a
   **Published ports** tab showing every host-published port across
   running and stopped stacks, with filtering by interface binding,
@@ -24,7 +34,8 @@ networking fixes.
 - **Skip stopped apps in update checks by default.** Intentionally
   stopped stacks are omitted from update badges and **Update all**
   unless opted in under **Settings > Updates** (**Check stopped apps
-  for updates**). Automatic updates continue to skip stopped apps. (#414)
+  for updates**). Automatic updates continue to skip stopped apps.
+  (#414, #421)
 - **Catalog directory and validation.** Replaced hardcoded catalog
   presets with a live catalog directory, validated catalog URLs before
   saving, unlocked external icon fetches, and lifted the catalog picker
@@ -52,10 +63,11 @@ networking fixes.
   2 hours (overridable via `FJORD_ACTION_TIMEOUT`), and switched
   `appjail-director`, `buildah`, and `podman-compose` cancellation to
   send `SIGTERM` first with a 30-second grace period so cleanup
-  handlers run before `SIGKILL`.
+  handlers run before `SIGKILL`. (#422, #427)
 - **Security and dependency updates.** Bumped the Go toolchain to
-  1.26.12 (`golang.org/x/net` v0.64.0, `golang.org/x/crypto` v0.60.0)
-  and updated UI npm dependencies. (#396, #410)
+  1.26.12 (`golang.org/x/net` v0.64.0, `golang.org/x/crypto` v0.61.0,
+  `golang.org/x/term` v0.49.0) and updated UI npm dependencies.
+  (#396, #410, #424, #425)
 
 ## 0.5.0 — 2026-12-07
 
