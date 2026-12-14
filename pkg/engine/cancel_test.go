@@ -5,9 +5,27 @@ import (
 	"context"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func TestGracefulCancelSendsSIGTERM(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -18,7 +36,7 @@ func TestGracefulCancelSendsSIGTERM(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
 	GracefulCancel(cmd, 2*time.Second)
 
-	var out bytes.Buffer
+	var out syncBuffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 
