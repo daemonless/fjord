@@ -1185,46 +1185,46 @@
       </div>
 
       <!-- Storage / Extensions / Catalogs / Advanced tabs -->
-      <div class="flex overflow-x-auto gap-x-1 mt-6 mb-4 border-b border-fjord-border max-w-2xl">
+      <div class="flex overflow-x-auto overflow-y-hidden gap-x-1 mt-6 mb-4 border-b border-fjord-border max-w-2xl">
         <button
           on:click={() => selectTab('storage')}
-          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'storage'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'storage'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Storage</button
         >
         <button
           on:click={() => selectTab('extensions')}
-          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'extensions'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'extensions'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Extensions</button
         >
         <button
           on:click={() => selectTab('catalogs')}
-          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'catalogs'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'catalogs'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Catalogs</button
         >
         <button
           on:click={() => selectTab('maintenance')}
-          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'maintenance'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'maintenance'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Maintenance</button
         >
         <button
           on:click={() => selectTab('names')}
-          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'names'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'names'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Names</button
         >
         <button
           on:click={() => selectTab('advanced')}
-          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'advanced'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'advanced'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Advanced</button
         >
         <button
           on:click={() => selectTab('account')}
-          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium -mb-px border-b-2 transition-colors {activeTab === 'account'
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'account'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Account</button
         >
