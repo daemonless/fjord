@@ -65,8 +65,9 @@ func (b *Backend) runNoticed(ctx context.Context, w io.Writer, dir, what, name s
 }
 
 // pullNoticed pulls one image, saying first how much it is and then, through
-// the silence, that it is still going.
-func (b *Backend) pullNoticed(ctx context.Context, w io.Writer, dir, image string) error {
+// the silence, that it is still going. When platform is non-empty, podman pull
+// requests that OCI platform explicitly (e.g. linux/amd64 on FreeBSD).
+func (b *Backend) pullNoticed(ctx context.Context, w io.Writer, dir, image, platform string) error {
 	what := "pulling " + image
 	sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	size, layers, err := registry.ImageSize(sctx, image)
@@ -76,7 +77,12 @@ func (b *Backend) pullNoticed(ctx context.Context, w io.Writer, dir, image strin
 		fmt.Fprintf(w, "[fjord] pulling %s: %s in %d layers. podman prints nothing while it downloads and writes them; fjord says every %s that it is still going.\n",
 			image, humanBytes(size), layers, quietEvery)
 	}
-	return b.runNoticed(ctx, w, dir, what, "podman", "pull", image)
+	args := []string{"pull"}
+	if platform != "" {
+		args = append(args, "--platform", platform)
+	}
+	args = append(args, image)
+	return b.runNoticed(ctx, w, dir, what, "podman", args...)
 }
 
 // humanBytes is a size the way the registry counts it (decimal units).

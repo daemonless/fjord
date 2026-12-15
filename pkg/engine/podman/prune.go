@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -137,7 +138,7 @@ var reclaimedRe = regexp.MustCompile(`(?i)Total reclaimed space:\s*(.+)`)
 // Capabilities: podman mounts nfs:// / smb:// folders as named volumes.
 func (b *Backend) Capabilities() engine.Capabilities {
 	return engine.Capabilities{RemoteVolumes: true, NetworkNote: b.networkNote(), NetworkRemove: true, UpdateServices: true, UpdateDependents: true, PinServices: true,
-		RestartPolicies: []string{"unless-stopped", "always", "on-failure", "no"}, RestartOnExit: true}
+		RestartPolicies: []string{"unless-stopped", "always", "on-failure", "no"}, RestartOnExit: true, LinuxCompat: runtime.GOOS == "freebsd"}
 }
 
 func (b *Backend) PruneCapabilities() engine.PruneCapabilities {

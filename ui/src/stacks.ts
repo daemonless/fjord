@@ -77,6 +77,7 @@ export type Stack = {
   linkHost?: string;
   restart?: StackRestart;
   recovery?: StackRecovery;
+  linuxCompat?: boolean;
   listOnly?: boolean;
 };
 

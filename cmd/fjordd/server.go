@@ -41,27 +41,29 @@ type server struct {
 	backends map[string]engine.Backend // available runtimes, keyed by engine name
 	// What this fjord last told a names provider about itself (sayHello),
 	// and the address the browser last reached fjord on, for that.
-	helloMu    sync.Mutex
-	hello      string
-	origin     string
-	defEngine  string // default engine for new installs
-	cat        *catalog.Cache
-	fjordRoot  string            // parent of the stacks dir; provisioned volumes live here
-	hist       *history.Log      // what happened to each stack; nil in tests that don't need it
-	stacksDir  string            // reported by /api/about
-	listenAddr string            // reported by /api/about
-	fleet      fleetUpdates      // cached fleet-wide update state
-	seen       *firstSeen        // when each update candidate was first seen (soak)
-	auto       *autoState        // automatic updates: running, last run (autoupdate.go)
-	rpSched    *rpScheduleState  // daily restore points scheduler state (restore_points_schedule.go)
-	migrateAll migrateAllTracker // daemon-owned bulk Move to dataset progress (migrate_dataset.go)
-	jobs       *jobHub           // unified daemon-owned background job status (jobs.go)
-	live       *liveStatus       // status for the pages, never waiting long on the engine
-	events     *eventHub         // SSE pub/sub; fed by runEventLoop
-	auth       *authGate         // session store and revocation check; nil in unit tests without auth
-	conds      *conditionsState
-	health     *healthMonitor
-	booting    atomic.Bool
+	helloMu        sync.Mutex
+	hello          string
+	origin         string
+	defEngine      string // default engine for new installs
+	cat            *catalog.Cache
+	fjordRoot      string            // parent of the stacks dir; provisioned volumes live here
+	hist           *history.Log      // what happened to each stack; nil in tests that don't need it
+	stacksDir      string            // reported by /api/about
+	listenAddr     string            // reported by /api/about
+	fleet          fleetUpdates      // cached fleet-wide update state
+	seen           *firstSeen        // when each update candidate was first seen (soak)
+	auto           *autoState        // automatic updates: running, last run (autoupdate.go)
+	rpSched        *rpScheduleState  // daily restore points scheduler state (restore_points_schedule.go)
+	migrateAll     migrateAllTracker // daemon-owned bulk Move to dataset progress (migrate_dataset.go)
+	jobs           *jobHub           // unified daemon-owned background job status (jobs.go)
+	live           *liveStatus       // status for the pages, never waiting long on the engine
+	events         *eventHub         // SSE pub/sub; fed by runEventLoop
+	auth           *authGate         // session store and revocation check; nil in unit tests without auth
+	conds          *conditionsState
+	health         *healthMonitor
+	booting        atomic.Bool
+	allowLinux     atomic.Bool
+	hostOSOverride string // test-only override for runtime.GOOS in platform matching
 
 	segs segmentCache // what each bridge's wire said when probed (network_segment.go)
 
@@ -256,6 +258,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/settings/network", s.handleDefaultNetwork)
 	mux.HandleFunc("/api/settings/catalog-refresh", s.handleCatalogRefreshSettings)
 	mux.HandleFunc("/api/settings/timezone", s.handleTimezoneSettings)
+	mux.HandleFunc("/api/settings/linux-containers", s.handleLinuxContainersSettings)
 	mux.HandleFunc("/api/autoupdate", s.handleAutoUpdate)
 	mux.HandleFunc("/api/autoupdate/run", s.handleAutoUpdate)
 	mux.HandleFunc("/api/autoupdate/resume", s.handleAutoUpdate)
@@ -372,6 +375,9 @@ type stackWithStatus struct {
 	Restart restartView `json:"restart"`
 	// Recovery is what fjord does when a background health check fails.
 	Recovery recoveryView `json:"recovery"`
+	// LinuxCompat is true when any service in the stack runs a linux/<arch>
+	// image on a non-Linux host (e.g. FreeBSD Linuxulator).
+	LinuxCompat bool `json:"linuxCompat,omitempty"`
 }
 
 // restartView is a stack's restart policy for the stack page, with what its

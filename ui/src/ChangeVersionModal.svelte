@@ -8,6 +8,7 @@
   export let suggestTag = ''; // pre-select this tag (e.g. a newer version to upgrade to)
   /** The catalog app the stack came from: its variants name the menu. */
   export let appId = '';
+  export let engine = '';
 
   const dispatch = createEventDispatcher();
 
@@ -60,7 +61,9 @@
     checkedTag = t;
     noBuild = '';
     try {
-      const r = await fetch(`/api/registry/platforms?image=${encodeURIComponent(repo)}&tag=${encodeURIComponent(t)}`);
+      const q = new URLSearchParams({ image: repo, tag: t });
+      if (engine) q.set('engine', engine);
+      const r = await fetch(`/api/registry/platforms?${q.toString()}`);
       if (!r.ok) return; // the registry could not say; fjordd checks the pulled image too
       const d = await r.json();
       if (t === checkedTag && d.runsHere === false)

@@ -18,6 +18,9 @@
   import FolderRows from './FolderRows.svelte';
   import Switch from './Switch.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import FixSnippet from './FixSnippet.svelte';
+  import LinuxulatorBadge from './LinuxulatorBadge.svelte';
+  import { browserZone } from './setupPlan';
   import { toast } from './toast';
   import { names, linkProvider, unlinkProvider, renameSelf } from './names';
   import NamesPrompt from './NamesPrompt.svelte';
@@ -103,6 +106,7 @@
 
   onMount(async () => {
     loadTimezone();
+    loadLinuxContainers();
     try {
       const res = await fetch('/api/about');
       if (!res.ok) throw new Error(await res.text());
@@ -144,7 +148,7 @@
         }
         throw new Error(msg);
       }
-      await loadEngines();
+      await Promise.all([loadEngines(), loadLinuxContainers()]);
       toast(enabled ? `${name} enabled` : `${name} disabled`, { kind: 'success' });
     } catch (e: any) {
       toast(e.message || 'Could not change engine', { kind: 'error', timeout: 8000 });
@@ -324,6 +328,65 @@
       toast(e.message || 'Could not change plugin', { kind: 'error' });
     } finally {
       togglingPlugin = '';
+    }
+  }
+  // ---- Linux containers (Linuxulator) ----
+  type LinuxContainersState = {
+    enabled: boolean;
+    supported: boolean;
+    ready: boolean;
+    canInstall?: boolean;
+    detail?: string;
+    fix?: string;
+  };
+  let linuxContainers: LinuxContainersState | null = null;
+  let togglingLinuxContainers = false;
+  let enablingLinuxulator = false;
+  let linuxulatorError = '';
+  async function loadLinuxContainers() {
+    try {
+      const r = await fetch('/api/settings/linux-containers', { cache: 'no-store' });
+      if (r.ok) linuxContainers = await r.json();
+    } catch {}
+  }
+  async function toggleLinuxContainers(enabled: boolean) {
+    togglingLinuxContainers = true;
+    linuxulatorError = '';
+    try {
+      const r = await fetch('/api/settings/linux-containers', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      linuxContainers = await r.json();
+      await Promise.all([loadCatalogs(), loadEngines()]);
+      toast(enabled ? 'Linux containers enabled' : 'Linux containers disabled', { kind: 'success' });
+    } catch (e: any) {
+      toast(e?.message || 'Could not update Linux containers setting', { kind: 'error' });
+    } finally {
+      togglingLinuxContainers = false;
+    }
+  }
+  async function enableLinuxulator() {
+    if (enablingLinuxulator) return;
+    enablingLinuxulator = true;
+    linuxulatorError = '';
+    try {
+      const r = await fetch('/api/setup/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'linuxulator', timezone: browserZone() }),
+      });
+      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      await loadLinuxContainers();
+      if (linuxContainers?.ready) {
+        toast('Linux compatibility enabled', { kind: 'success' });
+      }
+    } catch (e: any) {
+      linuxulatorError = e?.message || 'Could not enable Linux compatibility';
+    } finally {
+      enablingLinuxulator = false;
     }
   }
   async function loadEngines() {
@@ -1467,6 +1530,59 @@
                   </button>
                 </div>
               {/each}
+              {#if linuxContainers?.supported}
+                <div class="px-4 py-3 space-y-2.5" data-setting-linux-containers>
+                  <div class="flex items-center gap-3">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-2">
+                        <span class="text-sm font-medium text-fjord-fg">Allow Linux containers (Linuxulator)</span>
+                        {#if !linuxContainers.enabled}<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">off</span>{/if}
+                      </div>
+                      <div class="text-xs text-fjord-fg-dim">Allow Podman to pull and run Linux container images via Linuxulator, and show Linux catalogs in Settings → Catalogs.</div>
+                    </div>
+                    <button
+                      on:click={() => linuxContainers && toggleLinuxContainers(!linuxContainers.enabled)}
+                      disabled={togglingLinuxContainers}
+                      title={linuxContainers.enabled ? 'Turn Linux containers off' : 'Turn Linux containers on'}
+                      aria-label={linuxContainers.enabled ? 'Disable Allow Linux containers (Linuxulator)' : 'Enable Allow Linux containers (Linuxulator)'}
+                      class="shrink-0 relative w-11 h-6 rounded-full transition-colors disabled:opacity-50 {linuxContainers.enabled ? 'bg-fjord-accent' : 'bg-fjord-border'}"
+                    >
+                      <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {linuxContainers.enabled ? 'translate-x-5' : ''}"></span>
+                    </button>
+                  </div>
+                  {#if linuxContainers.enabled && !linuxContainers.ready}
+                    <div class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 p-3 space-y-2">
+                      <div class="flex items-start justify-between gap-3">
+                        <div class="flex items-start gap-2 min-w-0">
+                          <Icon name="alert" size={15} class="text-fjord-warning shrink-0 mt-0.5" />
+                          <div class="min-w-0">
+                            <div class="text-xs font-semibold text-fjord-fg">Linux compatibility (Linuxulator) is not active</div>
+                            {#if linuxContainers.detail}
+                              <div class="text-xs text-fjord-fg-secondary mt-0.5">{linuxContainers.detail}</div>
+                            {/if}
+                          </div>
+                        </div>
+                        {#if linuxContainers.canInstall}
+                          <button
+                            type="button"
+                            disabled={enablingLinuxulator}
+                            on:click={enableLinuxulator}
+                            class="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-fjord-accent text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-60"
+                          >
+                            {#if enablingLinuxulator}<Spinner size={12} /> Enabling…{:else}Enable Linux compatibility{/if}
+                          </button>
+                        {/if}
+                      </div>
+                      {#if !linuxContainers.canInstall && linuxContainers.fix}
+                        <FixSnippet fix={linuxContainers.fix} />
+                      {/if}
+                      {#if linuxulatorError}
+                        <div class="text-xs text-fjord-danger">{linuxulatorError}</div>
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
           </div>
         </div>
 
@@ -1635,6 +1751,9 @@
                       {#each d.engines || [] as eng}
                         <span class="text-[10px] font-medium font-mono px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">{eng}</span>
                       {/each}
+                      {#if linuxContainers?.supported && d.os?.includes('linux') && !d.os?.includes(about?.os || '')}
+                        <LinuxulatorBadge compact />
+                      {/if}
                     </div>
                     {#if d.description}
                       <div class="text-xs text-fjord-fg-dim">{d.description}</div>

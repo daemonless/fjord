@@ -50,6 +50,46 @@ func TestMergedLeavesOutOtherOS(t *testing.T) {
 	if got := merged("freebsd"); got["jellyfin"] != "ghcr.io/daemonless/jellyfin" || got["radarr"] == "" || got["zensical"] == "" {
 		t.Errorf("freebsd: %v", got)
 	}
+
+	// FreeBSD with Linuxulator enabled: native FreeBSD (daemonless) still leads
+	// shared IDs, while Linux-only apps (plex) appear with os: ["linux"].
+	c.RunsOn = func(o []string) bool {
+		for _, x := range o {
+			if x == "freebsd" || x == "linux" {
+				return true
+			}
+		}
+		return false
+	}
+	os.WriteFile(filepath.Join(dir, "linuxserver", "catalog.json"), []byte(`{"os":["linux"],"apps":[{"id":"jellyfin","image":"lscr.io/linuxserver/jellyfin"},{"id":"plex","image":"lscr.io/linuxserver/plex"}]}`), 0o644)
+	b, err := c.Merged()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dual struct {
+		Apps []struct {
+			ID      string   `json:"id"`
+			Image   string   `json:"image"`
+			OS      []string `json:"os"`
+			Sources []struct {
+				Catalog string   `json:"catalog"`
+				OS      []string `json:"os"`
+			} `json:"sources"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(b, &dual); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]int{}
+	for i, a := range dual.Apps {
+		byID[a.ID] = i
+	}
+	if jf := dual.Apps[byID["jellyfin"]]; jf.Image != "ghcr.io/daemonless/jellyfin" || len(jf.Sources) != 2 {
+		t.Errorf("shared jellyfin = %+v, want daemonless leading with 2 sources", jf)
+	}
+	if px := dual.Apps[byID["plex"]]; px.Image != "lscr.io/linuxserver/plex" || len(px.OS) != 1 || px.OS[0] != "linux" {
+		t.Errorf("linux-only plex = %+v", px)
+	}
 }
 
 // A stack's parts list rides along on both the merged entry and its source

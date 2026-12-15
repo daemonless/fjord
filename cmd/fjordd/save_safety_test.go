@@ -68,6 +68,7 @@ func TestSettingsAndRecoveryRejectNullJSON(t *testing.T) {
 		{"folder-sets", s.handleFolderSets, http.MethodPut, "/api/folder-sets"},
 		{"storage", s.handleStorageSettings, http.MethodPost, "/api/settings/storage"},
 		{"timezone", s.handleTimezoneSettings, http.MethodPut, "/api/settings/timezone"},
+		{"linux-containers", s.handleLinuxContainersSettings, http.MethodPut, "/api/settings/linux-containers"},
 		{"recovery", func(w http.ResponseWriter, r *http.Request) { s.stackRecovery(w, r, "app") }, http.MethodPost, "/api/stacks/app/recovery-policy"},
 	} {
 		rec := httptest.NewRecorder()

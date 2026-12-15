@@ -35,10 +35,11 @@ func ValidateYAML(composeYAML string) error {
 // individually (e.g. appjail, which has no compose executor of its own). All
 // ${VAR} references are resolved against env.
 type Service struct {
-	Name  string
-	Image string
-	Env   map[string]string
-	Ports []PortMap
+	Name     string
+	Image    string
+	Platform string
+	Env      map[string]string
+	Ports    []PortMap
 	// Stashed are the ports set aside (x-fjord-published) when the service got
 	// its own address: published nowhere, but still where the app serves.
 	Stashed     []PortMap
@@ -101,6 +102,9 @@ func ParseServices(composeYAML string, env map[string]string) []Service {
 
 		if img := mapGet(svc, "image"); img != nil {
 			s.Image = resolve(img.Value)
+		}
+		if p := mapGet(svc, "platform"); p != nil && p.Kind == yaml.ScalarNode {
+			s.Platform = resolve(p.Value)
 		}
 		if mapGet(svc, "build") != nil {
 			s.Built = true

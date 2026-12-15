@@ -226,6 +226,18 @@ func (b *Backend) ImagePlatform(ctx context.Context, ref string) (string, error)
 // hostPlatform is this host as an image names it.
 func hostPlatform() string { return runtime.GOOS + "/" + runtime.GOARCH }
 
+// expectedPlatform returns the platform a pulled image must match on goos/goarch.
+// On FreeBSD, a service declaring platform: linux/<goarch> runs via Linuxulator
+// and expects that platform; any other declared platform still falls back to
+// the host platform so wrong-arch images are refused.
+func expectedPlatform(goos, goarch, declared string) string {
+	host := goos + "/" + goarch
+	if declared != "" && (declared == host || (goos == "freebsd" && declared == "linux/"+goarch)) {
+		return declared
+	}
+	return host
+}
+
 // wrongPlatform says which of a stack's services (all when none are named)
 // have a pulled image built for another platform, as "[error]" lines: podman
 // pulls such an image with one WARNING and creates a container that cannot
@@ -237,37 +249,50 @@ func (b *Backend) wrongPlatform(ctx context.Context, s *stack.Stack, services []
 			continue
 		}
 		p, err := b.ImagePlatform(ctx, svc.Image)
-		if err != nil || p == "" || p == hostPlatform() {
+		want := expectedPlatform(runtime.GOOS, runtime.GOARCH, svc.Platform)
+		if err != nil || p == "" || p == want {
 			continue
 		}
-		out = append(out, fmt.Sprintf("[error] %s: %s is built for %s; this host is %s, so it cannot run here",
-			svc.Name, svc.Image, p, hostPlatform()))
+		out = append(out, fmt.Sprintf("[error] %s: %s is built for %s; expected %s, so it cannot run here",
+			svc.Name, svc.Image, p, want))
 	}
 	return out
 }
 
+type pullTarget struct {
+	image    string
+	platform string
+}
+
 // pullMissing pulls each of a stack's images (all services when none are
-// named) that is not present yet -- what compose up would pull anyway, done
-// first so the image can be looked at before the stack is touched. A pull
-// that fails is left for compose up to report in its own words.
+// named) that is not present yet (or present for a different platform than
+// service.platform) -- what compose up would pull anyway, done first so the
+// image can be looked at before the stack is touched. A pull that fails is
+// left for compose up to report in its own words.
 func (b *Backend) pullMissing(ctx context.Context, pw io.Writer, s *stack.Stack, services []string) error {
-	var missing []string
+	var missing []pullTarget
+	var missingImages []string
 	for _, svc := range composepkg.ParseServices(s.Compose, s.EnvMap()) {
 		if len(services) > 0 && !slices.Contains(services, svc.Name) || svc.Image == "" || svc.Built {
 			continue
 		}
-		if p, err := b.ImagePlatform(ctx, svc.Image); err != nil || p != "" {
+		p, err := b.ImagePlatform(ctx, svc.Image)
+		if err != nil {
 			continue
 		}
-		missing = append(missing, svc.Image)
+		if p != "" && (svc.Platform == "" || p == svc.Platform) {
+			continue
+		}
+		missing = append(missing, pullTarget{image: svc.Image, platform: svc.Platform})
+		missingImages = append(missingImages, svc.Image)
 	}
-	if err := b.checkPullSpace(ctx, pw, missing, true); err != nil {
+	if err := b.checkPullSpace(ctx, pw, missingImages, true); err != nil {
 		return err
 	}
-	for _, img := range missing {
+	for _, t := range missing {
 		seen := &lastBytes{}
-		if err := b.pullNoticed(ctx, io.MultiWriter(pw, seen), s.Dir, img); err != nil {
-			fmt.Fprintf(pw, "\n[error] %s\n", pullFailure(seen.String(), img, err))
+		if err := b.pullNoticed(ctx, io.MultiWriter(pw, seen), s.Dir, t.image, t.platform); err != nil {
+			fmt.Fprintf(pw, "\n[error] %s\n", pullFailure(seen.String(), t.image, err))
 			return err
 		}
 	}

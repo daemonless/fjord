@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -71,18 +72,25 @@ func Platforms(ctx context.Context, image, tag string) ([]string, error) {
 	return out, nil
 }
 
-// RunsHere says whether a platform list includes this host. An empty list is
-// a manifest that named no platform at all, which is not a refusal.
-func RunsHere(platforms []string) bool {
-	if len(platforms) == 0 {
+// RunsOn says whether a platform list includes at least one platform in
+// allowed. An empty image platform list is a manifest that named no platform
+// at all, which is not a refusal.
+func RunsOn(imagePlatforms, allowedPlatforms []string) bool {
+	if len(imagePlatforms) == 0 {
 		return true
 	}
-	for _, p := range platforms {
-		if p == HostPlatform() {
+	for _, p := range imagePlatforms {
+		if slices.Contains(allowedPlatforms, p) {
 			return true
 		}
 	}
 	return false
+}
+
+// RunsHere says whether a platform list includes this host. An empty list is
+// a manifest that named no platform at all, which is not a refusal.
+func RunsHere(platforms []string) bool {
+	return RunsOn(platforms, []string{HostPlatform()})
 }
 
 // PlatformsTTL bounds how stale a cached platform list may be. A tag's

@@ -382,6 +382,9 @@ func (c *Cache) Merged() ([]byte, error) {
 				"upstream_url": a["upstream_url"],
 				"web_url":      a["web_url"],
 			}
+			if len(osList) > 0 {
+				src["os"] = osList
+			}
 			if existing, ok := grouped[appID]; ok {
 				existing["sources"] = append(existing["sources"].([]map[string]any), src)
 				continue
@@ -896,6 +899,7 @@ func (c *Cache) AppEntry(ctx context.Context, srcID, appID string) (Entry, []byt
 			if srcID == "" && c.RunsOn != nil && len(osList) > 0 && !c.RunsOn(osList) {
 				continue
 			}
+			a.OS = osList
 			a.Image = strings.TrimSpace(a.Image)
 			return a, true
 		}

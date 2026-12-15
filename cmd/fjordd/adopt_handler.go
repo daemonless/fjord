@@ -305,7 +305,10 @@ func (s *server) handleAdopt(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 		compose := a.Compose
-		if port, https := s.adoptWebHint(ctx, be, a.Service, a.Compose, a.Env); port != "" {
+		if a.Director == "" {
+			compose = s.ensureLinuxPlatforms(ctx, compose, envMap(a.Env), req.Engine)
+		}
+		if port, https := s.adoptWebHint(ctx, be, a.Service, compose, a.Env); port != "" {
 			compose += fmt.Sprintf("\n%sx-fjord:\n  web_port: %q\n", xFjordNote, port)
 			if https {
 				compose += "  web_https: true\n"

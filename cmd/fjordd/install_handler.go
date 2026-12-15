@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daemonless/fjord/pkg/catalog"
 	composepkg "github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/history"
@@ -263,7 +264,29 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "manifest: "+err.Error(), 400)
 		return
 	}
-	if miss := s.missingRequirements(r.Context(), m.Requires, cmp.Or(req.Engine, s.defaultEngine())); len(miss) > 0 {
+	var catEntry catalog.Entry
+	if s.cat != nil && req.AppID != "" {
+		if e, _, eerr := s.cat.AppEntry(r.Context(), strings.TrimSpace(req.Catalog), req.AppID); eerr == nil {
+			catEntry = e
+		}
+	}
+	reqEng := cmp.Or(req.Engine, s.defaultEngine())
+	entryLinux := s.effectiveOS() != "linux" && (s.isEntryLinuxOnly(catEntry) || hasLinuxPlatform(m.Compose(), nil))
+	if entryLinux {
+		if !s.linuxContainersEnabled() {
+			http.Error(w, "not installed: Linux containers are disabled in Settings", http.StatusConflict)
+			return
+		}
+		if !s.engineSupportsLinuxCompat(reqEng) {
+			http.Error(w, fmt.Sprintf("%s requires Linux compatibility -- %s does not support linux/* containers", cmp.Or(req.AppID, req.Name), reqEng), http.StatusBadRequest)
+			return
+		}
+	}
+	reqs := slices.Clone(m.Requires)
+	if entryLinux && !slices.Contains(reqs, "linuxulator") {
+		reqs = append(reqs, "linuxulator")
+	}
+	if miss := s.missingRequirements(r.Context(), reqs, reqEng); len(miss) > 0 {
 		http.Error(w, "not installed: "+formatMissingRequiresError(miss), http.StatusConflict)
 		return
 	}
@@ -682,9 +705,20 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not installed: "+strings.Join(c, "; "), http.StatusConflict)
 		return
 	}
-	if why := s.noBuildForInstall(r.Context(), st); why != "" {
+	updatedCompose, linuxCompat, why := s.prepareInstallPlatforms(r.Context(), st, eng, catEntry)
+	if why != "" {
 		http.Error(w, "not installed: "+why, http.StatusConflict)
 		return
+	}
+	if linuxCompat && !slices.Contains(reqs, "linuxulator") {
+		if miss := s.missingRequirements(r.Context(), []string{"linuxulator"}, eng); len(miss) > 0 {
+			http.Error(w, "not installed: "+formatMissingRequiresError(miss), http.StatusConflict)
+			return
+		}
+	}
+	if updatedCompose != "" && updatedCompose != st.Compose {
+		composeYAML = updatedCompose
+		st.Compose = updatedCompose
 	}
 	// Only now, as the folders are made: a refusal above moves nothing.
 	asideNote := ""

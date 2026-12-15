@@ -2869,6 +2869,7 @@ msgid "Container runtimes stacks can run on. <0>Enable</0> the ones this host sh
 msgstr "Container runtimes stacks can run on. <0>Enable</0> the ones this host should use; the <1>default</1> (checkmark) is used by new installs unless you pick another in the wizard. A stack's engine is fixed once installed, so an engine can't be disabled while stacks run on it."
 
 #: src/Settings.svelte
+#: src/Settings.svelte
 msgid "off"
 msgstr "off"
 
@@ -7749,9 +7750,70 @@ msgid "Could not enable {0}"
 msgstr "Could not enable {0}"
 
 #: src/InstallWizard.svelte
+#: src/Settings.svelte
 msgid "<0/> Enabling…"
 msgstr "<0/> Enabling…"
 
 #: src/InstallWizard.svelte
 msgid "Enable now"
 msgstr "Enable now"
+
+#: src/LinuxulatorBadge.svelte
+msgid "Runs via Linuxulator syscall translation. Userland Linux apps work well; images that require PID 1 (such as s6-overlay or systemd) or Linux-kernel features like io_uring, eBPF, container-internal iptables/nftables, or Docker-in-Docker require a Linux VM."
+msgstr "Runs via Linuxulator syscall translation. Userland Linux apps work well; images that require PID 1 (such as s6-overlay or systemd) or Linux-kernel features like io_uring, eBPF, container-internal iptables/nftables, or Docker-in-Docker require a Linux VM."
+
+#: src/LinuxulatorBadge.svelte
+msgid "Linuxulator"
+msgstr "Linuxulator"
+
+#: src/Settings.svelte
+msgid "Linux containers enabled"
+msgstr "Linux containers enabled"
+
+#: src/Settings.svelte
+msgid "Linux containers disabled"
+msgstr "Linux containers disabled"
+
+#: src/Settings.svelte
+msgid "Could not update Linux containers setting"
+msgstr "Could not update Linux containers setting"
+
+#: src/Settings.svelte
+msgid "Linux compatibility enabled"
+msgstr "Linux compatibility enabled"
+
+#: src/Settings.svelte
+msgid "Could not enable Linux compatibility"
+msgstr "Could not enable Linux compatibility"
+
+#: src/Settings.svelte
+msgid "Allow Linux containers (Linuxulator)"
+msgstr "Allow Linux containers (Linuxulator)"
+
+#: src/Settings.svelte
+msgid "Allow Podman to pull and run Linux container images via Linuxulator, and show Linux catalogs in Settings → Catalogs."
+msgstr "Allow Podman to pull and run Linux container images via Linuxulator, and show Linux catalogs in Settings → Catalogs."
+
+#: src/Settings.svelte
+msgid "Turn Linux containers off"
+msgstr "Turn Linux containers off"
+
+#: src/Settings.svelte
+msgid "Turn Linux containers on"
+msgstr "Turn Linux containers on"
+
+#: src/Settings.svelte
+msgid "Disable Allow Linux containers (Linuxulator)"
+msgstr "Disable Allow Linux containers (Linuxulator)"
+
+#: src/Settings.svelte
+msgid "Enable Allow Linux containers (Linuxulator)"
+msgstr "Enable Allow Linux containers (Linuxulator)"
+
+#: src/Settings.svelte
+msgid "Linux compatibility (Linuxulator) is not active"
+msgstr "Linux compatibility (Linuxulator) is not active"
+
+#: src/Settings.svelte
+msgid "Enable Linux compatibility"
+msgstr "Enable Linux compatibility"
