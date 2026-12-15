@@ -2527,8 +2527,10 @@ msgstr "Stockage"
 msgid "Failed to load daemon info"
 msgstr "Impossible de charger les informations du démon"
 
+#. 0: req.name
 #. 0: name
 #. 0: name
+#: src/InstallWizard.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "{0} enabled"
@@ -7724,3 +7726,21 @@ msgstr ""
 #: src/StackDetail.svelte
 msgid "Automatic update{0} failed"
 msgstr ""
+
+#. 0: missingRequires.map((r) => r.name).join(', ')
+#: src/InstallWizard.svelte
+msgid "Requires {0}"
+msgstr "Requiert {0}"
+
+#. 0: req.name
+#: src/InstallWizard.svelte
+msgid "Could not enable {0}"
+msgstr "Impossible d'activer {0}"
+
+#: src/InstallWizard.svelte
+msgid "<0/> Enabling…"
+msgstr "<0/> Activation…"
+
+#: src/InstallWizard.svelte
+msgid "Enable now"
+msgstr "Activer maintenant"

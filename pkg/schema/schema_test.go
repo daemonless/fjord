@@ -32,6 +32,7 @@ var validManifest = []byte(`{
       "immich-server": "default",
       "*": "private"
     },
+    "requires": ["linuxulator"],
     "hostnames": {
       "database": "DB_HOSTNAME"
     },
@@ -222,6 +223,23 @@ func TestValidateManifest(t *testing.T) {
 
 	if err := schema.ValidateManifest(invalidManifestUnknownType); err == nil {
 		t.Fatalf("expected unknown variable type to fail, but it passed")
+	}
+
+	invalidRequires := []byte(`{
+	  "x-fjord": {
+	    "version": "0.1",
+	    "info": {
+	      "id": "unifi",
+	      "name": "UniFi",
+	      "description": "Network controller.",
+	      "category": "Networking",
+	      "class": "service"
+	    },
+	    "requires": [""]
+	  }
+	}`)
+	if err := schema.ValidateManifest(invalidRequires); err == nil {
+		t.Fatalf("expected empty requires entry to fail validation, but it passed")
 	}
 }
 

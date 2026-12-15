@@ -240,6 +240,9 @@ type Manifest struct {
 	// .names): fjord pairs with it at install and creates names through
 	// its API.
 	Names *NamesProvider
+	// Requires names host doctor check IDs that must pass before installing
+	// this app (e.g. ["linuxulator"]).
+	Requires []string `yaml:"requires,omitempty" json:"requires,omitempty"`
 	// picked are the options ApplyChoices chose, one per choice.
 	picked []*Option
 }
@@ -393,6 +396,7 @@ func Parse(manifestYAML string) (*Manifest, error) {
 			NameEnv   map[string]string `yaml:"name_env"`
 		} `yaml:"info"`
 		Variables  []xfVar           `yaml:"variables"`
+		Requires   []string          `yaml:"requires"`
 		Appjail    *AppjailBundle    `yaml:"appjail"`
 		Networking map[string]string `yaml:"networking"`
 		Hostnames  map[string]string `yaml:"hostnames"`
@@ -489,6 +493,7 @@ func Parse(manifestYAML string) (*Manifest, error) {
 		WebPort: xf.Info.WebPort, WebHTTPS: xf.Info.WebHTTPS, OwnOrigin: xf.Info.OwnOrigin,
 		NameEnv:    xf.Info.NameEnv,
 		Networking: xf.Networking, Hostnames: xf.Hostnames, Choices: choices, Login: xf.Login,
+		Requires: cleanRequires(xf.Requires),
 	}
 	if xf.Provides != nil {
 		m.Names = xf.Provides.Names
@@ -505,6 +510,23 @@ var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // EnvName reports whether s can name an environment variable.
 func EnvName(s string) bool { return envNameRe.MatchString(s) }
+
+func cleanRequires(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range raw {
+		r = strings.TrimSpace(r)
+		if r == "" || seen[r] {
+			continue
+		}
+		seen[r] = true
+		out = append(out, r)
+	}
+	return out
+}
 
 // Login is x-fjord.login. User and Password are each a ${VAR}, filled from
 // the stack's .env (a password fjord made up at install), or a literal: the

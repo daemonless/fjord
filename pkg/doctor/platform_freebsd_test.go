@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -253,5 +254,91 @@ func TestAppjailPfPlannedBeforeAppjailInstalled(t *testing.T) {
 	}
 	if !hasCheck("podman", "appjail") {
 		t.Fatal("appjail-pf omitted when appjail was selected before installation")
+	}
+}
+
+func TestLinuxulatorCheckMetadata(t *testing.T) {
+	c := linuxulatorCheck()
+	if c.ID != "linuxulator" || !c.Optional || !c.HostOnly || c.Engine != "podman" {
+		t.Fatalf("unexpected linuxulator metadata: %+v", c)
+	}
+	if c.Install == nil || c.Action == "" {
+		t.Fatal("linuxulator must provide a one-click Install hook")
+	}
+}
+
+func TestLinuxulatorProbe(t *testing.T) {
+	allLoaded := func(loaded ...string) kldCheckFunc {
+		set := map[string]bool{}
+		for _, m := range loaded {
+			set[m] = true
+		}
+		return func(_ context.Context, file string, mods ...string) (bool, error) {
+			if set[file] {
+				return true, nil
+			}
+			for _, m := range mods {
+				if set[m] {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	}
+	sysctlVal := func(v string) sysctlReadFunc {
+		return func(context.Context, string) (string, error) { return v, nil }
+	}
+
+	if st, _ := linuxulatorProbeWith(context.Background(), "amd64", false, allLoaded(), sysctlVal("256")); st != Unknown {
+		t.Fatalf("missing kldstat: got %v, want Unknown", st)
+	}
+
+	if st, msg := linuxulatorProbeWith(context.Background(), "amd64", true, allLoaded("linux64", "linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("256")); st != OK {
+		t.Fatalf("all loaded on amd64: got %v (%q), want OK", st, msg)
+	}
+
+	if st, msg := linuxulatorProbeWith(context.Background(), "arm64", true, allLoaded("linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("256")); st != Warn || !strings.Contains(msg, "linux") || strings.Contains(msg, "linux64") {
+		t.Fatalf("missing linux on arm64: got %v (%q)", st, msg)
+	}
+
+	if st, msg := linuxulatorProbeWith(context.Background(), "amd64", true, allLoaded("linux64", "fdescfs"), sysctlVal("256")); st != Warn || !strings.Contains(msg, "linprocfs") || !strings.Contains(msg, "linsysfs") || !strings.Contains(msg, "tmpfs") {
+		t.Fatalf("missing fs modules: got %v (%q)", st, msg)
+	}
+
+	if st, msg := linuxulatorProbeWith(context.Background(), "amd64", true, allLoaded("linux64", "linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("-1")); st != Warn || !strings.Contains(msg, "vfs.inotify.max_user_instances") {
+		t.Fatalf("inotify -1: got %v (%q)", st, msg)
+	}
+}
+
+func TestLinuxulatorInstallAndFix(t *testing.T) {
+	var cmds []string
+	runRec := func(_ context.Context, _ io.Writer, _ []string, name string, args ...string) error {
+		cmds = append(cmds, strings.Join(append([]string{name}, args...), " "))
+		return nil
+	}
+	kldAfterStart := func(_ context.Context, file string, _ ...string) (bool, error) {
+		// Simulate service linux start loading linprocfs and fdescfs, leaving linsysfs and tmpfs unloaded.
+		return file == "linprocfs" || file == "fdescfs", nil
+	}
+	if err := installLinuxulatorWith(context.Background(), io.Discard, kldAfterStart, runRec); err != nil {
+		t.Fatalf("installLinuxulatorWith: %v", err)
+	}
+	want := []string{
+		"sysrc linux_enable=YES",
+		"service linux start",
+		"kldload linsysfs",
+		"kldload tmpfs",
+	}
+	if !slices.Equal(cmds, want) {
+		t.Fatalf("ran commands %v, want %v", cmds, want)
+	}
+
+	fix := linuxulatorFix("amd64", true, func(_ context.Context, file string, _ ...string) (bool, error) {
+		return file != "tmpfs", nil
+	}, func(context.Context, string) (string, error) { return "-1", nil })
+	for _, sub := range []string{"sysrc linux_enable=YES", "service linux start", "kldload -n tmpfs", "sysctl vfs.inotify.max_user_instances=256"} {
+		if !strings.Contains(fix, sub) {
+			t.Errorf("fix missing %q:\n%s", sub, fix)
+		}
 	}
 }

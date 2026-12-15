@@ -52,18 +52,19 @@ func (f *optBoolFlag) Set(s string) error {
 func (f *optBoolFlag) IsBoolFlag() bool { return true }
 
 type cliPlanOutput struct {
-	AppID         string                 `json:"app_id"`
-	Catalog       string                 `json:"catalog,omitempty"`
-	Request       installRequest         `json:"request"`
-	DefaultedFrom map[string]string      `json:"defaultedFrom,omitempty"`
-	PortNotes     map[string]string      `json:"portNotes,omitempty"`
-	Interfaces    map[string][]planIface `json:"interfaces,omitempty"`
-	Choices       []cliPlanChoice        `json:"choices,omitempty"`
-	Variables     []cliPlanVariable      `json:"variables,omitempty"`
-	Capabilities  []string               `json:"capabilities"`
-	KeptData      *leftoverDir           `json:"keptData,omitempty"`
-	Missing       []string               `json:"missing"`
-	Invalid       []string               `json:"invalid,omitempty"`
+	AppID           string                 `json:"app_id"`
+	Catalog         string                 `json:"catalog,omitempty"`
+	Request         installRequest         `json:"request"`
+	DefaultedFrom   map[string]string      `json:"defaultedFrom,omitempty"`
+	PortNotes       map[string]string      `json:"portNotes,omitempty"`
+	Interfaces      map[string][]planIface `json:"interfaces,omitempty"`
+	Choices         []cliPlanChoice        `json:"choices,omitempty"`
+	Variables       []cliPlanVariable      `json:"variables,omitempty"`
+	Capabilities    []string               `json:"capabilities"`
+	KeptData        *leftoverDir           `json:"keptData,omitempty"`
+	MissingRequires []missingRequire       `json:"missingRequires,omitempty"`
+	Missing         []string               `json:"missing"`
+	Invalid         []string               `json:"invalid,omitempty"`
 }
 
 type cliPlanChoice struct {
@@ -470,6 +471,9 @@ func (c *cliClient) cmdInstall(ctx context.Context, args []string) error {
 		return c.doActionStream(ctx, http.MethodPost, "/api/apps/install", finalReq)
 	}
 
+	if len(plan.MissingRequires) > 0 {
+		return errors.New(formatMissingRequiresError(plan.MissingRequires))
+	}
 	unapprovedCaps := len(caps) > 0 && !*yes && !*yesShort && !*allowCaps
 	if len(missing) > 0 {
 		hints := make([]string, len(missing))
@@ -1026,18 +1030,19 @@ func buildCLIPlanOutput(
 	}
 
 	return cliPlanOutput{
-		AppID:         appID,
-		Catalog:       outReq.Catalog,
-		Request:       outReq,
-		DefaultedFrom: plan.DefaultedFrom,
-		PortNotes:     plan.PortNotes,
-		Interfaces:    plan.Interfaces,
-		Choices:       choicesOut,
-		Variables:     varsOut,
-		Capabilities:  caps,
-		KeptData:      keptData,
-		Missing:       missing,
-		Invalid:       invalid,
+		AppID:           appID,
+		Catalog:         outReq.Catalog,
+		Request:         outReq,
+		DefaultedFrom:   plan.DefaultedFrom,
+		PortNotes:       plan.PortNotes,
+		Interfaces:      plan.Interfaces,
+		Choices:         choicesOut,
+		Variables:       varsOut,
+		Capabilities:    caps,
+		KeptData:        keptData,
+		MissingRequires: plan.MissingRequires,
+		Missing:         missing,
+		Invalid:         invalid,
 	}
 }
 
@@ -1156,6 +1161,21 @@ func (c *cliClient) printInstallPlan(out cliPlanOutput) {
 		vtw.Flush()
 	}
 
+	if len(out.MissingRequires) > 0 {
+		fmt.Fprintln(c.stdout, "\nMissing prerequisites:")
+		for _, r := range out.MissingRequires {
+			line := fmt.Sprintf("  %s (%s)", r.Name, r.ID)
+			if r.Detail != "" {
+				line += ": " + singleLine(r.Detail)
+			}
+			if r.CanInstall {
+				line += fmt.Sprintf(" -- run: fjord checks --fix %s", r.ID)
+			} else if r.Fix != "" {
+				line += " -- fix: " + singleLine(r.Fix)
+			}
+			fmt.Fprintln(c.stdout, line)
+		}
+	}
 	if len(out.Missing) > 0 {
 		fmt.Fprintf(c.stdout, "\nMissing: %s\n", strings.Join(out.Missing, ", "))
 	}

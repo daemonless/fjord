@@ -15,6 +15,7 @@ import (
 
 	"github.com/daemonless/fjord/pkg/catalog"
 	composepkg "github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/hostnet"
 	"github.com/daemonless/fjord/pkg/stack"
@@ -497,5 +498,118 @@ func TestHandleAppPlanInstallsDirectly(t *testing.T) {
 	}
 	if st.State == nil || st.State.Origin.Catalog != "daemonless" {
 		t.Errorf("origin = %+v, want its catalog recorded", st.State)
+	}
+}
+
+func TestHandleAppPlanAndInstallRequiresGate(t *testing.T) {
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	const requiresManifest = `name: hybrid
+services:
+  app:
+    image: ghcr.io/example/hybrid:latest
+    ports:
+      - "${WEB_PORT}:8080"
+x-fjord:
+  info:
+    web_port: "${WEB_PORT}"
+  requires:
+    - custom-check
+    - unknown-check
+  variables:
+    - name: WEB_PORT
+      type: port
+      default: "18080"
+`
+	cat := seedTestCatalog(t, root, "daemonless", []map[string]any{
+		{"id": "hybrid", "name": "Hybrid"},
+	}, map[string]string{"hybrid": requiresManifest})
+
+	checkStatus := doctor.Warn
+	be := &planTestBackend{
+		caps: engine.Capabilities{
+			RestartPolicies: []string{"unless-stopped"},
+			RestartOnExit:   true,
+		},
+	}
+	srv := &server{
+		manager:   mgr,
+		backends:  map[string]engine.Backend{"podman": be},
+		defEngine: "podman",
+		cat:       cat,
+		fjordRoot: root,
+		checkOneFn: func(_ context.Context, _ doctor.Config, id string) (doctor.Result, bool) {
+			switch id {
+			case "custom-check":
+				return doctor.Result{
+					ID:          "custom-check",
+					Name:        "Custom host prerequisite",
+					Status:      checkStatus,
+					Detail:      "missing kernel feature",
+					Installable: true,
+					Fix:         "sysrc custom_enable=YES",
+				}, true
+			case "unknown-check":
+				return doctor.Result{
+					ID:     "unknown-check",
+					Name:   "Unobserved check",
+					Status: doctor.Unknown,
+				}, true
+			default:
+				return doctor.Result{}, false
+			}
+		},
+	}
+	srv.platformsFn = builtHere
+	mux := http.NewServeMux()
+	srv.routes(mux)
+
+	planReq := httptest.NewRequest(http.MethodGet, "http://nas.local:3567/api/apps/hybrid/plan", nil)
+	planRec := httptest.NewRecorder()
+	mux.ServeHTTP(planRec, planReq)
+	if planRec.Code != http.StatusOK {
+		t.Fatalf("plan status = %d: %s", planRec.Code, planRec.Body.String())
+	}
+	var plan installPlan
+	if err := json.Unmarshal(planRec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.MissingRequires) != 1 {
+		t.Fatalf("missingRequires = %+v, want 1 item", plan.MissingRequires)
+	}
+	gotReq := plan.MissingRequires[0]
+	if gotReq.ID != "custom-check" || gotReq.Name != "Custom host prerequisite" || gotReq.Detail != "missing kernel feature" || !gotReq.CanInstall || gotReq.Fix != "sysrc custom_enable=YES" {
+		t.Fatalf("unexpected missingRequire: %+v", gotReq)
+	}
+
+	instBody, _ := json.Marshal(plan.installRequest)
+	instReq := httptest.NewRequest(http.MethodPost, "http://nas.local:3567/api/apps/install", bytes.NewReader(instBody))
+	instRec := httptest.NewRecorder()
+	mux.ServeHTTP(instRec, instReq)
+	if instRec.Code != http.StatusConflict {
+		t.Fatalf("unmet requires install status = %d, want 409: %s", instRec.Code, instRec.Body.String())
+	}
+	if !strings.Contains(instRec.Body.String(), "Custom host prerequisite") || !strings.Contains(instRec.Body.String(), "fjord checks --fix custom-check") {
+		t.Errorf("unexpected 409 error body: %q", instRec.Body.String())
+	}
+	if _, err := mgr.Get("hybrid"); err == nil {
+		t.Fatal("refused install left a stack on disk")
+	}
+
+	// Once the prerequisite is OK, both plan and install succeed.
+	checkStatus = doctor.OK
+	planRec2 := httptest.NewRecorder()
+	mux.ServeHTTP(planRec2, httptest.NewRequest(http.MethodGet, "http://nas.local:3567/api/apps/hybrid/plan", nil))
+	var plan2 installPlan
+	if err := json.Unmarshal(planRec2.Body.Bytes(), &plan2); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan2.MissingRequires) != 0 {
+		t.Fatalf("expected no missingRequires once OK, got %+v", plan2.MissingRequires)
+	}
+	instRec2 := httptest.NewRecorder()
+	mux.ServeHTTP(instRec2, httptest.NewRequest(http.MethodPost, "http://nas.local:3567/api/apps/install", bytes.NewReader(instBody)))
+	if instRec2.Code != http.StatusOK {
+		t.Fatalf("install once OK status = %d: %s", instRec2.Code, instRec2.Body.String())
 	}
 }

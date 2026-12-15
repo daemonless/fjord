@@ -26,6 +26,9 @@
   import { isTimezoneVar } from './timezone';
   import { notesTeaser, parseMarkdownNotes, type NoteBlock } from './markdownNotes';
   import MarkdownNotes from './MarkdownNotes.svelte';
+  import FixSnippet from './FixSnippet.svelte';
+  import { browserZone } from './setupPlan';
+  import { toast } from './toast';
   import { DEFAULT_RETRIES } from './restartPolicy';
   import {
     boolChecked,
@@ -253,6 +256,16 @@
   let manifestText = '';
   let appNotes = '';
   let notesOpen = false;
+  type MissingRequire = {
+    id: string;
+    name: string;
+    detail?: string;
+    canInstall?: boolean;
+    fix?: string;
+  };
+  let missingRequires: MissingRequire[] = [];
+  let enablingRequire = '';
+  let requireError = '';
   $: noteBlocks = appNotes ? parseMarkdownNotes(appNotes) : ([] as NoteBlock[]);
   $: noteSummary = noteBlocks.length > 0 ? notesTeaser(noteBlocks) : '';
   let variables: any[] = [];
@@ -594,6 +607,8 @@
       ? noBuild
     : noJail.length
       ? `${appId} can't run on AppJail yet: its AppJail bundle has no jail for ${noJail.join(', ')}. Install it on podman.`
+      : missingRequires.length
+        ? `Requires ${missingRequires.map((r) => r.name).join(', ')}`
       : missingRequired.length
         ? `Fill in ${missingRequired.map((v) => v.name).join(', ')}`
         : badUrls.length
@@ -983,6 +998,46 @@
     loadedIdx = sourceIdx;
     loadManifest();
   }
+  function planQueryParams() {
+    const params = new URLSearchParams();
+    if (activeSource?.catalog) params.set('catalog', activeSource.catalog);
+    if (engineChoice) params.set('engine', engineChoice);
+    if (appDataChoice) params.set('appData', appDataChoice);
+    return params;
+  }
+
+  async function enableRequirement(req: MissingRequire) {
+    if (enablingRequire) return;
+    enablingRequire = req.id;
+    requireError = '';
+    try {
+      const res = await fetch('/api/setup/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: req.id, timezone: browserZone() }),
+      });
+      if (!res.ok) {
+        throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      }
+      const planRes = appId
+        ? await fetch(`/api/apps/${encodeURIComponent(appId)}/plan?${planQueryParams()}`, { cache: 'no-store' })
+        : null;
+      if (planRes && planRes.ok) {
+        const refreshed = await planRes.json();
+        missingRequires = Array.isArray(refreshed?.missingRequires) ? refreshed.missingRequires : [];
+      } else {
+        missingRequires = missingRequires.filter((r) => r.id !== req.id);
+      }
+      if (!missingRequires.some((r) => r.id === req.id)) {
+        toast(`${req.name} enabled`, { kind: 'success' });
+      }
+    } catch (e: any) {
+      requireError = e?.message || `Could not enable ${req.name}`;
+    } finally {
+      enablingRequire = '';
+    }
+  }
+
   async function loadManifest() {
     const seq = ++manifestSeq;
     loading = true;
@@ -990,6 +1045,9 @@
     manifestText = '';
     appNotes = '';
     notesOpen = false;
+    missingRequires = [];
+    enablingRequire = '';
+    requireError = '';
     variables = [];
     formData = {};
     paths = {};
@@ -1005,16 +1063,14 @@
     await storageReady;
     if (seq !== manifestSeq) return;
     try {
-      const params = new URLSearchParams();
-      if (activeSource?.catalog) params.set('catalog', activeSource.catalog);
-      if (engineChoice) params.set('engine', engineChoice);
-      if (appDataChoice) params.set('appData', appDataChoice);
+      const params = planQueryParams();
       const planRes = appId ? await fetch(`/api/apps/${encodeURIComponent(appId)}/plan?${params}`, { cache: 'no-store' }) : null;
       if (seq !== manifestSeq) return;
       const planData = planRes && planRes.ok ? await planRes.json() : null;
       if (seq !== manifestSeq) return;
       if (planData) {
         manifestText = planData.manifest || '';
+        missingRequires = Array.isArray(planData.missingRequires) ? planData.missingRequires : [];
       } else {
         const res = await fetch(manifestUrl, { cache: 'no-store' });
         if (seq !== manifestSeq) return;
@@ -1245,6 +1301,46 @@
                 Read notes
                 <Icon name="chevron-right" size={13} />
               </button>
+            </div>
+          {/if}
+          {#if missingRequires.length > 0}
+            <div class="space-y-2.5" data-wizard-missing-requires>
+              {#each missingRequires as req (req.id)}
+                <div class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 p-3.5 space-y-2.5">
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="flex items-start gap-2 min-w-0">
+                      <Icon name="alert" size={16} class="text-fjord-warning shrink-0 mt-0.5" />
+                      <div class="min-w-0">
+                        <div class="text-sm font-semibold text-fjord-fg">{req.name}</div>
+                        {#if req.detail}
+                          <div class="text-xs text-fjord-fg-secondary mt-0.5">{req.detail}</div>
+                        {/if}
+                      </div>
+                    </div>
+                    {#if req.canInstall}
+                      <button
+                        type="button"
+                        data-wizard-enable-require={req.id}
+                        disabled={!!enablingRequire}
+                        on:click={() => enableRequirement(req)}
+                        class="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-fjord-accent text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        {#if enablingRequire === req.id}
+                          <Spinner size={12} /> Enabling…
+                        {:else}
+                          Enable now
+                        {/if}
+                      </button>
+                    {/if}
+                  </div>
+                  {#if !req.canInstall && req.fix}
+                    <FixSnippet fix={req.fix} />
+                  {/if}
+                  {#if requireError}
+                    <div class="text-xs text-fjord-danger">{requireError}</div>
+                  {/if}
+                </div>
+              {/each}
             </div>
           {/if}
           <div class="flex flex-col gap-1">
@@ -2011,7 +2107,7 @@
       {/if}
       <button
         on:click={deploy}
-        disabled={busy || loading || !enginesKnown || !!error || !validName || !!nameTaken || missingRequired.length > 0 || badUrls.length > 0 || badTyped.length > 0 || noJail.length > 0 || (ipRequired && !netIP.trim()) || !!ipProblem || needAddress.length > 0 || !!noBuild || needsCapabilityApproval}
+        disabled={busy || loading || !enginesKnown || !!error || !validName || !!nameTaken || missingRequires.length > 0 || missingRequired.length > 0 || badUrls.length > 0 || badTyped.length > 0 || noJail.length > 0 || (ipRequired && !netIP.trim()) || !!ipProblem || needAddress.length > 0 || !!noBuild || needsCapabilityApproval}
         title={blockReason || undefined}
         class="bg-fjord-accent hover:bg-fjord-accent-hover text-white px-6 py-2 rounded-md font-medium shadow-lg transition-all disabled:opacity-50 flex items-center gap-2"
       >

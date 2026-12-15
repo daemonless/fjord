@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -313,5 +314,30 @@ x-fjord:
 	}
 	if strings.Contains(m.Compose(), "notes:") {
 		t.Fatalf("compose should not contain x-fjord notes:\n%s", m.Compose())
+	}
+}
+
+func TestParseRequires(t *testing.T) {
+	m, err := Parse(`services:
+  app:
+    image: x
+x-fjord:
+  info:
+    id: app
+  requires:
+    - linuxulator
+    - " linuxulator "
+    - ""
+    - epair
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"linuxulator", "epair"}
+	if !slices.Equal(m.Requires, want) {
+		t.Fatalf("Requires = %v, want %v", m.Requires, want)
+	}
+	if strings.Contains(m.Compose(), "requires:") {
+		t.Fatalf("compose should not contain x-fjord requires:\n%s", m.Compose())
 	}
 }

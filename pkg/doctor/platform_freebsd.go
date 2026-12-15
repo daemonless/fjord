@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -187,6 +188,7 @@ func platform(cfg Config) platformInfo {
 		fjorddOutdatedCheck("service fjordd restart"),
 		hostnameTakenCheck(),
 		appjailPfCheck(),
+		linuxulatorCheck(),
 	}
 	if backend == "netavark" {
 		checks = forNetavark(checks, dnsPath)
@@ -1414,4 +1416,195 @@ func fstabMounts(fstab, dir, fstype string) bool {
 		}
 	}
 	return false
+}
+
+type kldCheckFunc func(ctx context.Context, file string, mods ...string) (bool, error)
+type sysctlReadFunc func(ctx context.Context, key string) (string, error)
+type cmdRunnerFunc func(ctx context.Context, w io.Writer, env []string, name string, args ...string) error
+
+var (
+	linuxulatorHasKldstat = func() bool {
+		_, err := exec.LookPath("kldstat")
+		return err == nil
+	}
+	linuxulatorKldCheck   kldCheckFunc   = kldPresent
+	linuxulatorSysctlRead sysctlReadFunc = readSysctl
+	linuxulatorRunShown   cmdRunnerFunc  = runShown
+)
+
+func linuxulatorCheck() Check {
+	return Check{
+		ID:       "linuxulator",
+		Name:     "Linux binary compatibility (Linuxulator)",
+		Engine:   "podman",
+		HostOnly: true,
+		Group:    "extras",
+		Optional: true,
+		Action:   "Enable Linux compatibility",
+		Commands: []string{
+			"sysrc linux_enable=YES",
+			"service linux start",
+			"kldload -n linprocfs linsysfs fdescfs tmpfs",
+		},
+		Probe: linuxulatorProbe,
+		Why:   "Runs Linux binaries inside FreeBSD containers using the kernel's Linuxulator syscall layer. Optional: only needed for containers that declare it.",
+		Fix:   "sysrc linux_enable=YES\nservice linux start\nkldload -n linprocfs linsysfs fdescfs tmpfs",
+		FixFunc: func() string {
+			return linuxulatorFix(runtime.GOARCH, linuxulatorHasKldstat(), linuxulatorKldCheck, linuxulatorSysctlRead)
+		},
+		Install: installLinuxulator,
+		Installed: func() bool {
+			if !linuxulatorHasKldstat() {
+				return false
+			}
+			miss, err := linuxulatorMissingModules(context.Background(), runtime.GOARCH, linuxulatorKldCheck)
+			return err == nil && len(miss) == 0
+		},
+	}
+}
+
+func linuxulatorProbe(ctx context.Context) (Status, string) {
+	return linuxulatorProbeWith(ctx, runtime.GOARCH, linuxulatorHasKldstat(), linuxulatorKldCheck, linuxulatorSysctlRead)
+}
+
+func linuxulatorProbeWith(ctx context.Context, arch string, hasKldstat bool, kldCheck kldCheckFunc, sysctlRead sysctlReadFunc) (Status, string) {
+	if !hasKldstat {
+		return Unknown, "kldstat not available here to check Linuxulator"
+	}
+	missing, err := linuxulatorMissingModules(ctx, arch, kldCheck)
+	if err != nil {
+		return Unknown, err.Error()
+	}
+	inotify, _ := sysctlRead(ctx, "vfs.inotify.max_user_instances")
+	return linuxulatorStatus(missing, strings.TrimSpace(inotify))
+}
+
+func linuxulatorArchModule(arch string) (string, []string) {
+	switch arch {
+	case "amd64":
+		return "linux64", []string{"linux64elf"}
+	case "arm64":
+		return "linux", []string{"linux64elf", "linuxelf"}
+	default:
+		return "", nil
+	}
+}
+
+func linuxulatorMissingModules(ctx context.Context, arch string, kldCheck kldCheckFunc) ([]string, error) {
+	type modSpec struct {
+		file string
+		mods []string
+	}
+	var specs []modSpec
+	if archFile, archMods := linuxulatorArchModule(arch); archFile != "" {
+		specs = append(specs, modSpec{file: archFile, mods: archMods})
+	}
+	for _, m := range []string{"linprocfs", "linsysfs", "fdescfs", "tmpfs"} {
+		specs = append(specs, modSpec{file: m, mods: []string{m}})
+	}
+	var missing []string
+	for _, sp := range specs {
+		loaded, err := kldCheck(ctx, sp.file, sp.mods...)
+		if err != nil {
+			return nil, err
+		}
+		if !loaded {
+			missing = append(missing, sp.file)
+		}
+	}
+	return missing, nil
+}
+
+func linuxulatorStatus(missing []string, inotify string) (Status, string) {
+	if len(missing) > 0 && inotify == "-1" {
+		return Warn, fmt.Sprintf("missing kernel modules: %s; vfs.inotify.max_user_instances is -1 (disables inotify inside containers)", strings.Join(missing, ", "))
+	}
+	if len(missing) > 0 {
+		return Warn, fmt.Sprintf("missing kernel modules: %s -- Linux compatibility is not enabled", strings.Join(missing, ", "))
+	}
+	if inotify == "-1" {
+		return Warn, "kernel modules loaded, but vfs.inotify.max_user_instances is -1 -- inotify_init() fails with EMFILE inside containers"
+	}
+	return OK, "Linuxulator kernel modules loaded"
+}
+
+func linuxulatorFix(arch string, hasKldstat bool, kldCheck kldCheckFunc, sysctlRead sysctlReadFunc) string {
+	const fallback = "sysrc linux_enable=YES\nservice linux start\nkldload -n linprocfs linsysfs fdescfs tmpfs"
+	if !hasKldstat {
+		return fallback
+	}
+	ctx := context.Background()
+	miss, err := linuxulatorMissingModules(ctx, arch, kldCheck)
+	inotify, _ := sysctlRead(ctx, "vfs.inotify.max_user_instances")
+	var lines []string
+	if err != nil {
+		lines = append(lines, "sysrc linux_enable=YES", "service linux start", "kldload -n linprocfs linsysfs fdescfs tmpfs")
+	} else if len(miss) > 0 {
+		lines = append(lines, "sysrc linux_enable=YES", "service linux start")
+		var fsMiss []string
+		for _, m := range miss {
+			if m == "linprocfs" || m == "linsysfs" || m == "fdescfs" || m == "tmpfs" {
+				fsMiss = append(fsMiss, m)
+			}
+		}
+		if len(fsMiss) > 0 {
+			lines = append(lines, "kldload -n "+strings.Join(fsMiss, " "))
+		}
+	}
+	if strings.TrimSpace(inotify) == "-1" {
+		lines = append(lines, "sysctl vfs.inotify.max_user_instances=256")
+	}
+	if len(lines) == 0 {
+		return "sysrc linux_enable=YES\nservice linux start"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func installLinuxulator(ctx context.Context, w io.Writer) error {
+	return installLinuxulatorWith(ctx, w, linuxulatorKldCheck, linuxulatorRunShown)
+}
+
+func installLinuxulatorWith(ctx context.Context, w io.Writer, kldCheck kldCheckFunc, runCmd cmdRunnerFunc) error {
+	if err := runCmd(ctx, w, nil, "sysrc", "linux_enable=YES"); err != nil {
+		return err
+	}
+	if err := runCmd(ctx, w, nil, "service", "linux", "start"); err != nil {
+		return err
+	}
+	for _, mod := range []string{"linprocfs", "linsysfs", "fdescfs", "tmpfs"} {
+		loaded, err := kldCheck(ctx, mod, mod)
+		if err != nil {
+			return err
+		}
+		if !loaded {
+			if err := runCmd(ctx, w, nil, "kldload", mod); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func kldPresent(ctx context.Context, file string, mods ...string) (bool, error) {
+	if err := exec.CommandContext(ctx, "kldstat", "-q", "-n", file).Run(); ctx.Err() != nil {
+		return false, fmt.Errorf("could not check %s in time", file)
+	} else if err == nil {
+		return true, nil
+	}
+	for _, m := range mods {
+		if err := exec.CommandContext(ctx, "kldstat", "-q", "-m", m).Run(); ctx.Err() != nil {
+			return false, fmt.Errorf("could not check %s in time", file)
+		} else if err == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func readSysctl(ctx context.Context, key string) (string, error) {
+	out, err := execRuns.Output(ctx, "sysctl", "-n", key)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
