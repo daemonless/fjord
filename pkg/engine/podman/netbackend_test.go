@@ -54,7 +54,7 @@ func TestNetworkBackend(t *testing.T) {
 	}
 	if runtime.GOOS == "freebsd" {
 		k := b.NetworkKinds()
-		if len(k) != 2 || k[0].ID != "lan" || k[0].SupportsDHCP != netavarkPlugin() || b.networkNote() != "" {
+		if len(k) != 2 || k[0].ID != "lan" || !k[0].SupportsDHCP || b.networkNote() != "" {
 			t.Errorf("FreeBSD netavark offers %+v, note %q", k, b.networkNote())
 		}
 	}

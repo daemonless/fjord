@@ -171,7 +171,7 @@ func (b *Backend) bringUp(ctx context.Context, pw *io.PipeWriter, s *stack.Stack
 			}
 		}
 	}
-	if b.explainNoDHCP(ctx, pw, seen.String()) {
+	if b.explainNoDHCP(ctx, pw, seen.String(), s) {
 		return // `podman start` would fail the same way
 	}
 	if err != nil && mode == recreateAll {
@@ -220,7 +220,7 @@ func (b *Backend) bringUp(ctx context.Context, pw *io.PipeWriter, s *stack.Stack
 		err = b.runStreaming(ctx, out, s.Dir, "podman", append([]string{"start"}, names...)...)
 	}
 	if err != nil {
-		if !b.explainNoDHCP(ctx, pw, seen.String()) {
+		if !b.explainNoDHCP(ctx, pw, seen.String(), s) {
 			fmt.Fprintf(pw, "\n[error] start: %s\n", commandError(seen.String(), err))
 			// podman's reason is often a symptom: an app that exits at once
 			// (cloudflared with a wrong token) is restarted before its address
@@ -262,14 +262,16 @@ func missingServices(s *stack.Stack, only []string, present []libpodContainer) [
 }
 
 // explainNoDHCP says in plain words why a container on a DHCP network did not
-// start, when the epair plugin reports that nothing answered. Its own message
-// ("cni plugin epair failed: no DHCP response on vlan4bridge for epair0b")
-// does not say the network never reaches this host -- the VLAN not carried on
-// its switch port, army's case -- so people retry, or blame the app.
-func (b *Backend) explainNoDHCP(ctx context.Context, w io.Writer, output string) bool {
+// start, when CNI's epair plugin or netavark's dhcp-proxy reports that nothing
+// answered. Raw timeout text does not say the network never reaches this host,
+// so people retry or blame the app.
+func (b *Backend) explainNoDHCP(ctx context.Context, w io.Writer, output string, s *stack.Stack) bool {
 	bridge := noDHCPBridge(output)
 	if bridge == "" {
-		return false
+		if !noDHCPLease(output) {
+			return false
+		}
+		bridge = b.stackDHCPBridge(ctx, s)
 	}
 	nets, _ := b.Networks(ctx)
 	fmt.Fprintf(w, "\n[error] %s\n", noDHCPMessage(bridge, nets))
@@ -286,15 +288,48 @@ func noDHCPBridge(output string) string {
 	return ""
 }
 
-func noDHCPMessage(bridge string, nets []engine.Network) string {
-	where := "on " + bridge
-	for _, n := range nets {
-		if n.Bridge == bridge {
-			where = "on network " + n.Name + " (bridge " + bridge + ")"
-			break
+// noDHCPLease reports whether netavark failed waiting for a DHCP lease.
+func noDHCPLease(output string) bool {
+	if !strings.Contains(output, "unable to obtain lease") {
+		return false
+	}
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "timed out") || strings.Contains(lower, "timeout") || strings.Contains(lower, "nolease")
+}
+
+func (b *Backend) stackDHCPBridge(ctx context.Context, s *stack.Stack) string {
+	if s == nil {
+		return ""
+	}
+	var names []string
+	for _, a := range composepkg.AttachedNetworks(s.Compose) {
+		names = append(names, a.Network)
+	}
+	if cs, err := b.listStackContainers(ctx, s.Name); err == nil {
+		for _, c := range cs {
+			names = append(names, c.Networks...)
 		}
 	}
-	return "no DHCP server answered " + where + ", so the service got no address and did not start. " +
+	for _, name := range names {
+		if d, ok := hostnet.Get(name); ok && d.DHCP && d.Bridge != "" {
+			return d.Bridge
+		}
+	}
+	return ""
+}
+
+func noDHCPMessage(bridge string, nets []engine.Network) string {
+	where := ""
+	if bridge != "" {
+		where = " on " + bridge
+		for _, n := range nets {
+			if n.Bridge == bridge {
+				where = " on network " + n.Name + " (bridge " + bridge + ")"
+				break
+			}
+		}
+	}
+	return "no DHCP server answered" + where + ", so the service got no address and did not start. " +
 		"That network does not reach this host: its VLAN is not carried on this host's switch port, " +
 		"or nothing serves DHCP on it. Put the service on another network in the Services tab."
 }

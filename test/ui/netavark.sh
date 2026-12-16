@@ -5,6 +5,7 @@
 CONFLIST=/usr/local/etc/cni/net.d/t-legacy.conflist
 OLDPRIV=/usr/local/etc/cni/net.d/t-oldpriv.conflist
 OLDLAN=/usr/local/etc/cni/net.d/t-oldlan.conflist
+OLDDHCP=/usr/local/etc/cni/net.d/t-olddhcp.conflist
 before() {
   [ "$(on "podman info --format '{{.Host.NetworkBackend}}'")" = netavark ] || { echo "SKIP netavark: podman's network backend here is not netavark"; return 1; }
   on "mkdir -p /usr/local/etc/cni/net.d"
@@ -21,6 +22,9 @@ EOF
   on "cat > $OLDLAN" <<'EOF3'
 {"cniVersion":"0.4.0","name":"t-oldlan","plugins":[{"type":"epair","master":"tnvbr","ipam":{"type":"host-local","routes":[{"dst":"0.0.0.0/0"}],"ranges":[[{"subnet":"10.136.0.0/24","gateway":"10.136.0.1","rangeStart":"10.136.0.200","rangeEnd":"10.136.0.220"}]]},"capabilities":{"ips":true,"mac":true}}]}
 EOF3
+  on "cat > $OLDDHCP" <<'EOF4'
+{"cniVersion":"0.4.0","name":"t-olddhcp","x-fjord":{"subnet":"10.137.0.0/24","gateway":"10.137.0.1"},"plugins":[{"type":"epair","master":"tnvbr","ipam":{"type":"dhcp"},"capabilities":{"ips":true,"mac":true}}]}
+EOF4
   # And a private network the way podman's CNI backend kept one.
   on "cat > $OLDPRIV" <<'EOF2'
 {"cniVersion":"0.4.0","name":"t-oldpriv","plugins":[{"type":"bridge","bridge":"cni-podman9","isGateway":true,"ipMasq":true,"ipam":{"type":"host-local","routes":[{"dst":"0.0.0.0/0"}],"ranges":[[{"subnet":"10.135.0.0/24","gateway":"10.135.0.1"}]]}},{"type":"portmap","capabilities":{"portMappings":true}}]}
@@ -38,7 +42,10 @@ after() {
   if on "podman network inspect t-oldlan --format '{{.NetworkInterface}} {{range .Subnets}}{{.LeaseRange.StartIP}}-{{.LeaseRange.EndIP}}{{end}}' 2>/dev/null | grep -qx 'tnvbr 10.136.0.200-10.136.0.220'"; then
     echo "PASS t-oldlan: podman has it on tnvbr with its range"
   else echo "FAIL t-oldlan: podman does not have it on tnvbr with its range"; fi
-  on "podman network rm -f t-oldlan >/dev/null 2>&1; rm -f $OLDLAN; ifconfig tnvbr destroy 2>/dev/null; true"
+  if on "podman network inspect t-olddhcp --format '{{.Driver}} {{.NetworkInterface}} {{.IPAMOptions.driver}}' 2>/dev/null | grep -qx 'bridge tnvbr dhcp'"; then
+    echo "PASS t-olddhcp: podman has it natively as unmanaged bridge + dhcp on tnvbr"
+  else echo "FAIL t-olddhcp: podman does not have it as bridge + dhcp on tnvbr"; fi
+  on "podman network rm -f t-oldlan t-olddhcp >/dev/null 2>&1; rm -f $OLDLAN $OLDDHCP; ifconfig tnvbr destroy 2>/dev/null; true"
   if on "test -e $CONFLIST"; then
     echo "FAIL t-legacy: its conflist is still on the host after Delete"; on "rm -f $CONFLIST"
   else echo "PASS t-legacy: its conflist is gone from the host"; fi

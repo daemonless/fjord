@@ -82,6 +82,9 @@ func (b *Backend) Networks(ctx context.Context) ([]engine.Network, error) {
 		if n.Subnet == "" {
 			nets[i].Subnet, nets[i].Gateway = d.Subnet, d.Gateway
 		}
+		if nets[i].Bridge == "" {
+			nets[i].Bridge = d.Bridge
+		}
 		// Under netavark podman calls a LAN network a bridge network; it is
 		// the same kind of network the epair plugin made, so it reads the same.
 		if d.Type == epairPlugin {
@@ -135,11 +138,8 @@ func (b *Backend) Networks(ctx context.Context) ([]engine.Network, error) {
 		if d.Type != epairPlugin {
 			continue
 		}
-		row := engine.Network{Name: d.Name, Driver: epairPlugin, Subnet: d.Subnet, Gateway: d.Gateway, Problem: networkProblem()}
-		switch {
-		case d.Legacy && d.DHCP && !netavarkPlugin():
-			row.Problem = legacyNote(backend) + ". " + netavarkDHCPNote
-		case d.Legacy:
+		row := engine.Network{Name: d.Name, Driver: epairPlugin, Subnet: d.Subnet, Gateway: d.Gateway, Bridge: d.Bridge, Problem: networkProblem()}
+		if d.Legacy {
 			row.Problem = legacyNote(backend) + b.remakeHint(d.Name)
 			row.Remake = true
 		}
