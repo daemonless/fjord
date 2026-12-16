@@ -48,7 +48,7 @@ func TestLANNetavarkArgs(t *testing.T) {
 		}
 	}
 	args, err = lanNetavarkArgs(engine.NetworkSpec{Name: "lan", Parent: "lanbridge", AddressSource: "dhcp", Subnet: "192.168.86.0/24", Gateway: "192.168.86.1", MTU: 9000})
-	want = "network create -d epair --interface-name lanbridge --ipam-driver none --opt mtu=9000" +
+	want = "network create -d bridge --opt mode=unmanaged --interface-name lanbridge --disable-dns --ipam-driver dhcp --opt mtu=9000" +
 		" --label fjord.subnet=192.168.86.0/24 --label fjord.gateway=192.168.86.1 lan"
 	if err != nil || strings.Join(args, " ") != want {
 		t.Errorf("dhcp:\n got %s (%v)\nwant %s", strings.Join(args, " "), err, want)
@@ -71,15 +71,26 @@ func TestConflistVLAN(t *testing.T) {
 func TestWithVLAN(t *testing.T) {
 	pool, _ := lanNetavarkArgs(engine.NetworkSpec{Name: "v4", Parent: "br0", Subnet: "192.168.4.0/24", Gateway: "192.168.4.1",
 		RangeStart: "192.168.4.200", RangeEnd: "192.168.4.220"})
+	untagged := strings.Join(withVLAN(pool, "4", ""), " ")
+	wantUntagged := "network create -d bridge --opt mode=unmanaged --interface-name br0 --disable-dns --subnet 192.168.4.0/24 --gateway 192.168.4.1" +
+		" --ip-range 192.168.4.200-192.168.4.220 --opt vlan=4 v4"
+	if untagged != wantUntagged {
+		t.Errorf("pool with untagged VLAN:\n got %s\nwant %s", untagged, wantUntagged)
+	}
 	got := strings.Join(withVLAN(pool, "4", "3,10-20"), " ")
 	want := "network create -d epair --interface-name br0 --disable-dns --subnet 192.168.4.0/24 --gateway 192.168.4.1" +
 		" --ip-range 192.168.4.200-192.168.4.220 --opt vlan=4 --opt taggedVlans=3,10-20 v4"
 	if got != want {
-		t.Errorf("pool with VLANs:\n got %s\nwant %s", got, want)
+		t.Errorf("pool with tagged VLANs:\n got %s\nwant %s", got, want)
 	}
 	dhcp, _ := lanNetavarkArgs(engine.NetworkSpec{Name: "v4", Parent: "br0", AddressSource: "dhcp"})
-	if got := strings.Join(withVLAN(dhcp, "4", ""), " "); got != "network create -d epair --interface-name br0 --ipam-driver none --opt vlan=4 v4" {
-		t.Errorf("dhcp with a VLAN: %s", got)
+	wantDHCP := "network create -d bridge --opt mode=unmanaged --interface-name br0 --disable-dns --ipam-driver dhcp --opt vlan=4 v4"
+	if got := strings.Join(withVLAN(dhcp, "4", ""), " "); got != wantDHCP {
+		t.Errorf("dhcp with untagged VLAN:\n got %s\nwant %s", got, wantDHCP)
+	}
+	wantDHCPTagged := "network create -d epair --interface-name br0 --disable-dns --ipam-driver none --opt vlan=4 --opt taggedVlans=3,4 v4"
+	if got := strings.Join(withVLAN(dhcp, "4", "3,4"), " "); got != wantDHCPTagged {
+		t.Errorf("dhcp with tagged VLANs:\n got %s\nwant %s", got, wantDHCPTagged)
 	}
 	if got := withVLAN(pool, "", ""); strings.Join(got, " ") != strings.Join(pool, " ") {
 		t.Errorf("no VLAN changed the arguments: %v", got)

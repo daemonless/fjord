@@ -1,8 +1,9 @@
 // A FreeBSD host whose podman uses the netavark network backend, through the
-// pages: New Network offers both kinds and says why the LAN kind has no
-// DHCP, a bridge network made there is podman's own, a LAN network left from
-// the CNI backend is still listed, says why podman no longer loads it and can
-// be deleted, and the System page checks netavark's pieces, not CNI's.
+// pages: New Network offers both kinds with native DHCP on the LAN kind, a
+// bridge network made there is podman's own, a LAN network left from the CNI
+// backend whose bridge is missing says why podman no longer loads it and can
+// be deleted, CNI pool and DHCP LAN networks whose bridges exist remake
+// themselves natively, and the System page checks netavark's pieces.
 // needs: freebsd
 const { chromium } = require('playwright-core');
 const { signedIn, openPage } = require('./session');
@@ -27,11 +28,9 @@ const networks = async (page) => (await (await page.request.get(BASE + '/api/net
     await page.getByRole('button', { name: 'epair', exact: true }).first().click();
     const form = await page.locator('[aria-label="New Network"]').innerText();
     await page.screenshot({ path: '/out/netavark-form.png', fullPage: true });
-    // DHCP on a LAN network needs the epair plugin in netavark's plugin
-    // directory: offered with it, explained without it.
+    // Native netavark dhcp-proxy offers DHCP on LAN networks without any plugin.
     const lanKind = ((await (await page.request.get(BASE + '/api/networks/kinds?engine=podman')).json()).kinds || []).find((k) => k.id === 'lan') || {};
-    if (lanKind.supportsDhcp) note('the LAN kind offers DHCP (the plugin is installed)', !/needs the epair plugin/.test(form), 'no missing-plugin note on the form');
-    else note('the LAN kind says why it cannot use DHCP', /needs the epair plugin/.test(form), /netavark/.test(form) ? 'the note is on the form' : 'no note');
+    note('the LAN kind offers DHCP natively', !!lanKind.supportsDhcp && !/needs the epair plugin/.test(form), `supportsDhcp=${lanKind.supportsDhcp}`);
     await page.getByRole('button', { name: 'bridge', exact: true }).first().click();
     await page.locator('#n-name').waitFor();
 
@@ -82,6 +81,9 @@ const networks = async (page) => (await (await page.request.get(BASE + '/api/net
     const lanAgain = await settled('t-oldlan');
     note('the LAN network came back by itself on its bridge', !!lanAgain && !lanAgain.problem && lanAgain.driver === 'epair' && lanAgain.bridge === 'tnvbr' && lanAgain.subnet === '10.136.0.0/24',
       lanAgain ? `${lanAgain.driver} ${lanAgain.subnet} on ${lanAgain.bridge || '?'}${lanAgain.problem ? ' problem: ' + lanAgain.problem : ''}` : 'not listed');
+    const dhcpAgain = await settled('t-olddhcp');
+    note('the CNI DHCP LAN network came back natively on its bridge', !!dhcpAgain && !dhcpAgain.problem && dhcpAgain.driver === 'epair' && dhcpAgain.bridge === 'tnvbr' && dhcpAgain.addressSource === 'dhcp',
+      dhcpAgain ? `${dhcpAgain.driver} addressSource=${dhcpAgain.addressSource} ${dhcpAgain.subnet} on ${dhcpAgain.bridge || '?'}${dhcpAgain.problem ? ' problem: ' + dhcpAgain.problem : ''}` : 'not listed');
     const again = await settled('t-oldpriv');
     await openPage(page, BASE + '/#/networks');
     await page.screenshot({ path: '/out/netavark-remade.png', fullPage: true });

@@ -30,6 +30,16 @@ func TestNoDHCPNamesTheNetwork(t *testing.T) {
 	if noDHCPBridge("Error: image not known\n") != "" {
 		t.Error("an unrelated failure was read as no-DHCP")
 	}
+	nvTimeout := `Error: netavark: unable to obtain lease: status: Aborted, message: "timed out waiting for DHCPOFFER on eth0"`
+	if !noDHCPLease(nvTimeout) {
+		t.Error("netavark DHCP timeout was not recognized")
+	}
+	if noDHCPLease("Error: image not known\n") {
+		t.Error("unrelated error was read as netavark DHCP timeout")
+	}
+	if msg := noDHCPMessage("", nil); !strings.Contains(msg, "no DHCP server answered, so") {
+		t.Errorf("bridge-less DHCP message: %s", msg)
+	}
 }
 
 func TestLastBytesKeepsTheEnd(t *testing.T) {

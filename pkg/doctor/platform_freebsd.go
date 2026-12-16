@@ -1136,7 +1136,7 @@ func podmanServiceStaleProbe(ctx context.Context) (Status, string) {
 
 	var newest time.Time
 	var newestPkg string
-	for _, name := range []string{"podman", "conmon", "ocijail"} {
+	for _, name := range []string{"podman", "podman6", "netavark", "conmon", "ocijail"} {
 		out := strings.TrimSpace(firstLine(run(ctx, "pkg", "query", "%t", name)))
 		secs, err := strconv.ParseInt(out, 10, 64)
 		if err != nil {

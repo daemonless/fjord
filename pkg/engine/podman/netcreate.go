@@ -51,14 +51,9 @@ func (b *Backend) NetworkKinds() []engine.NetworkKind {
 		return append([]engine.NetworkKind{k}, kinds...)
 	}
 	// Under netavark a LAN network needs no plugin: the bridge driver joins
-	// the operator's bridge. It cannot take a lease from the segment's DHCP
-	// server yet.
+	// the operator's bridge and netavark dhcp-proxy handles DHCP leases.
 	if runtime.GOOS == "freebsd" && b.knownBackend() == backendNetavark {
-		k := lannet.Kind(netavarkPlugin())
-		if !k.SupportsDHCP {
-			k.AddressNote = netavarkDHCPNote
-		}
-		return append([]engine.NetworkKind{k}, kinds...)
+		return append([]engine.NetworkKind{lannet.Kind(true)}, kinds...)
 	}
 	if !b.lanByPlugin() || !pluginInstalled() {
 		return kinds
@@ -173,12 +168,11 @@ func lanNetavarkArgs(spec engine.NetworkSpec) ([]string, error) {
 		return nil, errors.New("a bridge is required")
 	}
 	if spec.AddressSource == "dhcp" {
-		// The epair plugin as netavark's driver: it asks the segment's DHCP
-		// server, as it did under CNI. The segment is only recorded.
 		if spec.Subnet6 != "" {
 			return nil, errors.New("a DHCP network cannot carry an IPv6 segment: use a range or static network for IPv6")
 		}
-		args := []string{"network", "create", "-d", epairPlugin, "--interface-name", spec.Parent, "--ipam-driver", "none"}
+		args := []string{"network", "create", "-d", "bridge", "--opt", "mode=unmanaged",
+			"--interface-name", spec.Parent, "--disable-dns", "--ipam-driver", "dhcp"}
 		if spec.MTU > 0 {
 			args = append(args, "--opt", "mtu="+strconv.Itoa(spec.MTU))
 		}
@@ -253,9 +247,6 @@ func (b *Backend) createLANNetavark(ctx context.Context, spec engine.NetworkSpec
 		return engine.Network{}, err
 	}
 	args = withVLAN(args, vlan, tagged)
-	if spec.AddressSource == "dhcp" && !netavarkPlugin() {
-		return engine.Network{}, errors.New(netavarkDHCPNote)
-	}
 	if _, ok := hostnet.Get(spec.Name); ok {
 		return engine.Network{}, fmt.Errorf("a network named %q already exists", spec.Name)
 	}
@@ -350,14 +341,13 @@ func (b *Backend) RemakeNetwork(ctx context.Context, name string) (engine.Networ
 		if _, err := lanNetavarkArgs(spec); err != nil {
 			return engine.Network{}, err
 		}
-		// A VLAN on the bridge is part of where the containers are: such a
-		// network goes through the epair plugin, which sets it, where
-		// podman's own bridge driver cannot.
+		// Untagged VLANs run natively on netavark's unmanaged bridge driver
+		// (--opt vlan=<pvid>); only tagged 802.1Q trunking needs the epair plugin.
 		if data, err := os.ReadFile(hostnet.ConflistPath(name)); err == nil {
 			vlan, tagged = conflistVLAN(data)
 		}
-		if (vlan != "" || tagged != "") && !netavarkPlugin() {
-			return engine.Network{}, fmt.Errorf("%s puts its containers on a VLAN of %s, which under netavark needs the epair plugin at %s", name, def.Bridge, netavarkPluginPath)
+		if tagged != "" && !netavarkPlugin() {
+			return engine.Network{}, fmt.Errorf("%s puts its containers on tagged VLANs of %s, which under netavark needs the epair plugin at %s", name, def.Bridge, netavarkPluginPath)
 		}
 	}
 	if users, err := b.networkUsersRunning(ctx, name); err == nil && len(users) > 0 {
@@ -671,12 +661,8 @@ func (b *Backend) networkNote() string {
 	return ""
 }
 
-// netavarkDHCPNote is why a LAN network on a FreeBSD netavark host cannot
-// take its addresses from the segment's DHCP server.
-const netavarkDHCPNote = "Taking addresses from your DHCP server needs the epair plugin for podman's netavark backend, which is not installed at " + netavarkPluginPath + ". Until it is, give the network a range your DHCP server does not hand out, or pin each stack's address."
-
-// netavarkPluginPath is where the epair plugin sits as a netavark driver:
-// the same script as the CNI plugin, in one of netavark's plugin directories.
+// netavarkPluginPath is where the legacy epair plugin sits as a netavark
+// driver when tagged 802.1Q trunking (taggedVlans) is configured.
 const netavarkPluginPath = "/usr/local/libexec/netavark/epair"
 
 // netavarkPlugin reports whether the epair plugin is installed for netavark.
@@ -720,9 +706,9 @@ func conflistVLAN(data []byte) (vlan, tagged string) {
 // vlanValueRe bounds what lands on podman's command line as a VLAN option.
 var vlanValueRe = regexp.MustCompile(`^[0-9a-z,-]{1,64}$`)
 
-// withVLAN turns a LAN network's create arguments into ones for the epair
-// plugin with its VLAN options. Without VLAN settings they are returned as
-// they are: podman's own bridge driver needs no plugin.
+// withVLAN appends VLAN options to a LAN network's create arguments. Untagged
+// port VLANs (--opt vlan=<pvid>) stay on netavark's native unmanaged bridge
+// driver; tagged 802.1Q lists (taggedVlans) switch to the epair plugin.
 func withVLAN(args []string, vlan, tagged string) []string {
 	if !vlanValueRe.MatchString(vlan) {
 		vlan = ""
@@ -737,10 +723,13 @@ func withVLAN(args []string, vlan, tagged string) []string {
 	out := make([]string, 0, len(args)+4)
 	for i := 0; i < len(args)-1; i++ {
 		switch {
-		case args[i] == "-d" && args[i+1] == "bridge":
+		case tagged != "" && args[i] == "-d" && args[i+1] == "bridge":
 			out = append(out, "-d", epairPlugin)
 			i++
-		case args[i] == "--opt" && args[i+1] == "mode=unmanaged":
+		case tagged != "" && args[i] == "--opt" && args[i+1] == "mode=unmanaged":
+			i++
+		case tagged != "" && args[i] == "--ipam-driver" && args[i+1] == "dhcp":
+			out = append(out, "--ipam-driver", "none")
 			i++
 		default:
 			out = append(out, args[i])
