@@ -806,22 +806,41 @@ func parseReservedHosts(out, name, gateway string) []string {
 
 // --- not yet implemented on appjail (honest stubs) ---
 
-// Exec opens an interactive shell in a jail via `appjail cmd jexec`, attached
-// to a pty so the WebSocket/xterm bridge behaves like a real terminal. The
-// jail name is opts.Container (as reported by Status).
-func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.ExecSession, error) {
-	cmdArgs := opts.Cmd
+// isOCIJail reports whether an AppJail jail was created from an OCI image.
+func isOCIJail(ctx context.Context, jail string) bool {
+	out, err := exec.CommandContext(ctx, "appjail", "jail", "get", "-I", "--", jail, "is_container").Output()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) == "1"
+}
+
+// execArgs builds the appjail invocation for an interactive shell. OCI jails
+// use `appjail oci exec` so the container's image and user-defined environment
+// variables, workdir, and user are inherited; classic jails keep `cmd jexec -l`.
+func execArgs(jail string, isOCI bool, shellEnv string, cmdArgs []string) []string {
 	if len(cmdArgs) == 0 {
 		cmdArgs = []string{"/bin/sh"}
 	}
+	if isOCI {
+		return append([]string{"oci", "exec", "-e", "TERM=xterm-256color", "-e", shellEnv, jail}, cmdArgs...)
+	}
+	return append([]string{"cmd", "jexec", jail, "-l", "env", "TERM=xterm-256color", shellEnv}, cmdArgs...)
+}
+
+// Exec opens an interactive shell in a jail, attached to a pty so the
+// WebSocket/xterm bridge behaves like a real terminal. The jail name is
+// opts.Container (as reported by Status).
+func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.ExecSession, error) {
 	shellEnv := engine.NewShellEnv()
-	args := append([]string{"cmd", "jexec", opts.Container, "-l", "env", shellEnv}, cmdArgs...)
+	args := execArgs(opts.Container, isOCIJail(ctx, opts.Container), shellEnv, opts.Cmd)
 	c := exec.Command("appjail", args...)
-	// TERM so full-screen apps (top, vi) work; xterm.js speaks xterm.
-	c.Env = append(os.Environ(), "TERM=xterm-256color")
+	// TERM so full-screen apps (top, vi) work; APPJAIL_PREPEND_ENTRYPOINT_FORCE=0
+	// ensures `appjail oci exec` runs the requested shell directly.
+	c.Env = append(os.Environ(), "TERM=xterm-256color", "APPJAIL_PREPEND_ENTRYPOINT_FORCE=0")
 	f, err := pty.Start(c)
 	if err != nil {
-		return nil, fmt.Errorf("jexec %s: %w", opts.Container, err)
+		return nil, fmt.Errorf("appjail exec %s: %w", opts.Container, err)
 	}
 	return &ptySession{cmd: c, pty: f, jail: opts.Container, shellEnv: shellEnv}, nil
 }
