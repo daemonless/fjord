@@ -83,6 +83,7 @@
     targetDir?: string;
     targetDataset?: string;
     crossLocation?: boolean;
+    existingDataset?: boolean;
     sizeBytes: number;
     neededBytes: number;
     freeBytes: number;
@@ -312,9 +313,13 @@
       const data = await r.json().catch(() => null);
       migrateModalOpen = false;
       const ds = data?.dataset || migratePlan?.targetDataset || 'its own ZFS dataset';
-      statusNote = data?.backupDir
-        ? `Moved to ${ds}. Restore points are now on. Original folder kept at ${data.backupDir}.`
-        : `Moved to ${ds}. Restore points are now on.`;
+      if (data?.adopted) {
+        statusNote = `Using ${ds}. Restore points are now on.`;
+      } else {
+        statusNote = data?.backupDir
+          ? `Moved to ${ds}. Restore points are now on. Original folder kept at ${data.backupDir}.`
+          : `Moved to ${ds}. Restore points are now on.`;
+      }
       await load(stack, reload + 1);
       dispatch('changed');
     } catch (err) {
@@ -566,7 +571,11 @@
               Restore points are off for <strong>{stack}</strong>
             </div>
             {#if migratePlan?.eligible}
-              {#if migratePlan.crossLocation}
+              {#if migratePlan.existingDataset}
+                <p class="text-xs text-fjord-fg-muted">
+                  Its data is already on its own ZFS dataset (<span class="font-mono">{migratePlan.targetDataset}</span> at <span class="font-mono">{migratePlan.sourceDir}</span>), but fjord is not using it yet. Use it to turn on restore points without stopping the app or copying data.
+                </p>
+              {:else if migratePlan.crossLocation}
                 <p class="text-xs text-fjord-fg-muted">
                   Its data is in <span class="font-mono">{migratePlan.sourceDir}</span> on the OS root filesystem. Move it to a dedicated ZFS dataset at <span class="font-mono">{migratePlan.targetDir}</span> (<span class="font-mono">{migratePlan.targetDataset}</span>) to enable restore points with zero data loss.
                 </p>
@@ -634,7 +643,7 @@
                 migrateKeepOld = true;
                 migrateModalOpen = true;
               }}
-            >Move to dataset…</button>
+            >{migratePlan.existingDataset ? 'Use dataset…' : 'Move to dataset…'}</button>
           {/if}
         </div>
       {/if}
@@ -915,47 +924,64 @@
 {#if migrateModalOpen && migratePlan}
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
     <div class="w-full max-w-lg rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
-      <h2 class="text-base font-semibold text-fjord-fg">Move {stack} to its own dataset?</h2>
-      <div class="rounded-lg border border-fjord-border bg-fjord-bg px-3 py-2.5 text-xs space-y-1.5">
-        <div class="flex items-baseline justify-between gap-2">
-          <span class="text-[10px] uppercase tracking-wide text-fjord-fg-muted shrink-0">From</span>
-          <code class="font-mono text-fjord-fg truncate">{migratePlan.sourceDir}</code>
+      {#if migratePlan.existingDataset}
+        <h2 class="text-base font-semibold text-fjord-fg">Use existing dataset for {stack}?</h2>
+        <div class="rounded-lg border border-fjord-border bg-fjord-bg px-3 py-2.5 text-xs space-y-1.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-[10px] uppercase tracking-wide text-fjord-fg-muted shrink-0">Dataset</span>
+            <code class="font-mono text-fjord-fg truncate">{migratePlan.targetDataset}</code>
+          </div>
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-[10px] uppercase tracking-wide text-fjord-fg-muted shrink-0">Mountpoint</span>
+            <code class="font-mono text-fjord-fg truncate">{migratePlan.sourceDir}</code>
+          </div>
         </div>
-        <div class="flex items-baseline justify-between gap-2">
-          <span class="text-[10px] uppercase tracking-wide text-fjord-fg-muted shrink-0">To</span>
-          <span class="min-w-0 text-right">
-            <code class="font-mono text-fjord-fg">{migratePlan.targetDir || migratePlan.sourceDir}</code>
-            <span class="block text-[11px] font-mono text-fjord-fg-dim">{migratePlan.targetDataset}</span>
+        <p class="text-xs text-fjord-fg-muted">
+          Uses <code class="font-mono text-fjord-fg">{migratePlan.targetDataset}</code> for <strong>{stack}</strong> and saves an initial restore point. No data is copied and <strong>{stack}</strong> stays running.
+        </p>
+      {:else}
+        <h2 class="text-base font-semibold text-fjord-fg">Move {stack} to its own dataset?</h2>
+        <div class="rounded-lg border border-fjord-border bg-fjord-bg px-3 py-2.5 text-xs space-y-1.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-[10px] uppercase tracking-wide text-fjord-fg-muted shrink-0">From</span>
+            <code class="font-mono text-fjord-fg truncate">{migratePlan.sourceDir}</code>
+          </div>
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-[10px] uppercase tracking-wide text-fjord-fg-muted shrink-0">To</span>
+            <span class="min-w-0 text-right">
+              <code class="font-mono text-fjord-fg">{migratePlan.targetDir || migratePlan.sourceDir}</code>
+              <span class="block text-[11px] font-mono text-fjord-fg-dim">{migratePlan.targetDataset}</span>
+            </span>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3 rounded-lg border border-fjord-border bg-fjord-bg px-3 py-2.5 text-xs">
+          <div>
+            <div class="text-[10px] uppercase tracking-wide text-fjord-fg-muted">Estimated downtime</div>
+            <div class="mt-0.5 font-medium text-fjord-fg">~{migratePlan.estSeconds}s ({fmtBytes(migratePlan.sizeBytes)})</div>
+          </div>
+          <div>
+            <div class="text-[10px] uppercase tracking-wide text-fjord-fg-muted">Space needed</div>
+            <div class="mt-0.5 font-medium text-fjord-fg">{fmtBytes(migratePlan.neededBytes)} ({fmtBytes(migratePlan.freeBytes)} free)</div>
+          </div>
+        </div>
+        <div class="rounded-lg border border-fjord-border bg-fjord-bg/60 px-3 py-2.5 text-xs text-fjord-fg-muted space-y-1">
+          <div class="font-medium text-fjord-fg">How fjord keeps your data safe</div>
+          <ol class="list-decimal list-inside space-y-1">
+            <li>Stops <strong>{stack}</strong> cleanly so no files change during the copy.</li>
+            <li>
+              Creates <code class="font-mono text-fjord-fg">{migratePlan.targetDataset}</code>, copies {fmtBytes(migratePlan.sizeBytes)} with permissions preserved{#if migratePlan.crossLocation}, updates volume paths to <code class="font-mono text-fjord-fg">{migratePlan.targetDir}</code>,{/if} and saves an initial restore point.
+            </li>
+            <li>Starts <strong>{stack}</strong> automatically. If anything fails, fjord reverts to <code class="font-mono text-fjord-fg">{migratePlan.sourceDir}</code> untouched.</li>
+          </ol>
+        </div>
+        <label class="flex items-start gap-2 text-xs text-fjord-fg cursor-pointer">
+          <input type="checkbox" bind:checked={migrateKeepOld} class="mt-0.5" />
+          <span>
+            Keep the original folder as a backup copy
+            <span class="block text-fjord-fg-muted">Renamed beside the original (<code class="font-mono">{migratePlan.sourceDir}.pre-dataset-…</code>); uses ~{fmtBytes(migratePlan.sizeBytes * 2)} total until you remove it.</span>
           </span>
-        </div>
-      </div>
-      <div class="grid grid-cols-2 gap-3 rounded-lg border border-fjord-border bg-fjord-bg px-3 py-2.5 text-xs">
-        <div>
-          <div class="text-[10px] uppercase tracking-wide text-fjord-fg-muted">Estimated downtime</div>
-          <div class="mt-0.5 font-medium text-fjord-fg">~{migratePlan.estSeconds}s ({fmtBytes(migratePlan.sizeBytes)})</div>
-        </div>
-        <div>
-          <div class="text-[10px] uppercase tracking-wide text-fjord-fg-muted">Space needed</div>
-          <div class="mt-0.5 font-medium text-fjord-fg">{fmtBytes(migratePlan.neededBytes)} ({fmtBytes(migratePlan.freeBytes)} free)</div>
-        </div>
-      </div>
-      <div class="rounded-lg border border-fjord-border bg-fjord-bg/60 px-3 py-2.5 text-xs text-fjord-fg-muted space-y-1">
-        <div class="font-medium text-fjord-fg">How fjord keeps your data safe</div>
-        <ol class="list-decimal list-inside space-y-1">
-          <li>Stops <strong>{stack}</strong> cleanly so no files change during the copy.</li>
-          <li>
-            Creates <code class="font-mono text-fjord-fg">{migratePlan.targetDataset}</code>, copies {fmtBytes(migratePlan.sizeBytes)} with permissions preserved{#if migratePlan.crossLocation}, updates volume paths to <code class="font-mono text-fjord-fg">{migratePlan.targetDir}</code>,{/if} and saves an initial restore point.
-          </li>
-          <li>Starts <strong>{stack}</strong> automatically. If anything fails, fjord reverts to <code class="font-mono text-fjord-fg">{migratePlan.sourceDir}</code> untouched.</li>
-        </ol>
-      </div>
-      <label class="flex items-start gap-2 text-xs text-fjord-fg cursor-pointer">
-        <input type="checkbox" bind:checked={migrateKeepOld} class="mt-0.5" />
-        <span>
-          Keep the original folder as a backup copy
-          <span class="block text-fjord-fg-muted">Renamed beside the original (<code class="font-mono">{migratePlan.sourceDir}.pre-dataset-…</code>); uses ~{fmtBytes(migratePlan.sizeBytes * 2)} total until you remove it.</span>
-        </span>
-      </label>
+        </label>
+      {/if}
       {#if actionError}
         <p class="text-xs text-fjord-danger">{actionError}</p>
       {/if}
@@ -965,7 +991,7 @@
           class="rounded-lg bg-fjord-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           disabled={busy}
           on:click={confirmMigrateDataset}
-        >{busy ? 'Moving...' : 'Move to dataset'}</button>
+        >{#if migratePlan.existingDataset}{busy ? 'Using…' : 'Use dataset'}{:else}{busy ? 'Moving…' : 'Move to dataset'}{/if}</button>
       </div>
     </div>
   </div>

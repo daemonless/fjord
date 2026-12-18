@@ -494,3 +494,54 @@ func TestSnapshotKeepForeverPruneAndDelete(t *testing.T) {
 		t.Fatalf("DestroySnapshot kept = %d, %v", used, err)
 	}
 }
+
+func TestCanAdoptAndAdopt(t *testing.T) {
+	ctx := context.Background()
+
+	// Happy path: untagged dataset with no children.
+	okFake := &fake{answers: map[string]string{
+		"list -H -r -o name,fjord:stack,fjord:kept-kind -t filesystem,volume zroot/apps/radarr": "zroot/apps/radarr\t-\t-\n",
+	}}
+	okFake.install(t)
+	if err := Adopt(ctx, "zroot/apps/radarr", "radarr"); err != nil {
+		t.Fatalf("Adopt failed: %v", err)
+	}
+	if len(okFake.ran) < 2 || okFake.ran[1] != "set fjord:stack=radarr zroot/apps/radarr" {
+		t.Fatalf("ran = %v", okFake.ran)
+	}
+
+	// Reject boot environment and pool root without calling zfs.
+	if err := CanAdopt(ctx, "zroot/ROOT/default", "radarr"); err == nil {
+		t.Fatal("expected boot env rejection")
+	}
+	if err := CanAdopt(ctx, "zroot", "radarr"); err == nil {
+		t.Fatal("expected pool root rejection")
+	}
+
+	// Reject dataset already managed by another stack.
+	otherFake := &fake{answers: map[string]string{
+		"list -H -r -o name,fjord:stack,fjord:kept-kind -t filesystem,volume zroot/apps/radarr": "zroot/apps/radarr\tsonarr\t-\n",
+	}}
+	otherFake.install(t)
+	if err := CanAdopt(ctx, "zroot/apps/radarr", "radarr"); err == nil || !strings.Contains(err.Error(), "already managed by sonarr") {
+		t.Fatalf("expected other stack rejection, got %v", err)
+	}
+
+	// Reject kept copy.
+	keptFake := &fake{answers: map[string]string{
+		"list -H -r -o name,fjord:stack,fjord:kept-kind -t filesystem,volume zroot/apps/radarr": "zroot/apps/radarr\t-\trollback\n",
+	}}
+	keptFake.install(t)
+	if err := CanAdopt(ctx, "zroot/apps/radarr", "radarr"); err == nil || !strings.Contains(err.Error(), "kept backup copy") {
+		t.Fatalf("expected kept copy rejection, got %v", err)
+	}
+
+	// Reject dataset with child dataset.
+	childFake := &fake{answers: map[string]string{
+		"list -H -r -o name,fjord:stack,fjord:kept-kind -t filesystem,volume zroot/apps/radarr": "zroot/apps/radarr\t-\t-\nzroot/apps/radarr/db\t-\t-\n",
+	}}
+	childFake.install(t)
+	if err := CanAdopt(ctx, "zroot/apps/radarr", "radarr"); err == nil || !strings.Contains(err.Error(), "child dataset zroot/apps/radarr/db") {
+		t.Fatalf("expected child dataset rejection, got %v", err)
+	}
+}

@@ -417,6 +417,7 @@
     targetDir?: string;
     targetDataset?: string;
     crossLocation?: boolean;
+    existingDataset?: boolean;
     sizeBytes: number;
   }
   interface MigrateAllStatus {
@@ -607,7 +608,12 @@
         body: JSON.stringify({ keepOld }),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
-      toast(`${name} moved to its own dataset`, { kind: 'success' });
+      const res = await r.json().catch(() => null);
+      if (res?.adopted) {
+        toast(`Using ${res.dataset || 'existing dataset'} for ${name}`, { kind: 'success' });
+      } else {
+        toast(`${name} moved to its own dataset`, { kind: 'success' });
+      }
       await Promise.all([loadStorageDatasets(), loadRestorePointSettings()]);
     } catch (e: any) {
       toast(e.message || `Could not move ${name}`, { kind: 'error' });
@@ -1865,9 +1871,11 @@
         {#if storageDatasets?.hasZfs}
           {@const dsStacks = storageDatasets.stacks || []}
           {@const readyCount = dsStacks.filter((st) => !!st.dataset).length}
-          {@const plainCount = dsStacks.filter((st) => !st.dataset && !!st.plainFolder).length}
+          {@const existingDsCount = dsStacks.filter((st) => !st.dataset && !!st.existingDataset).length}
+          {@const plainFolderCount = dsStacks.filter((st) => !st.dataset && !st.existingDataset && !!st.plainFolder).length}
+          {@const unmanagedCount = existingDsCount + plainFolderCount}
           {@const noDataCount = dsStacks.filter((st) => !st.dataset && !st.plainFolder).length}
-          {@const statefulCount = readyCount + plainCount}
+          {@const statefulCount = readyCount + unmanagedCount}
           {@const datasetLocs = storageDatasets.locations.filter((l) => l.isDataset)}
           {@const nonDatasetLocs = storageDatasets.locations.filter((l) => !l.isDataset)}
           {@const needsZfsDatasetLoc = datasetLocs.length === 0 && nonDatasetLocs.length > 0 && !!storageDatasets.zfsCreateHint}
@@ -1998,7 +2006,9 @@
                     <div class="text-xs text-fjord-fg-muted mt-0.5">
                       {#if needsZfsDatasetLoc}
                         {nonDatasetLocs.map((l) => l.path).join(', ')} sits on the OS root dataset.
-                      {:else if plainCount > 0}
+                      {:else if plainFolderCount === 0 && existingDsCount > 0}
+                        Existing ZFS datasets are ready to use with fjord.
+                      {:else if unmanagedCount > 0}
                         Each app needs its own ZFS dataset.
                       {:else if noDataCount > 0 && readyCount > 0}
                         Every app with a data folder has its own ZFS dataset ({noDataCount} without app data).
@@ -2012,8 +2022,12 @@
                   <div class="flex items-center gap-2 shrink-0">
                     {#if needsZfsDatasetLoc}
                       <span class="rounded-full border border-fjord-accent/40 bg-fjord-accent/10 px-2 py-0.5 text-[11px] font-medium text-fjord-accent">Setup needed</span>
-                    {:else if plainCount > 0}
-                      <span class="rounded-full border border-fjord-accent/40 bg-fjord-accent/10 px-2 py-0.5 text-[11px] font-medium text-fjord-accent">{plainCount} plain {plainCount === 1 ? 'folder' : 'folders'}</span>
+                    {:else if plainFolderCount === 0 && existingDsCount > 0}
+                      <span class="rounded-full border border-fjord-accent/40 bg-fjord-accent/10 px-2 py-0.5 text-[11px] font-medium text-fjord-accent">{existingDsCount} existing {existingDsCount === 1 ? 'dataset' : 'datasets'}</span>
+                    {:else if plainFolderCount > 0 && existingDsCount > 0}
+                      <span class="rounded-full border border-fjord-accent/40 bg-fjord-accent/10 px-2 py-0.5 text-[11px] font-medium text-fjord-accent">{unmanagedCount} need setup</span>
+                    {:else if unmanagedCount > 0}
+                      <span class="rounded-full border border-fjord-accent/40 bg-fjord-accent/10 px-2 py-0.5 text-[11px] font-medium text-fjord-accent">{unmanagedCount} plain {unmanagedCount === 1 ? 'folder' : 'folders'}</span>
                     {:else if readyCount > 0}
                       <span class="rounded-full border border-fjord-success/40 bg-fjord-success/10 px-2 py-0.5 text-[11px] font-medium text-fjord-success">All ready</span>
                     {/if}
@@ -2070,11 +2084,19 @@
 
                     {#if dsStacks.length > 0}
                       {@const eligibleStacks = dsStacks.filter((st) => !st.dataset && st.eligible)}
+                      {@const allExisting = eligibleStacks.length > 0 && eligibleStacks.every((st) => st.existingDataset)}
+                      {@const someExisting = eligibleStacks.some((st) => st.existingDataset)}
                       {@const totalMoveBytes = eligibleStacks.reduce((sum, st) => sum + (st.sizeBytes || 0), 0)}
                       {#if eligibleStacks.length > 1}
                         <div class="flex flex-wrap items-center justify-between gap-2 pb-1">
                           <span class="text-xs text-fjord-fg-muted">
-                            {eligibleStacks.length} apps ready to move{#if totalMoveBytes > 0} ({fmtBytes(totalMoveBytes)} total){/if}
+                            {#if allExisting}
+                              {eligibleStacks.length} existing datasets ready to use
+                            {:else if someExisting}
+                              {eligibleStacks.length} apps ready for ZFS datasets{#if totalMoveBytes > 0} ({fmtBytes(totalMoveBytes)} to move){/if}
+                            {:else}
+                              {eligibleStacks.length} apps ready to move{#if totalMoveBytes > 0} ({fmtBytes(totalMoveBytes)} total){/if}
+                            {/if}
                           </span>
                           <button
                             type="button"
@@ -2085,7 +2107,7 @@
                               confirmMigrateAll = true;
                             }}
                             class="rounded-md border border-fjord-border bg-fjord-card px-2.5 py-1 text-xs font-medium text-fjord-fg hover:bg-fjord-border disabled:opacity-50"
-                          >{activeMigrateJob ? 'Moving…' : `Move all (${eligibleStacks.length})…`}</button>
+                          >{#if activeMigrateJob}{allExisting ? 'Using…' : someExisting ? 'Working…' : 'Moving…'}{:else if allExisting}Use all ({eligibleStacks.length})…{:else if someExisting}Set up all ({eligibleStacks.length})…{:else}Move all ({eligibleStacks.length})…{/if}</button>
                         </div>
                       {/if}
                       <ul class="divide-y divide-fjord-border/60 text-xs">
@@ -2099,7 +2121,11 @@
                               {:else if st.plainFolder}
                                 <span class="ml-2 font-mono text-fjord-fg-dim">{st.plainFolder}</span>
                                 {#if st.eligible && st.targetDataset}
-                                  <div class="text-fjord-fg-dim mt-0.5">→ <span class="font-mono">{st.targetDataset}</span></div>
+                                  {#if st.existingDataset}
+                                    <div class="text-fjord-fg-dim mt-0.5">Existing dataset: <span class="font-mono">{st.targetDataset}</span></div>
+                                  {:else}
+                                    <div class="text-fjord-fg-dim mt-0.5">→ <span class="font-mono">{st.targetDataset}</span></div>
+                                  {/if}
                                 {/if}
                               {/if}
                               {#if !st.dataset && !st.eligible && st.reason}
@@ -2118,7 +2144,9 @@
                                     confirmMigrateStack = st;
                                   }}
                                   class="rounded-md border border-fjord-border bg-fjord-card px-2.5 py-1 text-xs font-medium text-fjord-fg hover:bg-fjord-border disabled:opacity-50"
-                                >{isMoving ? 'Moving…' : 'Move to dataset…'}</button>
+                                >{#if st.existingDataset}{isMoving ? 'Using…' : 'Use dataset…'}{:else}{isMoving ? 'Moving…' : 'Move to dataset…'}{/if}</button>
+                              {:else if st.existingDataset}
+                                <span class="rounded-full border border-fjord-border px-2 py-0.5 text-[11px] text-fjord-fg-dim">Existing dataset</span>
                               {:else if st.plainFolder}
                                 <span class="rounded-full border border-fjord-border px-2 py-0.5 text-[11px] text-fjord-fg-dim">Plain folder</span>
                               {:else}
@@ -2297,21 +2325,28 @@
     tabindex="-1"
   >
     <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-md p-6 flex flex-col gap-4">
-      <h3 class="text-lg font-bold text-fjord-fg">Move {confirmMigrateStack.displayName || confirmMigrateStack.name} to its own ZFS dataset?</h3>
-      <p class="text-fjord-fg-muted text-sm leading-relaxed">
-        {#if confirmMigrateStack.crossLocation}
-          Stops {confirmMigrateStack.displayName || confirmMigrateStack.name}, copies <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.plainFolder}</span> to <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDir}</span> (<span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDataset}</span>), updates its volume paths, and restarts it automatically. Reverts untouched if anything fails.
-        {:else}
-          Stops {confirmMigrateStack.displayName || confirmMigrateStack.name}, moves <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.plainFolder}</span> into <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDataset}</span>, and restarts it automatically. Reverts untouched if anything fails.
-        {/if}
-      </p>
-      <label class="flex items-start gap-2 text-xs text-fjord-fg-body cursor-pointer">
-        <input type="checkbox" bind:checked={migrateKeepOld} class="mt-0.5 accent-fjord-accent" />
-        <span>
-          Keep the original folder as a backup copy
-          <span class="block text-fjord-fg-muted mt-0.5">Renamed beside the dataset (<code class="font-mono">.pre-dataset-…</code>); uncheck to remove the old folder after the move succeeds.</span>
-        </span>
-      </label>
+      {#if confirmMigrateStack.existingDataset}
+        <h3 class="text-lg font-bold text-fjord-fg">Use existing dataset for {confirmMigrateStack.displayName || confirmMigrateStack.name}?</h3>
+        <p class="text-fjord-fg-muted text-sm leading-relaxed">
+          <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.plainFolder}</span> is already mounted from <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDataset}</span>. fjord will use it for restore points without stopping the app or copying data.
+        </p>
+      {:else}
+        <h3 class="text-lg font-bold text-fjord-fg">Move {confirmMigrateStack.displayName || confirmMigrateStack.name} to its own ZFS dataset?</h3>
+        <p class="text-fjord-fg-muted text-sm leading-relaxed">
+          {#if confirmMigrateStack.crossLocation}
+            Stops {confirmMigrateStack.displayName || confirmMigrateStack.name}, copies <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.plainFolder}</span> to <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDir}</span> (<span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDataset}</span>), updates its volume paths, and restarts it automatically. Reverts untouched if anything fails.
+          {:else}
+            Stops {confirmMigrateStack.displayName || confirmMigrateStack.name}, moves <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.plainFolder}</span> into <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDataset}</span>, and restarts it automatically. Reverts untouched if anything fails.
+          {/if}
+        </p>
+        <label class="flex items-start gap-2 text-xs text-fjord-fg-body cursor-pointer">
+          <input type="checkbox" bind:checked={migrateKeepOld} class="mt-0.5 accent-fjord-accent" />
+          <span>
+            Keep the original folder as a backup copy
+            <span class="block text-fjord-fg-muted mt-0.5">Renamed beside the dataset (<code class="font-mono">.pre-dataset-…</code>); uncheck to remove the old folder after the move succeeds.</span>
+          </span>
+        </label>
+      {/if}
       <div class="flex justify-end gap-3 pt-1">
         <button
           type="button"
@@ -2327,7 +2362,7 @@
             if (target) moveStackToDataset(target.name, keep);
           }}
           class="px-4 py-2 rounded-md text-sm font-medium text-white bg-fjord-accent hover:bg-fjord-accent-hover transition-colors"
-        >Move to dataset</button>
+        >{confirmMigrateStack.existingDataset ? 'Use dataset' : 'Move to dataset'}</button>
       </div>
     </div>
   </div>
@@ -2335,7 +2370,9 @@
 
 {#if confirmMigrateAll}
   {@const eligibleNow = (storageDatasets?.stacks || []).filter((st) => !st.dataset && st.eligible)}
-  {@const totalNow = eligibleNow.reduce((sum, st) => sum + (st.sizeBytes || 0), 0)}
+  {@const adoptNow = eligibleNow.filter((st) => st.existingDataset)}
+  {@const moveNow = eligibleNow.filter((st) => !st.existingDataset)}
+  {@const totalNow = moveNow.reduce((sum, st) => sum + (st.sizeBytes || 0), 0)}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div
     class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-50 p-4"
@@ -2345,17 +2382,31 @@
     tabindex="-1"
   >
     <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-md p-6 flex flex-col gap-4">
-      <h3 class="text-lg font-bold text-fjord-fg">Move all {eligibleNow.length} apps to ZFS datasets?</h3>
-      <p class="text-fjord-fg-muted text-sm leading-relaxed">
-        Moves apps one at a time{#if totalNow > 0} ({fmtBytes(totalNow)} total){/if}: stops each app, copies its data to its own dataset, and restarts it before starting the next. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page.
-      </p>
-      <label class="flex items-start gap-2 text-xs text-fjord-fg-body cursor-pointer">
-        <input type="checkbox" bind:checked={migrateAllKeepOld} class="mt-0.5 accent-fjord-accent" />
-        <span>
-          Keep original folders as backup copies
-          <span class="block text-fjord-fg-muted mt-0.5">Renamed beside each dataset (<code class="font-mono">.pre-dataset-…</code>); uncheck to remove each old folder after its move succeeds.</span>
-        </span>
-      </label>
+      {#if moveNow.length === 0}
+        <h3 class="text-lg font-bold text-fjord-fg">Use existing datasets for all {adoptNow.length} apps?</h3>
+        <p class="text-fjord-fg-muted text-sm leading-relaxed">
+          Uses all {adoptNow.length} existing ZFS datasets for restore points. No data is copied and apps stay running.
+        </p>
+      {:else if adoptNow.length > 0}
+        <h3 class="text-lg font-bold text-fjord-fg">Set up ZFS datasets for all {eligibleNow.length} apps?</h3>
+        <p class="text-fjord-fg-muted text-sm leading-relaxed">
+          Uses {adoptNow.length} existing {adoptNow.length === 1 ? 'dataset' : 'datasets'} in place without downtime, and moves {moveNow.length} plain-folder {moveNow.length === 1 ? 'app' : 'apps'} one at a time{#if totalNow > 0} ({fmtBytes(totalNow)} total){/if}: stops each app, copies its data to its own dataset, and restarts it. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page.
+        </p>
+      {:else}
+        <h3 class="text-lg font-bold text-fjord-fg">Move all {eligibleNow.length} apps to ZFS datasets?</h3>
+        <p class="text-fjord-fg-muted text-sm leading-relaxed">
+          Moves apps one at a time{#if totalNow > 0} ({fmtBytes(totalNow)} total){/if}: stops each app, copies its data to its own dataset, and restarts it before starting the next. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page.
+        </p>
+      {/if}
+      {#if moveNow.length > 0}
+        <label class="flex items-start gap-2 text-xs text-fjord-fg-body cursor-pointer">
+          <input type="checkbox" bind:checked={migrateAllKeepOld} class="mt-0.5 accent-fjord-accent" />
+          <span>
+            Keep original folders as backup copies
+            <span class="block text-fjord-fg-muted mt-0.5">Renamed beside each dataset (<code class="font-mono">.pre-dataset-…</code>); uncheck to remove each old folder after its move succeeds.</span>
+          </span>
+        </label>
+      {/if}
       <div class="flex justify-end gap-3 pt-1">
         <button
           type="button"
@@ -2369,7 +2420,7 @@
             startMigrateAll();
           }}
           class="px-4 py-2 rounded-md text-sm font-medium text-white bg-fjord-accent hover:bg-fjord-accent-hover transition-colors"
-        >Move all ({eligibleNow.length})</button>
+        >{moveNow.length === 0 ? `Use all (${adoptNow.length})` : adoptNow.length > 0 ? `Set up all (${eligibleNow.length})` : `Move all (${eligibleNow.length})`}</button>
       </div>
     </div>
   </div>

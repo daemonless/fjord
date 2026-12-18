@@ -158,6 +158,66 @@ func Create(ctx context.Context, parent, stack string) (string, error) {
 	return name, nil
 }
 
+// CanAdopt reports whether an existing ZFS dataset can be taken over by fjord
+// for stack without copying data. Refuses boot environments, pool roots, kept
+// copies, datasets already tagged for another stack, and datasets with child
+// datasets or volumes.
+func CanAdopt(ctx context.Context, name, stack string) error {
+	if !validDatasetName(name) {
+		return fmt.Errorf("invalid dataset name %q", name)
+	}
+	if stack == "" || stack == "-" || strings.ContainsAny(stack, "/@# ") {
+		return fmt.Errorf("not a stack name: %q", stack)
+	}
+	if IsBootEnv(name) {
+		return fmt.Errorf("%s is part of the OS boot environment", name)
+	}
+	if !strings.Contains(name, "/") {
+		return fmt.Errorf("%s is a ZFS pool root and cannot be managed as an app dataset", name)
+	}
+	out, err := run(ctx, "list", "-H", "-r", "-o", "name,"+Tag+","+PropKeptKind, "-t", "filesystem,volume", name)
+	if err != nil {
+		return fmt.Errorf("zfs list %s: %w", name, err)
+	}
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) != 3 {
+			continue
+		}
+		if f[0] == name {
+			found = true
+			if f[2] != "" && f[2] != "-" {
+				return fmt.Errorf("%s is a kept backup copy", name)
+			}
+			if f[1] != "" && f[1] != "-" && f[1] != stack {
+				return fmt.Errorf("%s is already managed by %s", name, f[1])
+			}
+			continue
+		}
+		return fmt.Errorf("%s has child dataset %s; fjord only manages single app datasets", name, f[0])
+	}
+	if !found {
+		return fmt.Errorf("%s not found", name)
+	}
+	return nil
+}
+
+// Adopt tags an existing ZFS dataset with fjord:stack=<stack> after verifying
+// CanAdopt, enabling restore points and lifecycle management in place.
+func Adopt(ctx context.Context, name, stack string) error {
+	if err := CanAdopt(ctx, name, stack); err != nil {
+		return err
+	}
+	if _, err := run(ctx, "set", Tag+"="+stack, name); err != nil {
+		return fmt.Errorf("zfs set %s=%s %s: %w", Tag, stack, name, err)
+	}
+	return nil
+}
+
 // validDatasetName rejects empty strings, leading dashes (which zfs would
 // parse as CLI flags), snapshot/bookmark separators, whitespace, and control
 // characters so untrusted API parameters can never inject zfs options.

@@ -1,8 +1,9 @@
 // Real ZFS dataset migration through Settings -> Maintenance -> App datasets:
-//   1. Single-app in-place move (t-mig-a) with backup kept + JobsBanner
-//   2. Stateless app (t-mig-none) labeled "No app data" and excluded from Move all
-//   3. Cross-location bulk Move all (t-mig-b, t-mig-c) with backup unchecked + compose path rewrite
-//   4. Manual restore point on the newly migrated dataset (t-mig-a)
+//   1. Existing untagged dataset (t-mig-exist) adopted in place via "Use dataset"
+//   2. Single-app in-place move (t-mig-a) with backup kept + JobsBanner
+//   3. Stateless app (t-mig-none) labeled "No app data" and excluded from Move all
+//   4. Cross-location bulk Move all (t-mig-b, t-mig-c) with backup unchecked + compose path rewrite
+//   5. Manual restore point on the newly migrated dataset (t-mig-a)
 // needs: freebsd
 const { chromium } = require('playwright-core');
 const { BASE, sleep, note, signedIn, openPage } = require('./session');
@@ -46,7 +47,9 @@ async function waitJobsIdle(page, kind) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   try {
-    // Seed 3 plain-folder stacks (one in-place under /t-migapps, two cross-location under /t-migplain) + 1 stateless stack.
+    // Seed 1 existing-dataset stack, 3 plain-folder stacks (one in-place under /t-migapps, two cross-location under /t-migplain), and 1 stateless stack.
+    const existBefore = await saveAndUp(page, 't-mig-exist', 3145, '/t-migapps/t-mig-exist');
+    const existCidBefore = existBefore.status?.containers?.[0]?.id || '';
     await saveAndUp(page, 't-mig-a', 3141, '/t-migapps/t-mig-a');
     await saveAndUp(page, 't-mig-b', 3142, '/t-migplain/t-mig-b');
     await saveAndUp(page, 't-mig-c', 3143, '/t-migplain/t-mig-c');
@@ -61,8 +64,11 @@ async function waitJobsIdle(page, kind) {
     await openPage(page, BASE + '/?t=' + Date.now() + '#/settings/maintenance');
     await sleep(1500);
 
+    // Collapsed summary pill says "need setup" (not "plain folders") when an existing dataset is present.
+    const rpCardText = (await page.locator('[data-restore-points-settings]').innerText()).replace(/\s+/g, ' ');
+    note('collapsed pill says need setup for mixed existing dataset + plain folders', rpCardText.includes('4 need setup') && !rpCardText.includes('plain folders'), rpCardText.slice(0, 220));
+
     // Expand App datasets if collapsed.
-    const manageBtn = page.getByRole('button', { name: /App datasets|Manage/ }).first();
     if (await page.getByText('Manage', { exact: true }).isVisible().catch(() => false)) {
       await page.getByText('Manage', { exact: true }).click();
       await sleep(500);
@@ -73,11 +79,35 @@ async function waitJobsIdle(page, kind) {
     const noneText = (await noneRow.innerText()).replace(/\s+/g, ' ');
     note('stateless app shows No app data', noneText.includes('No app data') && !noneText.includes('Plain folder'), JSON.stringify(noneText));
 
-    // Move all button counts only the 3 eligible plain-folder apps, never t-mig-none.
+    // Bulk button counts all 4 eligible stateful apps, never t-mig-none, and says "Set up all" when mixed.
     const moveAllText = (await page.locator('[data-migrate-all]').innerText()).trim();
-    note('Move all counts only eligible stateful apps (3)', moveAllText.includes('(3)'), moveAllText);
+    note('bulk button says Set up all (4) for mixed existing + plain apps', moveAllText.includes('Set up all (4)'), moveAllText);
 
-    // 1. Single-app in-place move (t-mig-a) with backup kept (checked by default).
+    // 1. Existing dataset (t-mig-exist) offers "Use dataset" and adopts in place without backup checkbox or restart.
+    const rowExist = page.locator('li', { hasText: 't-mig-exist' }).first();
+    const rowExistText = (await rowExist.innerText()).replace(/\s+/g, ' ');
+    note('t-mig-exist shows Existing dataset and Use dataset button', rowExistText.includes('Existing dataset:') && rowExistText.includes('Use dataset'), JSON.stringify(rowExistText));
+    await rowExist.getByRole('button', { name: 'Use dataset…' }).click();
+    const modalExist = page.getByRole('dialog');
+    await modalExist.waitFor();
+    const modalExistText = (await modalExist.innerText()).replace(/\s+/g, ' ');
+    const existCheckboxes = await modalExist.locator('input[type="checkbox"]').count();
+    note('Use dataset modal has no backup checkbox', modalExistText.includes('Use existing dataset for t-mig-exist?') && existCheckboxes === 0, `checkboxes=${existCheckboxes}`);
+    await modalExist.getByRole('button', { name: 'Use dataset', exact: true }).click();
+
+    const jobExist = await waitJobsIdle(page, 'migrate-dataset');
+    note('existing dataset adopt job succeeded', jobExist?.status === 'done', jobExist ? `${jobExist.status}: ${jobExist.summary}` : 'timeout');
+    const detExist = await (await page.request.get(`${BASE}/api/stacks/t-mig-exist`)).json();
+    const existCidAfter = detExist.status?.containers?.[0]?.id || '';
+    note('t-mig-exist stayed running without restart on zroot/t-migapps/t-mig-exist', detExist.status?.state === 'running' && detExist.state?.dataset === 'zroot/t-migapps/t-mig-exist' && existCidBefore !== '' && existCidBefore === existCidAfter, `state=${detExist.status?.state} dataset=${detExist.state?.dataset} cid=${existCidBefore}->${existCidAfter}`);
+    await rowExist.getByText('Own dataset', { exact: true }).waitFor({ timeout: 15000 }).catch(() => {});
+    const rowExistAfter = (await rowExist.innerText()).replace(/\s+/g, ' ');
+    note('t-mig-exist row updated to Own dataset', rowExistAfter.includes('Own dataset'), JSON.stringify(rowExistAfter));
+    if (jobExist?.id) {
+      await page.request.post(`${BASE}/api/jobs/${jobExist.id}/dismiss`, { headers: { Origin: BASE } }).catch(() => {});
+    }
+
+    // 2. Single-app in-place move (t-mig-a) with backup kept (checked by default).
     const rowA = page.locator('li', { hasText: 't-mig-a' }).first();
     await rowA.getByRole('button', { name: 'Move to dataset…' }).click();
     const modalA = page.getByRole('dialog');
