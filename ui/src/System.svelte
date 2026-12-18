@@ -4,6 +4,8 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import NetworkBackend from './NetworkBackend.svelte';
   import Icon from './Icon.svelte';
+  import Banner from './Banner.svelte';
+  import { pickActiveBanner, type QueueEntry } from './bannerQueue';
   import Spinner from './Spinner.svelte';
   import HistoryList from './HistoryList.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -194,6 +196,17 @@
   // podman moved to another network backend), shown until dismissed.
   type HostNotice = { id: string; at: string; title: string; lines: string[] };
   let notices: HostNotice[] = [];
+  let selectedNoticeId: string | null = null;
+  $: hostNoticeQueue = notices.map((n): QueueEntry => ({
+    id: n.id,
+    title: n.title,
+    tone: 'info',
+    subtitle: isoDateTime(n.at),
+  }));
+  $: activeHostNotice = pickActiveBanner(notices, selectedNoticeId);
+  $: if (selectedNoticeId && !notices.some((n) => n.id === selectedNoticeId)) {
+    selectedNoticeId = null;
+  }
   async function loadNotices() {
     try {
       const r = await fetch('/api/host-notices');
@@ -272,26 +285,42 @@
   </div>
 
   <div class="flex-1 overflow-y-auto">
-    {#each notices as n (n.id)}
-      <div class="mb-4 rounded-lg border border-fjord-accent/40 bg-fjord-accent/10 p-4" data-testid="host-notice">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <p class="text-sm font-semibold text-fjord-fg">{n.title}</p>
-            <p class="text-xs text-fjord-fg-dim">{isoDateTime(n.at)}</p>
-          </div>
-          <button
-            on:click={() => dismissNotice(n.id)}
-            class="shrink-0 text-xs font-medium text-fjord-fg-secondary border border-fjord-border rounded-md px-2 py-1 hover:bg-fjord-border"
-            >Dismiss</button
-          >
-        </div>
-        <ul class="mt-2 list-disc pl-5 text-sm text-fjord-fg-secondary space-y-1">
-          {#each n.lines as line}
-            <li>{line}</li>
-          {/each}
-        </ul>
+    {#if activeHostNotice}
+      <div class="mb-4 max-w-3xl">
+        <Banner
+          tone="info"
+          icon="alert"
+          title={activeHostNotice.title}
+          meta={isoDateTime(activeHostNotice.at)}
+          queue={hostNoticeQueue}
+          activeId={activeHostNotice.id}
+          data-testid="host-notice"
+          on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+        >
+          <svelte:fragment slot="body">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-semibold text-fjord-fg">{activeHostNotice.title}</span>
+              <span class="text-xs text-fjord-fg-dim">{isoDateTime(activeHostNotice.at)}</span>
+            </div>
+            {#if activeHostNotice.lines?.length}
+              <ul class="mt-1.5 list-disc pl-5 text-xs text-fjord-fg-secondary space-y-1 max-w-prose">
+                {#each activeHostNotice.lines as line}
+                  <li>{line}</li>
+                {/each}
+              </ul>
+            {/if}
+          </svelte:fragment>
+          <svelte:fragment slot="actions">
+            <button
+              type="button"
+              on:click={() => dismissNotice(activeHostNotice.id)}
+              class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-secondary border border-fjord-border hover:bg-fjord-border/40 transition-colors"
+              >Dismiss</button
+            >
+          </svelte:fragment>
+        </Banner>
       </div>
-    {/each}
+    {/if}
     <div role="tablist" aria-label="System sections" class="flex gap-1 mb-5 border-b border-fjord-border max-w-3xl">
       <button
         type="button"

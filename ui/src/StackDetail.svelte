@@ -20,6 +20,8 @@
   import TrustMark from './TrustMark.svelte';
   import NamesPrompt from './NamesPrompt.svelte';
   import Icon from './Icon.svelte';
+  import Banner from './Banner.svelte';
+  import { pickActiveBanner, type QueueEntry } from './bannerQueue';
   import { fitMenu } from './fitMenu';
   import ServiceResources from './ServiceResources.svelte';
   import EngineMark from './EngineMark.svelte';
@@ -178,6 +180,87 @@
   let changeVersion: { name: string; image: string; suggest?: string; service?: string } | null = null;
 
   $: visibleNotices = activeNotices(stack?.state?.failure_notices);
+  let selectedNoticeId: string | null = null;
+  let lastNoticeStack = '';
+  $: if (stack?.name !== lastNoticeStack) {
+    lastNoticeStack = stack?.name || '';
+    selectedNoticeId = null;
+  }
+
+  $: showSaveConflict = !!stack && saveConflict === stack.name;
+  $: showNeedsApply =
+    !!stack &&
+    (needsApply[stack.name] || pendingApply) &&
+    !applyDismissed[stack.name] &&
+    execStatus[stack.name] !== 'running';
+  $: showAutoRollback = !!stack?.state?.auto_rollback && !busyNow;
+  $: showLastFailure =
+    !!stack?.state?.last_failure &&
+    !stack?.state?.auto_rollback &&
+    !visibleNotices.some(
+      (n) =>
+        n.kind === 'auto-update' ||
+        n.kind === 'auto-update-no-snapshot' ||
+        (n.kind === 'health-recovery' && stack?.state?.last_failure?.action === 'health'),
+    ) &&
+    !toldByNotice(stack.state.last_failure, stack.state?.failure_notices) &&
+    !failureDismissed[stack.name] &&
+    !busyNow;
+
+  function noticeQueueTitle(kind: NoticeKind): string {
+    if (kind === 'daily-restore-point') return 'Daily restore point failed';
+    if (kind === 'auto-update-no-snapshot') return 'Automatic update skipped';
+    if (kind === 'health-recovery') return 'Health check failed';
+    return 'Automatic update failed';
+  }
+
+  $: stackNoticeQueue = [
+    ...(showSaveConflict
+      ? [{ id: 'save-conflict', title: 'Not saved: compose changed on server', tone: 'danger' as const }]
+      : []),
+    ...(showNeedsApply
+      ? [
+          {
+            id: 'needs-apply',
+            title:
+              execStatus[stack?.name || ''] === 'error'
+                ? "Couldn't apply saved changes"
+                : 'Saved changes are not applied yet',
+            tone: (execStatus[stack?.name || ''] === 'error' ? 'danger' : 'warning') as 'danger' | 'warning',
+          },
+        ]
+      : []),
+    ...(showAutoRollback
+      ? [
+          {
+            id: 'auto-rollback',
+            title: `Automatic update${stack?.state?.auto_rollback?.to ? ` to ${stack.state.auto_rollback.to}` : ''} failed`,
+            tone: (stack?.state?.auto_rollback?.back ? 'warning' : 'danger') as 'warning' | 'danger',
+          },
+        ]
+      : []),
+    ...visibleNotices.map((n) => ({
+      id: `notice:${n.kind}`,
+      title: noticeQueueTitle(n.kind),
+      tone: 'danger' as const,
+      subtitle: n.message || '',
+    })),
+    ...(showLastFailure && stack?.state?.last_failure
+      ? [
+          {
+            id: 'last-failure',
+            title: failedLabel(stack.state.last_failure.action),
+            tone: 'danger' as const,
+            subtitle: stack.state.last_failure.message || '',
+          },
+        ]
+      : []),
+  ] as QueueEntry[];
+
+  $: activeStackNotice = pickActiveBanner(stackNoticeQueue, selectedNoticeId);
+  $: if (selectedNoticeId && !stackNoticeQueue.some((q) => q.id === selectedNoticeId)) {
+    selectedNoticeId = null;
+  }
   let dismissingNotice = '';
   async function dismissNotice(kind: NoticeKind) {
     if (!stack || dismissingNotice) return;
@@ -1171,9 +1254,14 @@
                         {changeSentence(c)}
                         {#if c.packages && n}
                           <button
+                            type="button"
+                            aria-expanded={!!changesOpen[k]}
                             on:click={() => (changesOpen = { ...changesOpen, [k]: !changesOpen[k] })}
-                            class="ml-1 text-fjord-accent hover:underline">{changesOpen[k] ? 'hide' : 'show'}</button
+                            class="ml-1.5 inline-flex items-center gap-0.5 text-fjord-accent hover:underline"
                           >
+                            <span>Changes</span>
+                            <Icon name={changesOpen[k] ? 'chevron-up' : 'chevron-down'} size={11} />
+                          </button>
                         {/if}
                         {#if changesOpen[k]}
                           <div class="mt-1 font-mono text-[11px] leading-5 max-h-48 overflow-y-auto">
@@ -1238,152 +1326,204 @@
     </div>
   {/if}
 
-  <!-- A save refused because fjord rewrote the compose after it was opened -->
-  {#if saveConflict === stack.name}
-    <div
-      class="flex items-center gap-3 mb-4 shrink-0 px-4 py-2.5 rounded-lg bg-fjord-danger/10 border border-fjord-danger/30 text-sm text-fjord-fg-body"
-    >
-      <span class="flex-1"
-        ><b>Not saved.</b> The compose changed on the server after you opened it — a rollback, version change or
-        unpin, or another tab. Reload to see it; copy your edits first, reloading replaces them.</span
-      >
-      <button
-        on:click={() => (saveConflict = '')}
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
-        >Dismiss</button
-      >
-      <button
-        on:click={() => onReloadStack(stack.name)}
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-danger text-white hover:bg-fjord-danger-hover transition-colors"
-        >Reload</button
-      >
-    </div>
-  {/if}
-
-  {#if stack.state?.auto_rollback && !busyNow}
-    {@const ar = stack.state.auto_rollback}
-    <div
-      data-auto-rollback
-      class="flex items-center gap-3 mb-4 shrink-0 px-4 py-2.5 rounded-lg text-sm text-fjord-fg-body border {ar.back
-        ? 'bg-fjord-warning/10 border-fjord-warning/25'
-        : 'bg-fjord-danger/10 border-fjord-danger/25'}"
-    >
-      <span class="flex-1 min-w-0">
-        {#if ar.back}
-          <b>The automatic update{ar.to ? ` to ${ar.to}` : ''} failed</b>: {ar.why}. {ar.from ? `${ar.from} is back` : 'It is back on what it ran before'},
-          and that update waits until a newer one comes out.
-        {:else}
-          <b>The automatic update{ar.to ? ` to ${ar.to}` : ''} failed</b>: {ar.why}. Going back failed too: {ar.backWhy}.
+  {#if updatePanel !== stack.name && activeStackNotice}
+    <div class="mb-4 shrink-0">
+      {#if activeStackNotice.id === 'save-conflict'}
+        <Banner
+          tone="danger"
+          icon="alert"
+          role="alert"
+          queue={stackNoticeQueue}
+          activeId={activeStackNotice.id}
+          on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+        >
+          <svelte:fragment slot="body">
+            <div class="font-semibold text-fjord-fg">Not saved.</div>
+            <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
+              The compose changed on the server after you opened it (a rollback, version change, unpin, or another tab).
+              Copy your edits first, then reload.
+            </div>
+          </svelte:fragment>
+          <svelte:fragment slot="actions">
+            <button
+              type="button"
+              on:click={() => onReloadStack(stack.name)}
+              class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-danger text-white hover:bg-fjord-danger-hover transition-colors"
+              >Reload</button
+            >
+            <button
+              type="button"
+              on:click={() => (saveConflict = '')}
+              class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
+              >Dismiss</button
+            >
+          </svelte:fragment>
+        </Banner>
+      {:else if activeStackNotice.id === 'needs-apply'}
+        <Banner
+          tone={execStatus[stack.name] === 'error' ? 'danger' : 'warning'}
+          icon="alert"
+          role={execStatus[stack.name] === 'error' ? 'alert' : 'status'}
+          queue={stackNoticeQueue}
+          activeId={activeStackNotice.id}
+          on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+        >
+          <svelte:fragment slot="body">
+            {#if execStatus[stack.name] === 'error' && execMessage[stack.name]}
+              <div class="font-semibold text-fjord-danger">Couldn't apply: {execMessage[stack.name]}</div>
+              <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
+                The running services still use the old configuration. Output below has the whole message.
+              </div>
+            {:else}
+              <div class="font-semibold text-fjord-fg">Saved changes are not applied yet.</div>
+              <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
+                The running services still use the old configuration. Apply the saved changes to recreate them.
+              </div>
+            {/if}
+          </svelte:fragment>
+          <svelte:fragment slot="actions">
+            <button
+              type="button"
+              on:click={() => onUp(stack.name)}
+              disabled={busyNow}
+              title={busyReason || undefined}
+              class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/40 hover:bg-fjord-warning/25 transition-colors disabled:opacity-40"
+              >{execStatus[stack.name] === 'error' ? 'Try again' : 'Apply Changes'}</button
+            >
+            <button
+              type="button"
+              on:click={() => { needsApply[stack.name] = false; applyDismissed[stack.name] = true; }}
+              title="Keep the running services as they are; the saved changes apply the next time the stack starts"
+              class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
+              >Not now</button
+            >
+          </svelte:fragment>
+        </Banner>
+      {:else if activeStackNotice.id === 'auto-rollback' && stack.state?.auto_rollback}
+        {@const ar = stack.state.auto_rollback}
+        <Banner
+          tone={ar.back ? 'warning' : 'danger'}
+          icon="alert"
+          role="alert"
+          data-auto-rollback
+          queue={stackNoticeQueue}
+          activeId={activeStackNotice.id}
+          on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+        >
+          <svelte:fragment slot="body">
+            <div class="font-semibold text-fjord-fg">
+              The automatic update{ar.to ? ` to ${ar.to}` : ''} failed: {ar.why}.
+            </div>
+            <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
+              {#if ar.back}
+                {ar.from ? `${ar.from} is back` : 'It is back on what it ran before'}, and that update waits until a newer one comes out.
+              {:else}
+                Going back failed too: {ar.backWhy}.
+              {/if}
+            </div>
+          </svelte:fragment>
+          <svelte:fragment slot="actions">
+            <button
+              type="button"
+              on:click={() => answerAutoRollback('retry')}
+              class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-accent text-white hover:bg-fjord-accent-hover transition-colors"
+              >Try again</button
+            >
+            <button
+              type="button"
+              on:click={() => answerAutoRollback('keep')}
+              class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
+              >{ar.back ? (ar.from ? `Keep ${ar.from}` : 'Keep it') : 'Dismiss'}</button
+            >
+          </svelte:fragment>
+        </Banner>
+      {:else if activeStackNotice.id.startsWith('notice:')}
+        {@const notice = visibleNotices.find((n) => `notice:${n.kind}` === activeStackNotice.id)}
+        {#if notice}
+          <Banner
+            tone="danger"
+            icon="alert"
+            role="alert"
+            data-failure-notice={notice.kind}
+            queue={stackNoticeQueue}
+            activeId={activeStackNotice.id}
+            on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+          >
+            <svelte:fragment slot="body">
+              <div class="font-semibold text-fjord-fg">
+                {#if notice.kind === 'daily-restore-point'}
+                  {#if notice.count > 1}
+                    Daily restore point failed {notice.count} nights in a row, since {isoDate(notice.firstAt)}
+                  {:else}
+                    Daily restore point failed on {isoDate(notice.firstAt)}
+                  {/if}
+                {:else if notice.kind === 'auto-update-no-snapshot'}
+                  {#if notice.count > 1}
+                    Automatic update skipped {notice.count} times in a row (could not take a restore point), since {isoDate(notice.firstAt)}
+                  {:else}
+                    Automatic update skipped on {isoDate(notice.firstAt)}: could not take a restore point
+                  {/if}
+                {:else if notice.kind === 'health-recovery'}
+                  {#if notice.count > 1}
+                    Health check failed {notice.count} times in a row, since {isoDateTime(notice.firstAt)}
+                  {:else}
+                    Health check failed at {isoDateTime(notice.firstAt)}
+                  {/if}
+                {:else}
+                  {#if notice.count > 1}
+                    Automatic update failed {notice.count} times in a row, since {isoDate(notice.firstAt)}
+                  {:else}
+                    Automatic update failed on {isoDate(notice.firstAt)}
+                  {/if}
+                {/if}
+              </div>
+              {#if notice.message}
+                <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose break-words">{notice.message}</div>
+              {/if}
+            </svelte:fragment>
+            <svelte:fragment slot="actions">
+              <button
+                type="button"
+                disabled={dismissingNotice === notice.kind}
+                on:click={() => dismissNotice(notice.kind)}
+                title="Hide this while the same failure continues"
+                class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors disabled:opacity-40"
+                >Dismiss</button
+              >
+            </svelte:fragment>
+          </Banner>
         {/if}
-      </span>
-      <button
-        on:click={() => answerAutoRollback('retry')}
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-accent text-white hover:bg-fjord-accent-hover transition-colors"
-        >Try again</button
-      >
-      <button
-        on:click={() => answerAutoRollback('keep')}
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
-        >{ar.back ? (ar.from ? `Keep ${ar.from}` : 'Keep it') : 'Dismiss'}</button
-      >
+      {:else if activeStackNotice.id === 'last-failure' && stack.state?.last_failure}
+        {@const f = stack.state.last_failure}
+        <Banner
+          tone="danger"
+          icon="alert"
+          role="alert"
+          queue={stackNoticeQueue}
+          activeId={activeStackNotice.id}
+          on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+        >
+          <svelte:fragment slot="body">
+            <div class="font-semibold text-fjord-fg">{failedLabel(f.action)} at {failedWhen(f.at)}</div>
+            {#if f.message}
+              <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose break-words">{f.message}</div>
+            {/if}
+          </svelte:fragment>
+          <svelte:fragment slot="actions">
+            <button
+              type="button"
+              on:click={() => onDismissFailure(stack.name)}
+              title="Hide this until it happens again"
+              class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
+              >Dismiss</button
+            >
+          </svelte:fragment>
+        </Banner>
+      {/if}
     </div>
+  {:else if updatePanel !== stack.name}
+    <NamesPrompt {stack} {stacks} />
   {/if}
-
-  {#each visibleNotices as notice (notice.kind)}
-    <div
-      data-failure-notice={notice.kind}
-      class="flex items-start gap-3 mb-4 shrink-0 px-4 py-2.5 rounded-lg bg-fjord-danger/10 border border-fjord-danger/25 text-sm text-fjord-fg-body"
-    >
-      <div class="flex-1 min-w-0">
-        <div class="font-medium text-fjord-fg">
-          {#if notice.kind === 'daily-restore-point'}
-            {#if notice.count > 1}
-              Daily restore point failed {notice.count} nights in a row, since {isoDate(notice.firstAt)}
-            {:else}
-              Daily restore point failed on {isoDate(notice.firstAt)}
-            {/if}
-          {:else if notice.kind === 'auto-update-no-snapshot'}
-            {#if notice.count > 1}
-              Automatic update skipped {notice.count} times in a row (could not take a restore point), since {isoDate(notice.firstAt)}
-            {:else}
-              Automatic update skipped on {isoDate(notice.firstAt)}: could not take a restore point
-            {/if}
-          {:else if notice.kind === 'health-recovery'}
-            {#if notice.count > 1}
-              Health check failed {notice.count} times in a row, since {isoDateTime(notice.firstAt)}
-            {:else}
-              Health check failed at {isoDateTime(notice.firstAt)}
-            {/if}
-          {:else}
-            {#if notice.count > 1}
-              Automatic update failed {notice.count} times in a row, since {isoDate(notice.firstAt)}
-            {:else}
-              Automatic update failed on {isoDate(notice.firstAt)}
-            {/if}
-          {/if}
-        </div>
-        {#if notice.message}
-          <div class="text-xs text-fjord-fg-muted mt-0.5 break-words">{notice.message}</div>
-        {/if}
-      </div>
-      <button
-        type="button"
-        disabled={dismissingNotice === notice.kind}
-        on:click={() => dismissNotice(notice.kind)}
-        title="Hide this while the same failure continues"
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors disabled:opacity-40"
-        >Dismiss</button
-      >
-    </div>
-  {/each}
-
-  {#if stack.state?.last_failure && !stack.state?.auto_rollback && !visibleNotices.some((n) => n.kind === 'auto-update' || n.kind === 'auto-update-no-snapshot' || (n.kind === 'health-recovery' && stack.state?.last_failure?.action === 'health')) && !toldByNotice(stack.state.last_failure, stack.state?.failure_notices) && !failureDismissed[stack.name] && !busyNow}
-    {@const f = stack.state.last_failure}
-    <div class="flex items-center gap-3 mb-4 shrink-0 px-4 py-2.5 rounded-lg bg-fjord-danger/10 border border-fjord-danger/25 text-sm text-fjord-fg-body">
-      <span class="flex-1 min-w-0"
-        ><b>{failedLabel(f.action)}</b> at {failedWhen(f.at)} — {f.message}</span
-      >
-      <button
-        on:click={() => onDismissFailure(stack.name)}
-        title="Hide this until it happens again"
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
-        >Dismiss</button
-      >
-    </div>
-  {/if}
-
-  <!-- HIG banner: persistent saved-but-unapplied state, with its action.
-       Hidden while an action runs: that action applies the config, and a
-       greyed-out Apply next to "Updating…" only read as broken. -->
-  {#if (needsApply[stack.name] || pendingApply) && !applyDismissed[stack.name] && execStatus[stack.name] !== 'running'}
-    <div
-      class="flex items-center gap-3 mb-4 shrink-0 px-4 py-2.5 rounded-lg bg-fjord-warning/10 border border-fjord-warning/25 text-sm text-fjord-fg-body"
-    >
-      <span class="flex-1">
-        {#if execStatus[stack.name] === 'error' && execMessage[stack.name]}
-          <span class="text-fjord-danger font-medium">Couldn't apply:</span> {execMessage[stack.name]}
-          <span class="block text-xs text-fjord-fg-dim mt-0.5">The running services still use the old configuration. The Output below has the whole message.</span>
-        {:else}
-          The running services still use the old configuration — apply the saved changes to recreate them.
-        {/if}
-      </span>
-      <button
-        on:click={() => { needsApply[stack.name] = false; applyDismissed[stack.name] = true; }}
-        title="Keep the running services as they are; the saved changes apply the next time the stack starts"
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
-        >Not now</button
-      >
-      <button
-        on:click={() => onUp(stack.name)}
-        disabled={busyNow}
-        title={busyReason || undefined}
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/40 hover:bg-fjord-warning/25 transition-colors disabled:opacity-40"
-        >{execStatus[stack.name] === 'error' ? 'Try again' : 'Apply Changes'}</button
-      >
-    </div>
-  {/if}
-
-  <NamesPrompt {stack} {stacks} />
 
   <!-- Editor + tabs -->
   <div class="flex-1 flex flex-col overflow-hidden min-h-0">

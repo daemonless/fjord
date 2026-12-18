@@ -11,10 +11,8 @@
   import { checkSession, SIGNED_IN } from './auth';
   import SetupWizard from './SetupWizard.svelte';
   import Dashboard from './Dashboard.svelte';
-  import ConditionsBanner from './ConditionsBanner.svelte';
-  import JobsBanner from './JobsBanner.svelte';
+  import GlobalBanner from './GlobalBanner.svelte';
   import { applyJobsEvent, loadJobs } from './jobs';
-  import AutoUpdateOffer from './AutoUpdateOffer.svelte';
   import { type Condition } from './conditions';
   import Spinner from './Spinner.svelte';
   import { loadNames } from './names';
@@ -1530,9 +1528,20 @@
       class="absolute top-4 right-4 z-30 w-8 h-8 flex items-center justify-center rounded-lg text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors"
       ><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button
     >
-    <ConditionsBanner {conditions} on:changed={loadConditions} />
-    <JobsBanner stackNames={stacks.map((s) => s.name)} onOpenStack={openJobStack} />
-    {#if !selectedStack && currentView === 'stacks'}<AutoUpdateOffer />{/if}
+    <GlobalBanner
+      {conditions}
+      {currentView}
+      {systemTab}
+      selectedStack={selectedStack ? selectedStack.name : null}
+      stackNames={stacks.map((s) => s.name)}
+      onOpenStack={openJobStack}
+      onOpenHistory={() => {
+        selectStack(null);
+        currentView = 'system';
+        systemTab = 'history';
+      }}
+      on:changed={loadConditions}
+    />
     {#if selectedStack}
       <StackDetail
         bind:this={stackDetail}

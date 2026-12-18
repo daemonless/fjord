@@ -3,6 +3,8 @@
   import { statusKey } from './staleNote';
   import { onMount, createEventDispatcher } from 'svelte';
   import Icon from './Icon.svelte';
+  import Banner from './Banner.svelte';
+  import AutoUpdateOffer from './AutoUpdateOffer.svelte';
   import EngineMark from './EngineMark.svelte';
   import EmptyState from './EmptyState.svelte';
   import Spinner from './Spinner.svelte';
@@ -40,6 +42,7 @@
   export let fleetRefreshing = false;
   export let updatingAll = false;
   export let updateAllOpen = false;
+  let autoUpdateOfferVisible = false;
 
   const dispatch = createEventDispatcher();
   // One line that says whether anything needs you: the first stack meant to
@@ -295,19 +298,32 @@
         on:secondary={() => dispatch('adopt')}
       />
     {:else}
-      {#if unseen.length}
-        <div class="flex items-center gap-3 mb-3 px-4 py-2.5 rounded-xl border border-fjord-border bg-fjord-card text-sm text-fjord-fg-secondary">
-          <Icon name="download" size={14} />
-          <span class="flex-1 min-w-0"
-            >{#if adoptable.length === 1}1 container on this host isn't run by fjord yet.{:else}{adoptable.length} containers on this host aren't run by fjord yet.{/if}</span
+      <AutoUpdateOffer bind:visible={autoUpdateOfferVisible} />
+      {#if unseen.length && !autoUpdateOfferVisible}
+        <div class="mb-3">
+          <Banner
+            tone="neutral"
+            icon="download"
+            title={adoptable.length === 1
+              ? "1 container on this host isn't run by fjord yet."
+              : `${adoptable.length} containers on this host aren't run by fjord yet.`}
           >
-          <button on:click={() => dispatch('adopt')} class="text-fjord-accent hover:underline font-medium shrink-0">Adopt…</button>
-          <button
-            on:click={hideAdoptable}
-            title="Hide until another one turns up"
-            aria-label="Hide"
-            class="p-1 rounded text-fjord-fg-dim hover:text-fjord-fg hover:bg-fjord-border shrink-0"><Icon name="close" size={12} /></button
-          >
+            <svelte:fragment slot="actions">
+              <button
+                type="button"
+                on:click={() => dispatch('adopt')}
+                class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white transition-colors"
+                >Adopt</button
+              >
+              <button
+                type="button"
+                on:click={hideAdoptable}
+                title="Hide until another container turns up"
+                class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
+                >Not now</button
+              >
+            </svelte:fragment>
+          </Banner>
         </div>
       {/if}
       {#if updateAllOpen && massRows.length > 0}
@@ -365,9 +381,14 @@
                           <span title="{shortDigest(s.running) || 'local'} → {shortDigest(s.latest)}">{changeSentence(c)}</span>
                           {#if c.packages && n}
                             <button
+                              type="button"
+                              aria-expanded={!!changesOpen[k]}
                               on:click={() => (changesOpen = { ...changesOpen, [k]: !changesOpen[k] })}
-                              class="ml-1 text-fjord-accent hover:underline">{changesOpen[k] ? 'hide' : 'show'}</button
+                              class="ml-1.5 inline-flex items-center gap-0.5 text-fjord-accent hover:underline"
                             >
+                              <span>Changes</span>
+                              <Icon name={changesOpen[k] ? 'chevron-up' : 'chevron-down'} size={11} />
+                            </button>
                           {/if}
                           {#if changesOpen[k]}
                             <div class="mt-1 font-mono text-[11px] leading-5 max-h-48 overflow-y-auto">

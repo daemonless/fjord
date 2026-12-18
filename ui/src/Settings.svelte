@@ -1849,7 +1849,10 @@
                   {/if}
                 </div>
                 {#if au?.last?.results?.length}
-                  <span class="text-xs text-fjord-fg-muted shrink-0">{auLastRunOpen ? 'Hide' : 'Details'}</span>
+                  <span class="inline-flex items-center gap-1 text-xs text-fjord-fg-muted shrink-0">
+                    <span>Details</span>
+                    <Icon name={auLastRunOpen ? 'chevron-up' : 'chevron-down'} size={12} />
+                  </span>
                 {/if}
               </button>
               {#if auLastRunOpen && au?.last?.results?.length}
