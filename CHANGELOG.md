@@ -3,12 +3,30 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
-## 0.5.1 — 2026-12-14
+## 0.5.1 — 2026-12-18
 
-Interactive `fjord install` TUI and 0.5.0 CLI parity, published ports
-overview, install wizard setup notes, faster ZFS and AppJail status
-queries, catalog directory support, and FreeBSD/Linux networking fixes.
+Interactive `fjord install` TUI and 0.5.0 CLI parity, unified banners,
+in-place adoption of existing ZFS datasets, native FreeBSD netavark
+`dhcp-proxy` and bridge VLANs, published ports overview, install wizard
+setup notes, faster ZFS and AppJail status queries, and catalog
+directory support.
 
+- **Unified global and inline banners.** Replaced stacked job,
+  condition, and notice banners with a single prioritized global banner
+  slot and consistent inline banner behavior across **Dashboard**,
+  **System**, **Settings**, and stack pages. (#435)
+- **Adopt existing ZFS datasets in place.** When an adopted stack's app
+  data folder is already mounted from its own ZFS dataset, fjord now
+  detects it and offers **Use dataset** to tag it and save an initial
+  restore point without stopping the app or copying data. Same-location
+  migrations also check for colliding unmounted datasets before moving
+  data. (#434)
+- **Native FreeBSD netavark `dhcp-proxy` and bridge VLANs.** Podman
+  networking on FreeBSD now supports native netavark `dhcp-proxy` and
+  bridge VLANs. (#431)
+- **AppJail OCI shells and Settings tab bar fix.** Switched OCI jail
+  shells to `appjail oci exec` (#432) and prevented a vertical scrollbar
+  on the **Settings** tab bar (#429).
 - **Interactive `fjord install` TUI and CLI parity.** Running
   `fjord install <app>` on a terminal now opens a three-level
   configurator matching the web wizard, while `--plan [--json]` and
