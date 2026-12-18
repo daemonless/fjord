@@ -35,6 +35,7 @@ type migratePreview struct {
 	TargetDir         string `json:"targetDir,omitempty"`
 	TargetDataset     string `json:"targetDataset,omitempty"`
 	CrossLocation     bool   `json:"crossLocation,omitempty"`
+	ExistingDataset   bool   `json:"existingDataset,omitempty"`
 	SizeBytes         int64  `json:"sizeBytes"`
 	NeededBytes       int64  `json:"neededBytes"`
 	FreeBytes         int64  `json:"freeBytes"`
@@ -53,22 +54,24 @@ type storageLocationInfo struct {
 }
 
 type storageStackInfo struct {
-	Name          string `json:"name"`
-	DisplayName   string `json:"displayName"`
-	Dataset       string `json:"dataset,omitempty"`
-	PlainFolder   string `json:"plainFolder,omitempty"`
-	Eligible      bool   `json:"eligible"`
-	Reason        string `json:"reason,omitempty"`
-	TargetDir     string `json:"targetDir,omitempty"`
-	TargetDataset string `json:"targetDataset,omitempty"`
-	CrossLocation bool   `json:"crossLocation,omitempty"`
-	SizeBytes     int64  `json:"sizeBytes"`
+	Name            string `json:"name"`
+	DisplayName     string `json:"displayName"`
+	Dataset         string `json:"dataset,omitempty"`
+	PlainFolder     string `json:"plainFolder,omitempty"`
+	Eligible        bool   `json:"eligible"`
+	Reason          string `json:"reason,omitempty"`
+	TargetDir       string `json:"targetDir,omitempty"`
+	TargetDataset   string `json:"targetDataset,omitempty"`
+	CrossLocation   bool   `json:"crossLocation,omitempty"`
+	ExistingDataset bool   `json:"existingDataset,omitempty"`
+	SizeBytes       int64  `json:"sizeBytes"`
 }
 
 type migrateResult struct {
 	Dataset   string `json:"dataset"`
 	TargetDir string `json:"targetDir"`
 	BackupDir string `json:"backupDir,omitempty"`
+	Adopted   bool   `json:"adopted,omitempty"`
 }
 
 type migrateAllStatus struct {
@@ -337,11 +340,29 @@ func (s *server) planMigrateDataset(ctx context.Context, st *stack.Stack) migrat
 	p.SourceDir = srcDir
 	loc := filepath.Dir(srcDir)
 
-	parentDS, ok := dataset.At(ctx, loc)
-	if ok && loc != "/" && !dataset.IsBootEnv(parentDS) {
+	if existingDS, isDS := dataset.At(ctx, srcDir); isDS {
 		p.TargetLocation = loc
 		p.TargetDir = srcDir
-		p.TargetDataset = parentDS + "/" + st.Name
+		p.TargetDataset = existingDS
+		p.ExistingDataset = true
+		if err := dataset.CanAdopt(ctx, existingDS, st.Name); err != nil {
+			p.Reason = err.Error()
+			return p
+		}
+		p.Eligible = true
+		return p
+	}
+
+	parentDS, ok := dataset.At(ctx, loc)
+	if ok && loc != "/" && !dataset.IsBootEnv(parentDS) {
+		targetDS := parentDS + "/" + st.Name
+		if dataset.Exists(ctx, targetDS) {
+			p.Reason = targetDS + " already exists but is not mounted at " + srcDir + "; mount or rename it first"
+			return p
+		}
+		p.TargetLocation = loc
+		p.TargetDir = srcDir
+		p.TargetDataset = targetDS
 	} else {
 		candLoc, candDS, hasCand := s.firstDatasetLocation(ctx)
 		if !hasCand {
@@ -594,7 +615,13 @@ func (s *server) stackMigrateDataset(w http.ResponseWriter, r *http.Request, nam
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Minute)
 	defer cancel()
 
-	jobID := s.jobs.start("migrate-dataset", "Moving "+name+" to ZFS dataset", false, "Stopping", []bgJobItem{
+	jobTitle := "Moving " + name + " to ZFS dataset"
+	startPhase := "Stopping"
+	if plan.ExistingDataset {
+		jobTitle = "Using dataset for " + name
+		startPhase = "Using dataset"
+	}
+	jobID := s.jobs.start("migrate-dataset", jobTitle, false, startPhase, []bgJobItem{
 		{Name: name, Status: "running"},
 	})
 	res, status, err := s.migrateStackToDataset(ctx, name, keepOld, triggerOf(r), func(phase string, bytesDone, bytesTotal int64) {
@@ -602,19 +629,65 @@ func (s *server) stackMigrateDataset(w http.ResponseWriter, r *http.Request, nam
 	})
 	if err != nil {
 		s.jobs.recordItem(jobID, name, "failed", history.FirstLine(err.Error()))
-		s.jobs.finish(jobID, "failed", fmt.Sprintf("Moving %s failed: %s", name, history.FirstLine(err.Error())))
+		failVerb := "Moving"
+		if plan.ExistingDataset {
+			failVerb = "Using dataset for"
+		}
+		s.jobs.finish(jobID, "failed", fmt.Sprintf("%s %s failed: %s", failVerb, name, history.FirstLine(err.Error())))
 		http.Error(w, err.Error(), status)
 		return
 	}
 	s.jobs.recordItem(jobID, name, "done", res.Dataset)
-	s.jobs.finish(jobID, "done", fmt.Sprintf("Moved %s to %s", name, res.Dataset))
+	if res.Adopted {
+		s.jobs.finish(jobID, "done", fmt.Sprintf("Using %s for %s", res.Dataset, name))
+	} else {
+		s.jobs.finish(jobID, "done", fmt.Sprintf("Moved %s to %s", name, res.Dataset))
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"ok":        true,
 		"dataset":   res.Dataset,
 		"targetDir": res.TargetDir,
 		"backupDir": res.BackupDir,
+		"adopted":   res.Adopted,
 	})
+}
+
+// adoptExistingDataset tags an existing ZFS dataset already mounted at the
+// stack's app-data folder with fjord:stack=<name>, takes an initial restore
+// point, and records it in state.json without stopping the stack or copying data.
+func (s *server) adoptExistingDataset(ctx context.Context, st *stack.Stack, plan migratePreview, trigger string, report func(phase string, bytesDone, bytesTotal int64)) (migrateResult, int, error) {
+	name := st.Name
+	ds := plan.TargetDataset
+	report("Using dataset", 0, 0)
+	if err := dataset.Adopt(ctx, ds, name); err != nil {
+		n := newNote(history.Snapshot, trigger)
+		s.writeHistory(name, n, true, "Use dataset failed: "+history.FirstLine(err.Error()))
+		return migrateResult{}, http.StatusConflict, err
+	}
+
+	_, imagesJSON := currentStackVersionImage(ctx, s, st)
+	report("Saving restore point", 0, 0)
+	_, _ = dataset.SnapshotManual(ctx, ds, name, "Using existing dataset", time.Now().UTC(), imagesJSON)
+
+	rpDef, _, _ := restorePointSettingsOf(loadSettings(s.fjordRoot))
+	_ = s.manager.UpdateState(name, func(state *stack.State) *stack.State {
+		if state != nil {
+			state.Dataset = ds
+			if state.RestorePointPolicy == "" {
+				state.RestorePointPolicy = rpDef
+			}
+			state.PendingDatasetOp = nil
+		}
+		return state
+	})
+
+	n := newNote(history.Snapshot, trigger)
+	n.detail = "Using existing dataset " + ds
+	s.writeHistory(name, n, false, "")
+	s.fleet.forget(name)
+
+	return migrateResult{Dataset: ds, TargetDir: plan.TargetDir, Adopted: true}, http.StatusOK, nil
 }
 
 // migrateStackToDataset moves one plain-folder stack onto its own ZFS dataset,
@@ -641,6 +714,10 @@ func (s *server) migrateStackToDataset(ctx context.Context, name string, keepOld
 	plan := s.planMigrateDataset(ctx, st)
 	if !plan.Eligible {
 		return migrateResult{}, http.StatusConflict, fmt.Errorf("%s", plan.Reason)
+	}
+
+	if plan.ExistingDataset {
+		return s.adoptExistingDataset(ctx, st, plan, trigger, report)
 	}
 
 	parentDS, ok := dataset.At(ctx, plan.TargetLocation)
@@ -905,8 +982,9 @@ func (s *server) handleMigrateAll(w http.ResponseWriter, r *http.Request) {
 		scanCtx = dataset.WithInventory(scanCtx)
 		stacks, err := s.manager.List()
 		type candidate struct {
-			name string
-			size int64
+			name     string
+			size     int64
+			existing bool
 		}
 		var cands []candidate
 		if err == nil {
@@ -917,7 +995,7 @@ func (s *server) handleMigrateAll(w http.ResponseWriter, r *http.Request) {
 				}
 				plan := s.planMigrateDataset(scanCtx, full)
 				if plan.Eligible {
-					cands = append(cands, candidate{name: full.Name, size: plan.SizeBytes})
+					cands = append(cands, candidate{name: full.Name, size: plan.SizeBytes, existing: plan.ExistingDataset})
 				}
 			}
 		}
@@ -936,14 +1014,16 @@ func (s *server) handleMigrateAll(w http.ResponseWriter, r *http.Request) {
 		items := make([]bgJobItem, len(cands))
 		for i, c := range cands {
 			detail := ""
-			if c.size > 0 {
+			if c.existing {
+				detail = "existing dataset"
+			} else if c.size > 0 {
 				detail = formatBytes(c.size)
 			}
 			items[i] = bgJobItem{Name: c.name, Status: "queued", Detail: detail}
 		}
 		s.jobs.setItems(jobID, items)
 
-		moved, failed := 0, 0
+		doneCount, failed := 0, 0
 		stoppedEarly := false
 		for i, c := range cands {
 			if s.jobs.isStopping(jobID) || !s.migrateAll.setCurrent(c.name) {
@@ -951,10 +1031,14 @@ func (s *server) handleMigrateAll(w http.ResponseWriter, r *http.Request) {
 				for _, rem := range cands[i:] {
 					s.jobs.recordItem(jobID, rem.name, "skipped", "Stopped")
 				}
-				log.Printf("migrate-all: stopped by request after %d of %d", moved+failed, len(cands))
+				log.Printf("migrate-all: stopped by request after %d of %d", doneCount+failed, len(cands))
 				break
 			}
-			s.jobs.setPhase(jobID, c.name, "Stopping", 0, c.size)
+			startPhase := "Stopping"
+			if c.existing {
+				startPhase = "Using dataset"
+			}
+			s.jobs.setPhase(jobID, c.name, startPhase, 0, c.size)
 			mctx, mcancel := context.WithTimeout(daemonCtx, 30*time.Minute)
 			res, _, merr := s.migrateStackToDataset(mctx, c.name, keepOld, trigger, func(phase string, bytesDone, bytesTotal int64) {
 				s.jobs.setPhase(jobID, c.name, phase, bytesDone, bytesTotal)
@@ -966,9 +1050,9 @@ func (s *server) handleMigrateAll(w http.ResponseWriter, r *http.Request) {
 				log.Printf("migrate-all %s: %v", c.name, merr)
 				s.jobs.recordItem(jobID, c.name, "failed", history.FirstLine(merr.Error()))
 			} else {
-				moved++
+				doneCount++
 				detail := res.Dataset
-				if c.size > 0 {
+				if !res.Adopted && c.size > 0 {
 					detail = formatBytes(c.size)
 				}
 				s.jobs.recordItem(jobID, c.name, "done", detail)
@@ -977,11 +1061,11 @@ func (s *server) handleMigrateAll(w http.ResponseWriter, r *http.Request) {
 
 		switch {
 		case stoppedEarly:
-			s.jobs.finish(jobID, "stopped", fmt.Sprintf("Stopped after moving %d of %d apps", moved, len(cands)))
+			s.jobs.finish(jobID, "stopped", fmt.Sprintf("Stopped after %d of %d apps", doneCount, len(cands)))
 		case failed > 0:
-			s.jobs.finish(jobID, "failed", fmt.Sprintf("Moved %d of %d apps; %d failed", moved, len(cands), failed))
+			s.jobs.finish(jobID, "failed", fmt.Sprintf("Completed %d of %d apps; %d failed", doneCount, len(cands), failed))
 		default:
-			s.jobs.finish(jobID, "done", fmt.Sprintf("Moved %d of %d apps to ZFS datasets", moved, len(cands)))
+			s.jobs.finish(jobID, "done", fmt.Sprintf("Set up ZFS datasets for %d of %d apps", doneCount, len(cands)))
 		}
 	}()
 
@@ -1194,6 +1278,7 @@ func (s *server) handleStorageDatasets(w http.ResponseWriter, r *http.Request) {
 					item.TargetDir = plan.TargetDir
 					item.TargetDataset = plan.TargetDataset
 					item.CrossLocation = plan.CrossLocation
+					item.ExistingDataset = plan.ExistingDataset
 					item.SizeBytes = plan.SizeBytes
 				}
 				resp.Stacks = append(resp.Stacks, item)

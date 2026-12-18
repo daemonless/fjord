@@ -3690,6 +3690,7 @@ msgstr "A newer version is published (v{0}) — set it in the compose editor"
 msgid "Checking it stays up — any action ends the check"
 msgstr "Checking it stays up — any action ends the check"
 
+#: src/Settings.svelte
 #: src/StackDetail.svelte
 #: src/System.svelte
 msgid "Working…"
@@ -6117,9 +6118,8 @@ msgstr "{0} ({1} free)"
 #~ msgid "Keep the old folder as a safety copy (uses ~{0} total until removed)"
 #~ msgstr "Keep the old folder as a safety copy (uses ~{0} total until removed)"
 
-#: src/HistoryList.svelte
-msgid "Moving..."
-msgstr "Moving..."
+#~ msgid "Moving..."
+#~ msgstr "Moving..."
 
 #. 0: stack
 #: src/HistoryList.svelte
@@ -6479,9 +6479,8 @@ msgstr "Saved automatically before each update."
 msgid "Set up ZFS"
 msgstr "Set up ZFS"
 
-#: src/RestorePointPolicy.svelte
-msgid "Off — uses a plain folder instead of its own ZFS dataset."
-msgstr "Off — uses a plain folder instead of its own ZFS dataset."
+#~ msgid "Off — uses a plain folder instead of its own ZFS dataset."
+#~ msgstr "Off — uses a plain folder instead of its own ZFS dataset."
 
 #: src/RestorePointPolicy.svelte
 #: src/Settings.svelte
@@ -6635,7 +6634,7 @@ msgstr "{0} of {1} {2} for restore points"
 msgid "Setup needed"
 msgstr "Setup needed"
 
-#. 0: plainCount; 1: plainCount === 1 ? 'folder' \\: 'folders'
+#. 0: unmanagedCount; 1: unmanagedCount === 1 ? 'folder' \\: 'folders'
 #: src/Settings.svelte
 msgid "{0} plain {1}"
 msgstr "{0} plain {1}"
@@ -6656,6 +6655,7 @@ msgstr "<0/> sits on the OS root dataset. fjord only snapshots dedicated app dat
 msgid "<0/> sits on the OS root dataset, so apps stored there cannot use restore points. New apps installed in <1/> get their own ZFS dataset automatically."
 msgstr "<0/> sits on the OS root dataset, so apps stored there cannot use restore points. New apps installed in <1/> get their own ZFS dataset automatically."
 
+#: src/HistoryList.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Moving…"
@@ -6988,6 +6988,8 @@ msgstr "Previous run"
 
 #. 0: fmtBytes(totalMoveBytes)
 #. 0: fmtBytes(totalNow)
+#. 0: fmtBytes(totalNow)
+#: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "({0} total)"
@@ -7598,3 +7600,175 @@ msgstr "Output"
 #: src/JobsBanner.svelte
 msgid "Logs"
 msgstr "Logs"
+
+#~ msgid "Now managing {0}. Restore points are now on."
+#~ msgstr "Now managing {0}. Restore points are now on."
+
+#~ msgid "Its data is already on its own ZFS dataset (<0/> at <1/>), but fjord is not managing it yet. Enable it to turn on restore points without stopping the app or copying data."
+#~ msgstr "Its data is already on its own ZFS dataset (<0/> at <1/>), but fjord is not managing it yet. Enable it to turn on restore points without stopping the app or copying data."
+
+#: src/HistoryList.svelte
+#: src/Settings.svelte
+msgid "Use dataset…"
+msgstr "Use dataset…"
+
+#: src/HistoryList.svelte
+msgid "Dataset"
+msgstr "Dataset"
+
+#: src/HistoryList.svelte
+msgid "Mountpoint"
+msgstr "Mountpoint"
+
+#. 0: stack
+#. 0: confirmMigrateStack.displayName || confirmMigrateStack.name
+#: src/HistoryList.svelte
+#: src/Settings.svelte
+msgid "Use existing dataset for {0}?"
+msgstr "Use existing dataset for {0}?"
+
+#~ msgid "Tags <0/> for <1/> and saves an initial restore point. No data is copied and <2/> stays running."
+#~ msgstr "Tags <0/> for <1/> and saves an initial restore point. No data is copied and <2/> stays running."
+
+#~ msgid "Enabling..."
+#~ msgstr "Enabling..."
+
+#: src/HistoryList.svelte
+#: src/RestorePointPolicy.svelte
+#: src/Settings.svelte
+msgid "Use dataset"
+msgstr "Use dataset"
+
+#~ msgid "Off: uses an existing ZFS dataset not yet managed by fjord."
+#~ msgstr "Off: uses an existing ZFS dataset not yet managed by fjord."
+
+#~ msgid "Now managing {0} for {1}"
+#~ msgstr "Now managing {0} for {1}"
+
+#. 0: eligibleStacks.length
+#: src/Settings.svelte
+msgid "{0} existing datasets ready to use"
+msgstr "{0} existing datasets ready to use"
+
+#~ msgid "Enabling…"
+#~ msgstr "Enabling…"
+
+#. 0: eligibleStacks.length
+#: src/Settings.svelte
+msgid "Use all ({0})…"
+msgstr "Use all ({0})…"
+
+#: src/Settings.svelte
+msgid "Existing dataset: <0/>"
+msgstr "Existing dataset: <0/>"
+
+#~ msgid "<0/> is already mounted from <1/>. fjord will tag it to enable restore points without stopping the app or copying data."
+#~ msgstr "<0/> is already mounted from <1/>. fjord will tag it to enable restore points without stopping the app or copying data."
+
+#. 0: adoptNow.length
+#: src/Settings.svelte
+msgid "Use existing datasets for all {0} apps?"
+msgstr "Use existing datasets for all {0} apps?"
+
+#~ msgid "Tags all {0} existing ZFS datasets for fjord so restore points work. No data is copied and apps stay running."
+#~ msgstr "Tags all {0} existing ZFS datasets for fjord so restore points work. No data is copied and apps stay running."
+
+#. 0: eligibleNow.length
+#: src/Settings.svelte
+msgid "Set up ZFS datasets for all {0} apps?"
+msgstr "Set up ZFS datasets for all {0} apps?"
+
+#~ msgid "Tags {0} existing datasets in place without downtime, and moves {1} plain-folder apps one at a time<0/>: stops each app, copies its data to its own dataset, and restarts it."
+#~ msgstr "Tags {0} existing datasets in place without downtime, and moves {1} plain-folder apps one at a time<0/>: stops each app, copies its data to its own dataset, and restarts it."
+
+#. 0: adoptNow.length
+#: src/Settings.svelte
+msgid "Use all ({0})"
+msgstr "Use all ({0})"
+
+#~ msgid "Existing ZFS datasets are ready to be managed by fjord."
+#~ msgstr "Existing ZFS datasets are ready to be managed by fjord."
+
+#. 0: existingDsCount; 1: existingDsCount === 1 ? 'dataset' \\: 'datasets'
+#: src/Settings.svelte
+msgid "{0} existing {1}"
+msgstr "{0} existing {1}"
+
+#. 0: unmanagedCount
+#: src/Settings.svelte
+msgid "{0} need setup"
+msgstr "{0} need setup"
+
+#. 0: ds
+#: src/HistoryList.svelte
+msgid "Using {0}. Restore points are now on."
+msgstr "Using {0}. Restore points are now on."
+
+#: src/HistoryList.svelte
+msgid "Its data is already on its own ZFS dataset (<0/> at <1/>), but fjord is not using it yet. Use it to turn on restore points without stopping the app or copying data."
+msgstr "Its data is already on its own ZFS dataset (<0/> at <1/>), but fjord is not using it yet. Use it to turn on restore points without stopping the app or copying data."
+
+#: src/HistoryList.svelte
+msgid "Uses <0/> for <1/> and saves an initial restore point. No data is copied and <2/> stays running."
+msgstr "Uses <0/> for <1/> and saves an initial restore point. No data is copied and <2/> stays running."
+
+#: src/HistoryList.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Using…"
+msgstr "Using…"
+
+#: src/RestorePointPolicy.svelte
+msgid "Off: uses an existing ZFS dataset not yet used by fjord."
+msgstr "Off: uses an existing ZFS dataset not yet used by fjord."
+
+#: src/RestorePointPolicy.svelte
+msgid "Off: uses a plain folder instead of its own ZFS dataset."
+msgstr "Off: uses a plain folder instead of its own ZFS dataset."
+
+#. 0: res.dataset || 'existing dataset'; 1: name
+#: src/Settings.svelte
+msgid "Using {0} for {1}"
+msgstr "Using {0} for {1}"
+
+#: src/Settings.svelte
+msgid "Existing ZFS datasets are ready to use with fjord."
+msgstr "Existing ZFS datasets are ready to use with fjord."
+
+#. 0: fmtBytes(totalMoveBytes)
+#: src/Settings.svelte
+msgid "({0} to move)"
+msgstr "({0} to move)"
+
+#. 0: eligibleStacks.length
+#: src/Settings.svelte
+msgid "{0} apps ready for ZFS datasets<0/>"
+msgstr "{0} apps ready for ZFS datasets<0/>"
+
+#. 0: eligibleStacks.length
+#: src/Settings.svelte
+msgid "Set up all ({0})…"
+msgstr "Set up all ({0})…"
+
+#: src/Settings.svelte
+msgid "Existing dataset"
+msgstr "Existing dataset"
+
+#: src/Settings.svelte
+msgid "<0/> is already mounted from <1/>. fjord will use it for restore points without stopping the app or copying data."
+msgstr "<0/> is already mounted from <1/>. fjord will use it for restore points without stopping the app or copying data."
+
+#. 0: adoptNow.length
+#: src/Settings.svelte
+msgid "Uses all {0} existing ZFS datasets for restore points. No data is copied and apps stay running."
+msgstr "Uses all {0} existing ZFS datasets for restore points. No data is copied and apps stay running."
+
+#. 0: adoptNow.length; 1: adoptNow.length === 1 ? 'dataset' \\: 'datasets'; 2: moveNow.length; 3: moveNow.length === 1 ? 'app' \\: 'apps'
+#: src/Settings.svelte
+msgid "Uses {0} existing {1} in place without downtime, and moves {2} plain-folder {3} one at a time<0/>: stops each app, copies its data to its own dataset, and restarts it. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page."
+msgstr "Uses {0} existing {1} in place without downtime, and moves {2} plain-folder {3} one at a time<0/>: stops each app, copies its data to its own dataset, and restarts it. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page."
+
+#. 0: eligibleNow.length
+#: src/Settings.svelte
+msgid "Set up all ({0})"
+msgstr "Set up all ({0})"

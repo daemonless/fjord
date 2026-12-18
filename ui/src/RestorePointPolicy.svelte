@@ -23,6 +23,7 @@
   let policy: 'off' | 'updates' | 'daily' = 'updates';
   let dailyTime = '02:00';
   let eligibleToMove = false;
+  let existingDataset = false;
   let saving = false;
 
   async function load(stackName: string) {
@@ -37,11 +38,13 @@
       else policy = 'updates';
       if (d.dailyTime) dailyTime = d.dailyTime;
       eligibleToMove = false;
+      existingDataset = false;
       if (hasZfs && !dataset) {
         const mr = await fetch(`/api/stacks/${encodeURIComponent(stackName)}/migrate-dataset`).catch(() => null);
         if (mr?.ok && loadedFor === stackName) {
           const md = await mr.json();
           eligibleToMove = !!md.eligible;
+          existingDataset = !!md.existingDataset;
         }
       }
     } catch {}
@@ -102,12 +105,18 @@
       </p>
     {:else}
       <div class="flex flex-wrap items-center gap-2">
-        <span class="text-xs text-fjord-fg-dim">Off — uses a plain folder instead of its own ZFS dataset.</span>
+        <span class="text-xs text-fjord-fg-dim">
+          {#if eligibleToMove && existingDataset}
+            Off: uses an existing ZFS dataset not yet used by fjord.
+          {:else}
+            Off: uses a plain folder instead of its own ZFS dataset.
+          {/if}
+        </span>
         {#if eligibleToMove}
           <a
             href="#/stacks/{encodeURIComponent(name)}/history"
             class="text-xs font-medium text-fjord-accent hover:underline"
-          >Move to dataset</a>
+          >{existingDataset ? 'Use dataset' : 'Move to dataset'}</a>
         {:else}
           <a
             href="#/settings/maintenance"

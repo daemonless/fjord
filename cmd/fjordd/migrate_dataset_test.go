@@ -419,3 +419,138 @@ func TestStackHasRewritablePathRejectsPartialCrossLocationMounts(t *testing.T) {
 		t.Fatalf("SourceDir marker was removed despite refused migration: %v", err)
 	}
 }
+
+func TestPlanAndAdoptExistingDataset(t *testing.T) {
+	tmp := t.TempDir()
+	appsLoc := filepath.Join(tmp, "apps")
+	appDir := filepath.Join(appsLoc, "radarr")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(appDir, "config.xml")
+	if err := os.WriteFile(marker, []byte("<Config/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	logFile := filepath.Join(tmp, "zfs.log")
+	binDir := t.TempDir()
+	zfsScript := strings.Join([]string{
+		"#!/bin/sh",
+		"printf '%s\\n' \"$*\" >> " + logFile,
+		"case \"$*\" in",
+		"  'list -H -d 0 -o name -t filesystem') printf 'zroot\\n' ;;",
+		"  'list -H -o name,mountpoint,canmount,mounted -t filesystem') printf 'zroot/ROOT/default\\t/\\ton\\tyes\\nzroot/apps\\t" + appsLoc + "\\ton\\tyes\\nzroot/apps/radarr\\t" + appDir + "\\ton\\tyes\\n' ;;",
+		"  'list -H -o name,fjord:stack,fjord:kept-kind -t filesystem') printf 'zroot/apps/radarr\\t-\\t-\\n' ;;",
+		"  'list -H -r -o name,fjord:stack,fjord:kept-kind -t filesystem,volume zroot/apps/radarr') printf 'zroot/apps/radarr\\t-\\t-\\n' ;;",
+		"  'set fjord:stack=radarr zroot/apps/radarr') exit 0 ;;",
+		"  'snapshot '*) exit 0 ;;",
+		"  'get -H -o name,value,source fjord:stack') printf 'zroot/apps/radarr\\t-\\t-\\n' ;;",
+		"  *) exit 1 ;;",
+		"esac",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(binDir, "zfs"), []byte(zfsScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	fjordRoot := t.TempDir()
+	if err := saveSettings(fjordRoot, savedSettings{AppData: []string{appsLoc}}); err != nil {
+		t.Fatal(err)
+	}
+	mgr := stack.NewManager(filepath.Join(fjordRoot, "stacks"))
+	if err := mgr.Save(&stack.Stack{
+		Name:    "radarr",
+		Compose: "services:\n  radarr:\n    image: ghcr.io/example/radarr:latest\n    volumes:\n      - " + appDir + ":/config\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("radarr", &stack.State{Engine: "podman", DesiredState: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := mgr.Get("radarr")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &server{manager: mgr, fjordRoot: fjordRoot}
+	plan := srv.planMigrateDataset(context.Background(), saved)
+	if !plan.Eligible || !plan.ExistingDataset {
+		t.Fatalf("expected Eligible+ExistingDataset, got %+v", plan)
+	}
+	if plan.TargetDataset != "zroot/apps/radarr" || plan.TargetDir != appDir || plan.CrossLocation {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+
+	res, status, err := srv.migrateStackToDataset(context.Background(), "radarr", true, "you", nil)
+	if err != nil || status != 200 {
+		t.Fatalf("migrateStackToDataset failed: status=%d err=%v", status, err)
+	}
+	if !res.Adopted || res.Dataset != "zroot/apps/radarr" || res.BackupDir != "" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+
+	after, err := mgr.Get("radarr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.State == nil || after.State.Dataset != "zroot/apps/radarr" {
+		t.Fatalf("state.Dataset not updated: %+v", after.State)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("data file missing after adopt: %v", err)
+	}
+	zfsLog, _ := os.ReadFile(logFile)
+	if !strings.Contains(string(zfsLog), "set fjord:stack=radarr zroot/apps/radarr") {
+		t.Fatalf("expected zfs set tag call, got:\n%s", string(zfsLog))
+	}
+	if strings.Contains(string(zfsLog), "create ") {
+		t.Fatalf("must not run zfs create when adopting existing dataset:\n%s", string(zfsLog))
+	}
+}
+
+func TestPlanMigrateRefusesSameLocationExistingUnmountedDataset(t *testing.T) {
+	tmp := t.TempDir()
+	appsLoc := filepath.Join(tmp, "apps")
+	appDir := filepath.Join(appsLoc, "sonarr")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	binDir := t.TempDir()
+	zfsScript := strings.Join([]string{
+		"#!/bin/sh",
+		"case \"$*\" in",
+		"  'list -H -d 0 -o name -t filesystem') printf 'zroot\\n' ;;",
+		"  'list -H -o name,mountpoint,canmount,mounted -t filesystem') printf 'zroot/ROOT/default\\t/\\ton\\tyes\\nzroot/apps\\t" + appsLoc + "\\ton\\tyes\\n' ;;",
+		"  'list -H -o name,fjord:stack,fjord:kept-kind -t filesystem') exit 0 ;;",
+		"  'list -H -o name -t filesystem zroot/apps/sonarr') printf 'zroot/apps/sonarr\\n' ;;",
+		"  *) exit 1 ;;",
+		"esac",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(binDir, "zfs"), []byte(zfsScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	fjordRoot := t.TempDir()
+	if err := saveSettings(fjordRoot, savedSettings{AppData: []string{appsLoc}}); err != nil {
+		t.Fatal(err)
+	}
+	mgr := stack.NewManager(filepath.Join(fjordRoot, "stacks"))
+	if err := mgr.Save(&stack.Stack{
+		Name:    "sonarr",
+		Compose: "services:\n  sonarr:\n    image: ghcr.io/example/sonarr:latest\n    volumes:\n      - " + appDir + ":/config\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := mgr.Get("sonarr")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &server{manager: mgr, fjordRoot: fjordRoot}
+	plan := srv.planMigrateDataset(context.Background(), saved)
+	if plan.Eligible || !strings.Contains(plan.Reason, "zroot/apps/sonarr already exists but is not mounted at") {
+		t.Fatalf("expected already exists refusal, got %+v", plan)
+	}
+}
