@@ -243,11 +243,8 @@ msgid "Nothing to adopt — every container on this host already belongs to a st
 msgstr "Nothing to adopt — every container on this host already belongs to a stack."
 
 #: src/Adopt.svelte
-#: src/Dashboard.svelte
-#: src/JobsBanner.svelte
 #: src/LoginButton.svelte
 #: src/Networks.svelte
-#: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Hide"
 msgstr "Hide"
@@ -633,7 +630,7 @@ msgstr "Failed — see Output"
 
 #: src/App.svelte
 #: src/App.svelte
-#: src/JobsBanner.svelte
+#: src/GlobalBanner.svelte
 #: src/StackDetail.svelte
 #: src/System.svelte
 msgid "Failed"
@@ -757,7 +754,7 @@ msgstr "Search stacks…"
 #~ msgstr "New Stack"
 
 #: src/Dashboard.svelte
-#: src/JobsBanner.svelte
+#: src/GlobalBanner.svelte
 #: src/Networks.svelte
 #: src/Sidebar.svelte
 msgid "Running"
@@ -962,8 +959,6 @@ msgid "<0>Switch to {0}?</0> It replaces this {0} with {1} — your edits are lo
 msgstr "<0>Switch to {0}?</0> It replaces this {0} with {1} — your edits are lost."
 
 #. 0: stack.engine ?? defaultEngine
-#. 0: ar.from
-#: src/StackDetail.svelte
 #: src/StackDetail.svelte
 msgid "Keep {0}"
 msgstr "Keep {0}"
@@ -1163,48 +1158,33 @@ msgstr "Update {0} service{1}"
 msgid "Update"
 msgstr "Update"
 
-#: src/StackDetail.svelte
-msgid "<0>Not saved.</0> The compose changed on the server after you opened it — a rollback, version change or unpin, or another tab. Reload to see it; copy your edits first, reloading replaces them."
-msgstr "<0>Not saved.</0> The compose changed on the server after you opened it — a rollback, version change or unpin, or another tab. Reload to see it; copy your edits first, reloading replaces them."
+#~ msgid "<0>Not saved.</0> The compose changed on the server after you opened it — a rollback, version change or unpin, or another tab. Reload to see it; copy your edits first, reloading replaces them."
+#~ msgstr "<0>Not saved.</0> The compose changed on the server after you opened it — a rollback, version change or unpin, or another tab. Reload to see it; copy your edits first, reloading replaces them."
 
-#: src/JobsBanner.svelte
-#: src/StackDetail.svelte
-#: src/StackDetail.svelte
-#: src/StackDetail.svelte
-#: src/StackDetail.svelte
-#: src/System.svelte
 #: src/Toasts.svelte
 msgid "Dismiss"
 msgstr "Dismiss"
 
-#: src/StackDetail.svelte
-msgid "Reload"
-msgstr "Reload"
+#~ msgid "Reload"
+#~ msgstr "Reload"
 
-#: src/StackDetail.svelte
-msgid "Hide this until it happens again"
-msgstr "Hide this until it happens again"
+#~ msgid "Hide this until it happens again"
+#~ msgstr "Hide this until it happens again"
 
-#. 0: failedWhen(f.at); 1: f.message
-#: src/StackDetail.svelte
-msgid "<0/> at {0} — {1}"
-msgstr "<0/> at {0} — {1}"
+#~ msgid "<0/> at {0} — {1}"
+#~ msgstr "<0/> at {0} — {1}"
 
-#: src/StackDetail.svelte
-msgid "Keep the running services as they are; the saved changes apply the next time the stack starts"
-msgstr "Keep the running services as they are; the saved changes apply the next time the stack starts"
+#~ msgid "Keep the running services as they are; the saved changes apply the next time the stack starts"
+#~ msgstr "Keep the running services as they are; the saved changes apply the next time the stack starts"
 
-#: src/StackDetail.svelte
-msgid "The running services still use the old configuration — apply the saved changes to recreate them."
-msgstr "The running services still use the old configuration — apply the saved changes to recreate them."
+#~ msgid "The running services still use the old configuration — apply the saved changes to recreate them."
+#~ msgstr "The running services still use the old configuration — apply the saved changes to recreate them."
 
-#: src/StackDetail.svelte
-msgid "Not now"
-msgstr "Not now"
+#~ msgid "Not now"
+#~ msgstr "Not now"
 
-#: src/StackDetail.svelte
-msgid "Apply Changes"
-msgstr "Apply Changes"
+#~ msgid "Apply Changes"
+#~ msgstr "Apply Changes"
 
 #. 0: updatable.map((s) => s.service).join(', '); 1: updatable.length === 1 ? 'has' \\: 'have'
 #: src/StackDetail.svelte
@@ -3085,8 +3065,6 @@ msgstr "Show commands"
 #: src/Root.svelte
 #: src/SetupReady.svelte
 #: src/StackDetail.svelte
-#: src/StackDetail.svelte
-#: src/StackDetail.svelte
 msgid "Try again"
 msgstr "Try again"
 
@@ -3529,8 +3507,8 @@ msgstr "Executing…"
 msgid "Error"
 msgstr "Error"
 
+#: src/GlobalBanner.svelte
 #: src/InstallCheckButton.svelte
-#: src/JobsBanner.svelte
 #: src/Terminal.svelte
 msgid "Done"
 msgstr "Done"
@@ -4105,13 +4083,11 @@ msgstr "A stack on its own IP publishes nothing on the host, so there is no link
 #~ msgid "Save or discard your edits first"
 #~ msgstr "Save or discard your edits first"
 
-#: src/StackDetail.svelte
-msgid "Couldn't apply:"
-msgstr "Couldn't apply:"
+#~ msgid "Couldn't apply:"
+#~ msgstr "Couldn't apply:"
 
-#: src/StackDetail.svelte
-msgid "The running services still use the old configuration. The Output below has the whole message."
-msgstr "The running services still use the old configuration. The Output below has the whole message."
+#~ msgid "The running services still use the old configuration. The Output below has the whole message."
+#~ msgstr "The running services still use the old configuration. The Output below has the whole message."
 
 #. 0: unusedEnv.map((n) => `${n}=\\\\${${n}}`).join(', ')
 #: src/StackDetail.svelte
@@ -4888,22 +4864,19 @@ msgstr "<0/> restarts once, as a stack with the same mounts, network address and
 msgid "<0/> becomes a stack with the same mounts, network address and name, stopped as it is now. Data stays where it is."
 msgstr "<0/> becomes a stack with the same mounts, network address and name, stopped as it is now. Data stays where it is."
 
-#: src/Dashboard.svelte
-msgid "1 container on this host isn't run by fjord yet."
-msgstr "1 container on this host isn't run by fjord yet."
+#~ msgid "1 container on this host isn't run by fjord yet."
+#~ msgstr "1 container on this host isn't run by fjord yet."
 
 #. 0: adoptable.length
 #: src/Dashboard.svelte
 msgid "{0} containers on this host aren't run by fjord yet."
 msgstr "{0} containers on this host aren't run by fjord yet."
 
-#: src/Dashboard.svelte
-msgid "Hide until another one turns up"
-msgstr "Hide until another one turns up"
+#~ msgid "Hide until another one turns up"
+#~ msgstr "Hide until another one turns up"
 
-#: src/Dashboard.svelte
-msgid "Adopt…"
-msgstr "Adopt…"
+#~ msgid "Adopt…"
+#~ msgstr "Adopt…"
 
 #: src/Sidebar.svelte
 #: src/Sidebar.svelte
@@ -5063,50 +5036,43 @@ msgid "Stacks view"
 msgstr "Stacks view"
 
 #. 0: c.title
-#: src/ConditionsBanner.svelte
+#: src/GlobalBanner.svelte
 msgid "Fixed: {0}"
 msgstr "Fixed: {0}"
 
 #. 0: why
 #. 0: why
-#: src/ConditionsBanner.svelte
-#: src/ConditionsBanner.svelte
+#: src/GlobalBanner.svelte
+#: src/GlobalBanner.svelte
 msgid "Could not fix: {0}"
 msgstr "Could not fix: {0}"
 
-#: src/ConditionsBanner.svelte
-msgid "<0/> Working…"
-msgstr "<0/> Working…"
+#~ msgid "<0/> Working…"
+#~ msgstr "<0/> Working…"
 
-#: src/ConditionsBanner.svelte
-msgid "Fix"
-msgstr "Fix"
+#~ msgid "Fix"
+#~ msgstr "Fix"
 
-#: src/ConditionsBanner.svelte
-msgid "Hide steps"
-msgstr "Hide steps"
+#~ msgid "Hide steps"
+#~ msgstr "Hide steps"
 
-#: src/ConditionsBanner.svelte
+#: src/GlobalBanner.svelte
 msgid "Steps"
 msgstr "Steps"
 
-#: src/ConditionsBanner.svelte
-msgid "Remind me tomorrow"
-msgstr "Remind me tomorrow"
+#~ msgid "Remind me tomorrow"
+#~ msgstr "Remind me tomorrow"
 
-#: src/ConditionsBanner.svelte
-msgid "Show fewer"
-msgstr "Show fewer"
+#~ msgid "Show fewer"
+#~ msgstr "Show fewer"
 
 #. 0: extraCount
-#: src/ConditionsBanner.svelte
+#: src/Banner.svelte
 msgid "+{0} more"
 msgstr "+{0} more"
 
-#. 0: fixError[c.id]
-#: src/ConditionsBanner.svelte
-msgid "Still not passing: {0}"
-msgstr "Still not passing: {0}"
+#~ msgid "Still not passing: {0}"
+#~ msgstr "Still not passing: {0}"
 
 #~ msgid "Recover: restart ({0}/{1})"
 #~ msgstr "Recover: restart ({0}/{1})"
@@ -5190,6 +5156,7 @@ msgid "Recent health events"
 msgstr "Recent health events"
 
 #: src/StackDetail.svelte
+#: src/StackDetail.svelte
 msgid "Health check failed"
 msgstr "Health check failed"
 
@@ -5272,18 +5239,17 @@ msgstr "Making…"
 msgid "Make it again"
 msgstr "Make it again"
 
-#: src/ConditionsBanner.svelte
+#: src/GlobalBanner.svelte
 msgid "Turned off. System can turn it back on."
 msgstr "Turned off. System can turn it back on."
 
 #. 0: e?.message || 'fjordd did not answer'
-#: src/ConditionsBanner.svelte
+#: src/GlobalBanner.svelte
 msgid "Could not turn it off: {0}"
 msgstr "Could not turn it off: {0}"
 
-#: src/ConditionsBanner.svelte
-msgid "Don't show again"
-msgstr "Don't show again"
+#~ msgid "Don't show again"
+#~ msgstr "Don't show again"
 
 #: src/System.svelte
 msgid "Could not turn the banner back on"
@@ -5543,28 +5509,20 @@ msgstr "Not turned on. Each app's Settings tab can turn it on."
 msgid "Keep up to date: {0}"
 msgstr "Keep up to date: {0}"
 
-#: src/AutoUpdateOffer.svelte
-msgid "your app"
-msgstr "your app"
+#~ msgid "your app"
+#~ msgstr "your app"
 
-#. 0: unasked.length
-#: src/AutoUpdateOffer.svelte
-msgid "all {0} apps"
-msgstr "all {0} apps"
+#~ msgid "all {0} apps"
+#~ msgstr "all {0} apps"
 
-#. 0: start; 1: end
-#: src/AutoUpdateOffer.svelte
-msgid "<0>fjord can keep your apps up to date by itself.</0> Each night between {0} and {1} it installs rebuilds and new minor versions, one app at a time, and rolls back any that fails. New major versions still wait for you. <1>Change the time</1>"
-msgstr "<0>fjord can keep your apps up to date by itself.</0> Each night between {0} and {1} it installs rebuilds and new minor versions, one app at a time, and rolls back any that fails. New major versions still wait for you. <1>Change the time</1>"
+#~ msgid "<0>fjord can keep your apps up to date by itself.</0> Each night between {0} and {1} it installs rebuilds and new minor versions, one app at a time, and rolls back any that fails. New major versions still wait for you. <1>Change the time</1>"
+#~ msgstr "<0>fjord can keep your apps up to date by itself.</0> Each night between {0} and {1} it installs rebuilds and new minor versions, one app at a time, and rolls back any that fails. New major versions still wait for you. <1>Change the time</1>"
 
-#. 0: unasked.length === 1 ? 'your app' \\: `all ${unasked.length} apps`
-#: src/AutoUpdateOffer.svelte
-msgid "Turn on for {0}"
-msgstr "Turn on for {0}"
+#~ msgid "Turn on for {0}"
+#~ msgstr "Turn on for {0}"
 
-#: src/AutoUpdateOffer.svelte
-msgid "No, thanks"
-msgstr "No, thanks"
+#~ msgid "No, thanks"
+#~ msgstr "No, thanks"
 
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
@@ -5665,38 +5623,26 @@ msgstr "Keep"
 #. 0: rp.currentVersion
 #. 0: rp.currentVersion
 #. 0: restoreCopyTarget.version
-#. 0: ar.to
-#. 0: ar.to
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
-#: src/StackDetail.svelte
-#: src/StackDetail.svelte
 msgid " to {0}"
 msgstr " to {0}"
 
-#. 0: ar.from
-#: src/StackDetail.svelte
-msgid "{0} is back"
-msgstr "{0} is back"
+#~ msgid "{0} is back"
+#~ msgstr "{0} is back"
 
-#: src/StackDetail.svelte
-msgid "It is back on what it ran before"
-msgstr "It is back on what it ran before"
+#~ msgid "It is back on what it ran before"
+#~ msgstr "It is back on what it ran before"
 
-#. 0.0: ar.to ? ` to ${ar.to}` \\: ''; 0: ar.why; 1: ar.from ? `${ar.from} is back` \\: 'It is back on what it ran before'
-#: src/StackDetail.svelte
-msgid "<0>The automatic update{0} failed</0>: {0}. {1}, and that update waits until a newer one comes out."
-msgstr "<0>The automatic update{0} failed</0>: {0}. {1}, and that update waits until a newer one comes out."
+#~ msgid "<0>The automatic update{0} failed</0>: {0}. {1}, and that update waits until a newer one comes out."
+#~ msgstr "<0>The automatic update{0} failed</0>: {0}. {1}, and that update waits until a newer one comes out."
 
-#. 0.0: ar.to ? ` to ${ar.to}` \\: ''; 0: ar.why; 1: ar.backWhy
-#: src/StackDetail.svelte
-msgid "<0>The automatic update{0} failed</0>: {0}. Going back failed too: {1}."
-msgstr "<0>The automatic update{0} failed</0>: {0}. Going back failed too: {1}."
+#~ msgid "<0>The automatic update{0} failed</0>: {0}. Going back failed too: {1}."
+#~ msgstr "<0>The automatic update{0} failed</0>: {0}. Going back failed too: {1}."
 
-#: src/StackDetail.svelte
-msgid "Keep it"
-msgstr "Keep it"
+#~ msgid "Keep it"
+#~ msgstr "Keep it"
 
 #. 0: r.status
 #. 0: r.status
@@ -5994,6 +5940,7 @@ msgstr "kept forever"
 #~ msgid "Restored"
 #~ msgstr "Restored"
 
+#: src/Banner.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
@@ -6274,7 +6221,7 @@ msgstr "Turn on for all"
 msgid "Turn off for all"
 msgstr "Turn off for all"
 
-#: src/JobsBanner.svelte
+#: src/GlobalBanner.svelte
 #: src/Settings.svelte
 msgid "Details"
 msgstr "Details"
@@ -6798,39 +6745,26 @@ msgstr "Could not dismiss notice ({0})"
 msgid "Could not dismiss notice"
 msgstr "Could not dismiss notice"
 
-#. 0: notice.count; 1: isoDate(notice.firstAt)
-#: src/StackDetail.svelte
-msgid "Daily restore point failed {0} nights in a row, since {1}"
-msgstr "Daily restore point failed {0} nights in a row, since {1}"
+#~ msgid "Daily restore point failed {0} nights in a row, since {1}"
+#~ msgstr "Daily restore point failed {0} nights in a row, since {1}"
 
-#. 0: isoDate(notice.firstAt)
-#: src/StackDetail.svelte
-msgid "Daily restore point failed on {0}"
-msgstr "Daily restore point failed on {0}"
+#~ msgid "Daily restore point failed on {0}"
+#~ msgstr "Daily restore point failed on {0}"
 
-#. 0: notice.count; 1: isoDate(notice.firstAt)
-#: src/StackDetail.svelte
-msgid "Automatic update skipped {0} times in a row (could not take a restore point), since {1}"
-msgstr "Automatic update skipped {0} times in a row (could not take a restore point), since {1}"
+#~ msgid "Automatic update skipped {0} times in a row (could not take a restore point), since {1}"
+#~ msgstr "Automatic update skipped {0} times in a row (could not take a restore point), since {1}"
 
-#. 0: isoDate(notice.firstAt)
-#: src/StackDetail.svelte
-msgid "Automatic update skipped on {0}: could not take a restore point"
-msgstr "Automatic update skipped on {0}: could not take a restore point"
+#~ msgid "Automatic update skipped on {0}: could not take a restore point"
+#~ msgstr "Automatic update skipped on {0}: could not take a restore point"
 
-#. 0: notice.count; 1: isoDate(notice.firstAt)
-#: src/StackDetail.svelte
-msgid "Automatic update failed {0} times in a row, since {1}"
-msgstr "Automatic update failed {0} times in a row, since {1}"
+#~ msgid "Automatic update failed {0} times in a row, since {1}"
+#~ msgstr "Automatic update failed {0} times in a row, since {1}"
 
-#. 0: isoDate(notice.firstAt)
-#: src/StackDetail.svelte
-msgid "Automatic update failed on {0}"
-msgstr "Automatic update failed on {0}"
+#~ msgid "Automatic update failed on {0}"
+#~ msgstr "Automatic update failed on {0}"
 
-#: src/StackDetail.svelte
-msgid "Hide this while the same failure continues"
-msgstr "Hide this while the same failure continues"
+#~ msgid "Hide this while the same failure continues"
+#~ msgstr "Hide this while the same failure continues"
 
 #~ msgid "by {0}"
 #~ msgstr "by {0}"
@@ -6955,28 +6889,24 @@ msgstr "What happened across all apps, newest first. Each app's own History tab 
 msgid "Create a dedicated ZFS dataset on the host:"
 msgstr "Create a dedicated ZFS dataset on the host:"
 
-#: src/JobsBanner.svelte
+#: src/GlobalBanner.svelte
 msgid "Skipped"
 msgstr "Skipped"
 
-#: src/JobsBanner.svelte
+#: src/GlobalBanner.svelte
 msgid "Queued"
 msgstr "Queued"
 
-#. 0: Math.min(job.done + 1, job.total); 1: job.total
-#. 0: job.done; 1: job.total
-#: src/JobsBanner.svelte
-#: src/JobsBanner.svelte
+#. 0: n; 1: job.total
+#: src/GlobalBanner.svelte
 msgid "{0} of {1}"
 msgstr "{0} of {1}"
 
-#: src/JobsBanner.svelte
-msgid "Stopping after current…"
-msgstr "Stopping after current…"
+#~ msgid "Stopping after current…"
+#~ msgstr "Stopping after current…"
 
-#: src/JobsBanner.svelte
-msgid "Stop after current"
-msgstr "Stop after current"
+#~ msgid "Stop after current"
+#~ msgstr "Stop after current"
 
 #: src/Settings.svelte
 msgid "Could not start bulk migration"
@@ -7252,15 +7182,11 @@ msgstr "1 app has failing health checks"
 msgid "{0} apps have failing health checks"
 msgstr "{0} apps have failing health checks"
 
-#. 0: notice.count; 1: isoDateTime(notice.firstAt)
-#: src/StackDetail.svelte
-msgid "Health check failed {0} times in a row, since {1}"
-msgstr "Health check failed {0} times in a row, since {1}"
+#~ msgid "Health check failed {0} times in a row, since {1}"
+#~ msgstr "Health check failed {0} times in a row, since {1}"
 
-#. 0: isoDateTime(notice.firstAt)
-#: src/StackDetail.svelte
-msgid "Health check failed at {0}"
-msgstr "Health check failed at {0}"
+#~ msgid "Health check failed at {0}"
+#~ msgstr "Health check failed at {0}"
 
 #: src/ChangeVersionModal.svelte
 msgid "Newer version available: <0/>"
@@ -7593,13 +7519,11 @@ msgstr "Check stopped apps for updates"
 msgid "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
 msgstr "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
 
-#: src/JobsBanner.svelte
-msgid "Output"
-msgstr "Output"
+#~ msgid "Output"
+#~ msgstr "Output"
 
-#: src/JobsBanner.svelte
-msgid "Logs"
-msgstr "Logs"
+#~ msgid "Logs"
+#~ msgstr "Logs"
 
 #~ msgid "Now managing {0}. Restore points are now on."
 #~ msgstr "Now managing {0}. Restore points are now on."
@@ -7772,3 +7696,42 @@ msgstr "Uses {0} existing {1} in place without downtime, and moves {2} plain-fol
 #: src/Settings.svelte
 msgid "Set up all ({0})"
 msgstr "Set up all ({0})"
+
+#: src/Dashboard.svelte
+#: src/StackDetail.svelte
+msgid "Changes"
+msgstr "Changes"
+
+#. 0: j.title
+#: src/GlobalBanner.svelte
+msgid "{0} finished."
+msgstr "{0} finished."
+
+#: src/StackDetail.svelte
+msgid "Daily restore point failed"
+msgstr "Daily restore point failed"
+
+#: src/StackDetail.svelte
+msgid "Automatic update skipped"
+msgstr "Automatic update skipped"
+
+#: src/StackDetail.svelte
+msgid "Automatic update failed"
+msgstr "Automatic update failed"
+
+#: src/StackDetail.svelte
+msgid "Not saved: compose changed on server"
+msgstr "Not saved: compose changed on server"
+
+#: src/StackDetail.svelte
+msgid "Couldn't apply saved changes"
+msgstr "Couldn't apply saved changes"
+
+#: src/StackDetail.svelte
+msgid "Saved changes are not applied yet"
+msgstr "Saved changes are not applied yet"
+
+#. 0: stack?.state?.auto_rollback?.to ? ` to ${stack.state.auto_rollback.to}` \\: ''
+#: src/StackDetail.svelte
+msgid "Automatic update{0} failed"
+msgstr "Automatic update{0} failed"
