@@ -198,9 +198,25 @@ jobs:
             # last real release.
             PRE=""
             case "${VERSION}" in *-*) PRE="--prerelease" ;; esac
+            # Prepend the matching CHANGELOG.md section (for both X.Y.Z and
+            # X.Y.Z-rcN) ahead of GitHub's auto-generated "What's Changed" list.
+            BASE_VERSION="${VERSION%%-*}"
+            NOTES_ARGS=""
+            if [ -f CHANGELOG.md ]; then
+              awk -v v="$BASE_VERSION" '
+                $0 ~ "^## " v "([[:space:]]|$)" { found=1; next }
+                found && /^## / { exit }
+                found { print }
+              ' CHANGELOG.md > release-notes.md
+              if [ -s release-notes.md ]; then
+                printf '\n---\n' >> release-notes.md
+                NOTES_ARGS="--notes-file release-notes.md"
+              fi
+            fi
             gh release create "${TAG}" \
               --repo "${{ github.repository }}" \
               --title "fjord ${VERSION}" \
+              $NOTES_ARGS \
               --generate-notes \
               $PRE \
               $ASSETS
