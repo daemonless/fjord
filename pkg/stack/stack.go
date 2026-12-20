@@ -783,6 +783,9 @@ func (m *Manager) statePath(name string) string {
 // LoadState reads a stack's state.json. Returns (nil, nil) when the stack has
 // no state file yet -- e.g. a BYO stack dropped into StacksDir over ssh.
 func (m *Manager) LoadState(name string) (*State, error) {
+	if !ValidName(name) {
+		return nil, ErrInvalidName
+	}
 	data, err := os.ReadFile(m.statePath(name))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -809,6 +812,9 @@ func (m *Manager) SaveState(name string, st *State) error {
 // gets the state as it is on disk (nil when there is none) and returns the
 // state to write, or nil to write nothing.
 func (m *Manager) UpdateState(name string, change func(st *State) *State) error {
+	if !ValidName(name) {
+		return ErrInvalidName
+	}
 	defer m.lock(name)()
 	st, err := m.LoadState(name)
 	if err != nil {

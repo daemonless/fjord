@@ -84,12 +84,17 @@ func (s *server) handleSetupInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "id required", 400)
 		return
 	}
+	if !validCheckID(req.ID) {
+		http.Error(w, "invalid check id", http.StatusBadRequest)
+		return
+	}
 	// Outlives the request: a closed tab must not SIGKILL pkg mid-transaction.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 	defer cancel()
 	cfg := doctor.Config{Engines: s.doctorEngines(), FjordRoot: s.fjordRoot, TimeZone: req.TimeZone}
 	if r.URL.Query().Get("stream") == "1" {
-		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
 		out := flushWriter{w}
 		if err := doctor.Install(ctx, cfg, req.ID, out); err != nil {
@@ -153,4 +158,20 @@ func (f flushWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// validCheckID restricts doctor check IDs to safe ASCII tokens so untrusted
+// markup cannot be echoed into plain-text error streams.
+func validCheckID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (i > 0 && (c == '-' || c == '_' || c == '.'))
+		if !ok {
+			return false
+		}
+	}
+	return true
 }

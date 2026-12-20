@@ -18,7 +18,18 @@ import (
 	"time"
 )
 
-var client = &http.Client{Timeout: 20 * time.Second}
+var client = &http.Client{
+	Timeout: 20 * time.Second,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return errors.New("refusing redirect from https to non-https URL")
+		}
+		return nil
+	},
+}
 
 // Tags returns the raw tag list for an image repo, e.g.
 // "ghcr.io/daemonless/radarr" -> ["latest","6.3.0.10514",...]. Registries
@@ -27,6 +38,9 @@ var client = &http.Client{Timeout: 20 * time.Second}
 // silently missing from update checks.
 func Tags(ctx context.Context, image string) ([]string, error) {
 	host, repo := splitImage(image)
+	if err := validateRegistryRef(host, repo, ""); err != nil {
+		return nil, err
+	}
 	u := "https://" + host + "/v2/" + repo + "/tags/list"
 	var tags []string
 	for page := 0; u != "" && page < 100; page++ {
@@ -63,6 +77,9 @@ func nextLink(current, link string) string {
 	if err != nil {
 		return ""
 	}
+	if next.Scheme != base.Scheme || next.Host != base.Host || next.User != nil {
+		return ""
+	}
 	return next.String()
 }
 
@@ -79,6 +96,9 @@ const manifestAccept = "application/vnd.oci.image.index.v1+json," +
 // else the single manifest digest. Used to pin a stack to an exact image.
 func Digest(ctx context.Context, image string) (string, error) {
 	host, repo, ref := manifestRef(image)
+	if err := validateRegistryRef(host, repo, ref); err != nil {
+		return "", err
+	}
 	u := "https://" + host + "/v2/" + repo + "/manifests/" + ref
 	dg, err := manifestDigest(ctx, u, repo)
 	if err != nil {
@@ -104,6 +124,9 @@ func Digest(ctx context.Context, image string) (string, error) {
 // only when the index digest has not already matched.
 func PlatformDigest(ctx context.Context, image, indexDigest string) (string, error) {
 	host, repo := imageRepo(image)
+	if err := validateRegistryRef(host, repo, indexDigest); err != nil {
+		return "", err
+	}
 	u := "https://" + host + "/v2/" + repo + "/manifests/" + indexDigest
 	resp, err := doMethod(ctx, http.MethodGet, u, "", manifestAccept)
 	if err != nil {
@@ -154,6 +177,9 @@ func imageRepo(image string) (host, repo string) {
 // repository, returning its body and media type.
 func Manifest(ctx context.Context, image, ref, accept string) ([]byte, string, error) {
 	host, repo := imageRepo(image)
+	if err := validateRegistryRef(host, repo, ref); err != nil {
+		return nil, "", err
+	}
 	body, hdr, err := fetch(ctx, "https://"+host+"/v2/"+repo+"/manifests/"+ref, repo, accept, 4<<20)
 	if err != nil {
 		return nil, "", err
@@ -164,6 +190,9 @@ func Manifest(ctx context.Context, image, ref, accept string) ([]byte, string, e
 // Blob fetches a blob by digest, reading at most limit bytes.
 func Blob(ctx context.Context, image, digest string, limit int64) ([]byte, error) {
 	host, repo := imageRepo(image)
+	if err := validateRegistryRef(host, repo, digest); err != nil {
+		return nil, err
+	}
 	body, _, err := fetch(ctx, "https://"+host+"/v2/"+repo+"/blobs/"+digest, repo, "", limit)
 	return body, err
 }
@@ -642,15 +671,21 @@ func token(ctx context.Context, challenge, repo string) (string, error) {
 	if realm == "" {
 		return "", fmt.Errorf("registry gave no token realm")
 	}
+	realmURL, err := url.Parse(realm)
+	if err != nil || realmURL.Scheme != "https" || realmURL.Host == "" || realmURL.User != nil {
+		return "", fmt.Errorf("registry gave invalid token realm")
+	}
 	scope := m["scope"]
 	if scope == "" {
 		scope = "repository:" + repo + ":pull"
 	}
-	u := realm + "?scope=" + url.QueryEscape(scope)
+	q := realmURL.Query()
+	q.Set("scope", scope)
 	if s := m["service"]; s != "" {
-		u += "&service=" + url.QueryEscape(s)
+		q.Set("service", s)
 	}
-	resp, err := do(ctx, u, "")
+	realmURL.RawQuery = q.Encode()
+	resp, err := do(ctx, realmURL.String(), "")
 	if err != nil {
 		return "", err
 	}
@@ -740,4 +775,25 @@ func manifestRef(image string) (host, repo, ref string) {
 		repo, ref = repo[:colon], repo[colon+1:]
 	}
 	return host, repo, ref
+}
+
+// validateRegistryRef rejects URL-smuggling characters (userinfo, query,
+// fragment, path traversal, or whitespace) before interpolating image parts
+// into an OCI registry URL.
+func validateRegistryRef(host, repo, ref string) error {
+	if host == "" || strings.ContainsAny(host, "/?#@\\ \t\r\n") {
+		return fmt.Errorf("invalid registry host %q", host)
+	}
+	if repo == "" || strings.ContainsAny(repo, "?#@\\ \t\r\n") {
+		return fmt.Errorf("invalid image repository %q", repo)
+	}
+	for _, seg := range strings.Split(repo, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("invalid image repository %q", repo)
+		}
+	}
+	if ref != "" && (strings.ContainsAny(ref, "/?#@\\ \t\r\n") || ref == "." || ref == "..") {
+		return fmt.Errorf("invalid image reference %q", ref)
+	}
+	return nil
 }

@@ -91,7 +91,7 @@ func MkdirOwned(path string, mode os.FileMode, uid, gid int) (created bool, err 
 		if err := root.Mkdir(rel, mode); err != nil {
 			return false, fmt.Errorf("mkdir %s: %w", real, err)
 		}
-		if err := os.Lchown(real, uid, gid); err != nil {
+		if err := root.Lchown(rel, uid, gid); err != nil {
 			return true, fmt.Errorf("chown %s: %w", real, err)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/daemonless/fjord/pkg/engine/appjail"
+	"github.com/daemonless/fjord/pkg/hostnet"
 )
 
 // Jails copy the host's resolv.conf (the LAN resolver), so siblings never
@@ -117,6 +118,11 @@ func setDirectorResolv(ctx context.Context, directorYML, dir string) (string, er
 	// the router's at boot (dhclient hands the lease's DNS to resolvconf), and
 	// jail names stop resolving: immich-server on a LAN and its private
 	// network. resolvconf=NO in the jail keeps the file set here.
+	dirRoot, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", fmt.Errorf("jail DNS: %w", err)
+	}
+	defer dirRoot.Close()
 	jailFiles := filepath.Join(dir, "jailfiles")
 	const resolvconfConf = "/etc/resolvconf.conf"
 	for _, name := range names {
@@ -129,6 +135,9 @@ func setDirectorResolv(ctx context.Context, directorYML, dir string) (string, er
 		if n == "" || count[n] < 2 {
 			continue
 		}
+		if !hostnet.NameRe.MatchString(n) {
+			return "", fmt.Errorf("jail DNS: invalid virtualnet name %q", n)
+		}
 		if !asked {
 			answers, asked = jailDNSAnswers(ctx), true
 		}
@@ -140,10 +149,11 @@ func setDirectorResolv(ctx context.Context, directorYML, dir string) (string, er
 			continue
 		}
 		// Short jail names exist only on appjail's own network: search.
-		file := filepath.Join(dir, "resolv."+n+".conf")
-		if err := os.WriteFile(file, []byte("search "+n+".appjail\nnameserver "+gw+"\n"), 0o644); err != nil {
+		relFile := "resolv." + n + ".conf"
+		if err := dirRoot.WriteFile(relFile, []byte("search "+n+".appjail\nnameserver "+gw+"\n"), 0o644); err != nil {
 			return "", fmt.Errorf("jail DNS: %w", err)
 		}
+		file := filepath.Join(dir, relFile)
 		if opts == nil {
 			opts = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 			setMapKey(svc, "options", opts)
@@ -155,10 +165,10 @@ func setDirectorResolv(ctx context.Context, directorYML, dir string) (string, er
 		if !hasOption(opts, "dhcp") {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Join(jailFiles, "etc"), 0o755); err != nil {
+		if err := dirRoot.MkdirAll("jailfiles/etc", 0o755); err != nil {
 			return "", fmt.Errorf("jail DNS: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(jailFiles, resolvconfConf), []byte("resolvconf=NO\n"), 0o644); err != nil {
+		if err := dirRoot.WriteFile("jailfiles/etc/resolvconf.conf", []byte("resolvconf=NO\n"), 0o644); err != nil {
 			return "", fmt.Errorf("jail DNS: %w", err)
 		}
 		for _, kv := range [][2]string{{"copydir", jailFiles}, {"file", resolvconfConf}} {
