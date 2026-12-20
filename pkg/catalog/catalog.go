@@ -492,7 +492,7 @@ func (c *Cache) FetchedAt(id string) time.Time {
 func (c *Cache) AppCount(id string) int {
 	dir := c.dir
 	if id != LocalID {
-		dir = filepath.Join(c.dir, id)
+		dir = filepath.Join(c.dir, safeID(id))
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "catalog.json"))
 	if err != nil {

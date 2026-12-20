@@ -384,7 +384,10 @@ func (g *authGate) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if id := g.sessionOf(r); id != "" {
 		g.store.endSessions([]string{id}, "")
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: g.overTLS(r),
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
