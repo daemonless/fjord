@@ -13,6 +13,7 @@ import (
 
 	"github.com/daemonless/fjord/pkg/catalog"
 	composepkg "github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/manifest"
 )
@@ -25,15 +26,25 @@ type planIface struct {
 	MAC     string `json:"mac,omitempty"`
 }
 
+// missingRequire describes an unmet host doctor check declared in x-fjord.requires.
+type missingRequire struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Detail     string `json:"detail,omitempty"`
+	CanInstall bool   `json:"canInstall,omitempty"`
+	Fix        string `json:"fix,omitempty"`
+}
+
 // installPlan is GET /api/apps/<id>/plan: a ready-to-submit installRequest
 // seeded with this host's defaults (storage paths, folder sets, free ports,
 // per-service networking, restart policy, public_url, and name), plus the
 // UI notes that explain why a default was chosen.
 type installPlan struct {
 	installRequest
-	DefaultedFrom map[string]string      `json:"defaultedFrom,omitempty"`
-	PortNotes     map[string]string      `json:"portNotes,omitempty"`
-	Interfaces    map[string][]planIface `json:"interfaces,omitempty"`
+	DefaultedFrom   map[string]string      `json:"defaultedFrom,omitempty"`
+	PortNotes       map[string]string      `json:"portNotes,omitempty"`
+	Interfaces      map[string][]planIface `json:"interfaces,omitempty"`
+	MissingRequires []missingRequire       `json:"missingRequires,omitempty"`
 }
 
 // handleAppRoutes dispatches /api/apps/<id>/<action>.
@@ -309,6 +320,7 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 
 	// New installs follow the host's Keep up to date default (off unless turned on in Settings or Setup).
 	keepUpToDate := loadSettings(s.fjordRoot).AutoUpdateDefault
+	missingReqs := s.missingRequirements(r.Context(), m.Requires, eng)
 	plan := installPlan{
 		installRequest: installRequest{
 			KeepUpToDate: &keepUpToDate,
@@ -327,12 +339,68 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 			GivenName:    givenName,
 			Restart:      restart,
 		},
-		DefaultedFrom: defaultedFrom,
-		PortNotes:     portNotes,
-		Interfaces:    interfaces,
+		DefaultedFrom:   defaultedFrom,
+		PortNotes:       portNotes,
+		Interfaces:      interfaces,
+		MissingRequires: missingReqs,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(plan)
+}
+
+func (s *server) missingRequirements(ctx context.Context, requires []string, eng string) []missingRequire {
+	if len(requires) == 0 {
+		return nil
+	}
+	runOne := s.checkOneFn
+	if runOne == nil {
+		runOne = doctor.RunOne
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cfg := doctor.Config{Engines: []string{eng}, FjordRoot: s.fjordRoot}
+	seen := map[string]bool{}
+	var missing []missingRequire
+	for _, id := range requires {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		res, ok := runOne(cctx, cfg, id)
+		if !ok || res.Status == doctor.OK || res.Status == doctor.Unknown {
+			continue
+		}
+		name := res.Name
+		if name == "" {
+			name = id
+		}
+		missing = append(missing, missingRequire{
+			ID:         id,
+			Name:       name,
+			Detail:     res.Detail,
+			CanInstall: res.Installable,
+			Fix:        res.Fix,
+		})
+	}
+	return missing
+}
+
+func formatMissingRequiresError(reqs []missingRequire) string {
+	parts := make([]string, 0, len(reqs))
+	for _, r := range reqs {
+		msg := r.Name
+		if r.Detail != "" {
+			msg += " (" + r.Detail + ")"
+		}
+		if r.CanInstall {
+			msg += " -- run: fjord checks --fix " + r.ID
+		} else if r.Fix != "" {
+			msg += " -- fix: " + singleLine(r.Fix)
+		}
+		parts = append(parts, msg)
+	}
+	return "missing prerequisites: " + strings.Join(parts, "; ")
 }
 
 var (

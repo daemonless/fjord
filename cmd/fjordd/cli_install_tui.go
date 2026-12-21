@@ -314,11 +314,12 @@ type installTUI struct {
 	touchedVars       map[string]bool
 	touchedChoices    map[string]bool
 
-	trains         map[string][]tuiVersionPin
-	versionsLoaded bool
-	rollingVersion string
-	downloadLabel  string
-	capabilities   []string
+	trains          map[string][]tuiVersionPin
+	versionsLoaded  bool
+	rollingVersion  string
+	downloadLabel   string
+	capabilities    []string
+	missingRequires []missingRequire
 
 	showOptions  bool
 	showAdvanced bool
@@ -429,6 +430,7 @@ func newInstallTUI(ctx context.Context, c *cliClient, seed cliTUISeed, ioCfg *in
 		manifestRaw:       seed.plan.Manifest,
 		defaultedFrom:     maps.Clone(seed.plan.DefaultedFrom),
 		portNotes:         maps.Clone(seed.plan.PortNotes),
+		missingRequires:   slices.Clone(seed.plan.MissingRequires),
 		name:              seed.req.Name,
 		engine:            seed.req.Engine,
 		catalogID:         seed.req.Catalog,
@@ -1614,6 +1616,9 @@ func (t *installTUI) blockReason() string {
 	}
 	if noJail := t.directorMissingJails(); len(noJail) > 0 {
 		return fmt.Sprintf("%s has no bundle jail for %s on %s", t.appID, strings.Join(noJail, ", "), t.engine)
+	}
+	if len(t.missingRequires) > 0 {
+		return formatMissingRequiresError(t.missingRequires)
 	}
 	if t.manifest == nil {
 		return "manifest not loaded"

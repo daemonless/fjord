@@ -263,6 +263,10 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "manifest: "+err.Error(), 400)
 		return
 	}
+	if miss := s.missingRequirements(r.Context(), m.Requires, cmp.Or(req.Engine, s.defaultEngine())); len(miss) > 0 {
+		http.Error(w, "not installed: "+formatMissingRequiresError(miss), http.StatusConflict)
+		return
+	}
 	if req.Values == nil {
 		req.Values = map[string]string{}
 	}

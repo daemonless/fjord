@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/hostnet"
 	"github.com/daemonless/fjord/pkg/stack"
@@ -925,5 +926,70 @@ func TestCLIInstallCapabilitiesGate(t *testing.T) {
 	}
 	if be.upCalls != 2 {
 		t.Errorf("be.upCalls = %d, want 2", be.upCalls)
+	}
+}
+
+func TestCLIInstallRequiresGateAndPlanJSON(t *testing.T) {
+	const reqManifest = `name: unifi
+services:
+  app:
+    image: ghcr.io/example/unifi:latest
+    ports:
+      - "${WEB_PORT}:8443"
+x-fjord:
+  info:
+    web_port: "${WEB_PORT}"
+  requires:
+    - linuxulator
+  variables:
+    - name: WEB_PORT
+      type: port
+      default: "18443"
+`
+	be := &cliInstallTestBackend{}
+	sockPath, srv := setupCLIInstallServer(t, defaultAppsList(
+		map[string]any{
+			"id":   "unifi",
+			"name": "UniFi",
+			"variants": []map[string]any{
+				{"id": "latest", "label": "Latest", "default": true, "image": "ghcr.io/example/unifi:latest"},
+			},
+		},
+	), map[string]string{
+		"unifi": reqManifest,
+	}, be, nil)
+
+	srv.checkOneFn = func(_ context.Context, _ doctor.Config, id string) (doctor.Result, bool) {
+		if id == "linuxulator" {
+			return doctor.Result{
+				ID:          "linuxulator",
+				Name:        "Linux binary compatibility (Linuxulator)",
+				Status:      doctor.Warn,
+				Detail:      "missing kernel modules: linux64",
+				Installable: true,
+				Fix:         "sysrc linux_enable=YES\nservice linux start",
+			}, true
+		}
+		return doctor.Result{}, false
+	}
+
+	code, planOut, errStr := runCLIWithSocket(t, sockPath, "", "install", "unifi", "--plan", "--json")
+	if code != 0 {
+		t.Fatalf("install --plan --json failed (code=%d): stderr=%q", code, errStr)
+	}
+	var got cliPlanOutput
+	if err := json.Unmarshal([]byte(planOut), &got); err != nil {
+		t.Fatalf("unmarshal cliPlanOutput: %v\n%s", err, planOut)
+	}
+	if len(got.MissingRequires) != 1 || got.MissingRequires[0].ID != "linuxulator" || !got.MissingRequires[0].CanInstall {
+		t.Fatalf("missingRequires = %+v, want linuxulator", got.MissingRequires)
+	}
+
+	code, _, errStr = runCLIWithSocket(t, sockPath, "", "install", "unifi", "-y")
+	if code == 0 || !strings.Contains(errStr, "fjord checks --fix linuxulator") {
+		t.Fatalf("expected non-TTY error with fjord checks --fix hint, got code=%d stderr=%q", code, errStr)
+	}
+	if be.upCalls != 0 {
+		t.Fatalf("be.upCalls = %d, want 0", be.upCalls)
 	}
 }

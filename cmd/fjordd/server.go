@@ -14,6 +14,7 @@ import (
 
 	"github.com/daemonless/fjord/pkg/catalog"
 	"github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/history"
 	"github.com/daemonless/fjord/pkg/stack"
@@ -30,8 +31,10 @@ type server struct {
 	pendingSync map[string]bool
 	// platformsFn answers what a tag is built for; nil = the registry.
 	platformsFn func(ctx context.Context, image, tag string) ([]string, error)
-	manager     *stack.Manager
-	pending     pendingMarks
+	// checkOneFn evaluates a doctor check by ID; nil = doctor.RunOne.
+	checkOneFn func(ctx context.Context, cfg doctor.Config, id string) (doctor.Result, bool)
+	manager    *stack.Manager
+	pending    pendingMarks
 	// The engine registry is swapped whole by rebuildBackends (an Extensions
 	// toggle) while other requests read it; mu makes that a clean handoff.
 	mu       sync.RWMutex
