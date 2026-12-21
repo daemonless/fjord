@@ -259,7 +259,9 @@ export function computeFilterCounts(stacks: Stack[], fl: Record<string, UpdateIn
 
 export function filterStacks(stacks: Stack[], search: string, f: StackFilter, fl: Record<string, UpdateInfo>): Stack[] {
   const q = search.toLowerCase();
-  return stacks.filter((s) => s.name.toLowerCase().includes(q) && inFilter(s, f, fl));
+  return stacks.filter(
+    (s) => (stackLabel(s).toLowerCase().includes(q) || s.name.toLowerCase().includes(q)) && inFilter(s, f, fl),
+  );
 }
 
 // Manual sidebar order: state.order (1-based) wins; unset (0) sorts last by
@@ -269,7 +271,7 @@ export function orderKey(s: Stack): number {
 }
 
 export function orderStacks(list: Stack[]): Stack[] {
-  return [...list].sort((a, b) => orderKey(a) - orderKey(b) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return [...list].sort((a, b) => orderKey(a) - orderKey(b) || stackLabel(a).localeCompare(stackLabel(b), undefined, { numeric: true }));
 }
 
 // Which bucket a stack falls in for the active mode.
