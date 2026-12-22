@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -626,6 +627,26 @@ type Capabilities struct {
 	// DirectorBundles indicates the engine runs AppJail director bundles
 	// rather than compose services directly.
 	DirectorBundles bool `json:"directorBundles,omitempty"`
+	// LinuxCompat indicates the engine can run linux/<arch> OCI images on a
+	// non-Linux host (e.g. podman + ocijail via FreeBSD Linuxulator) when enabled.
+	LinuxCompat bool `json:"linuxCompat,omitempty"`
+}
+
+// SupportedPlatforms returns the OCI "os/arch" platforms an engine with caps
+// can run on the current host.
+func SupportedPlatforms(caps Capabilities, allowLinux bool) []string {
+	return SupportedPlatformsFor(runtime.GOOS, runtime.GOARCH, caps, allowLinux)
+}
+
+// SupportedPlatformsFor returns the OCI "os/arch" platforms an engine with caps
+// can run on goos/goarch. When allowLinux is true and caps.LinuxCompat is set
+// on a non-Linux host, "linux/<goarch>" is included after the native platform.
+func SupportedPlatformsFor(goos, goarch string, caps Capabilities, allowLinux bool) []string {
+	out := []string{goos + "/" + goarch}
+	if allowLinux && caps.LinuxCompat && goos != "linux" {
+		out = append(out, "linux/"+goarch)
+	}
+	return out
 }
 
 // PruneReport summarizes a prune run: a human total and the raw command output.

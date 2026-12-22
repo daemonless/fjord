@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -71,6 +70,10 @@ func (c *catalogDirCache) httpClient() *http.Client {
 }
 
 func (c *catalogDirCache) list(ctx context.Context, goos string) []directoryCatalog {
+	return c.listForOSes(ctx, []string{goos})
+}
+
+func (c *catalogDirCache) listForOSes(ctx context.Context, oses []string) []directoryCatalog {
 	u := c.sourceURL()
 	if strings.EqualFold(u, "none") || strings.EqualFold(u, "off") {
 		return []directoryCatalog{}
@@ -81,16 +84,16 @@ func (c *catalogDirCache) list(ctx context.Context, goos string) []directoryCata
 	if !c.fetchedAt.IsZero() && now.Sub(c.fetchedAt) < catalogDirTTL {
 		cached := slices.Clone(c.entries)
 		c.mu.Unlock()
-		return filterDirectoryForOS(cached, goos)
+		return filterDirectoryForOSes(cached, oses)
 	}
 	if !c.failedAt.IsZero() && now.Sub(c.failedAt) < catalogDirRetryWait {
 		stale := slices.Clone(c.entries)
 		hasStale := !c.fetchedAt.IsZero()
 		c.mu.Unlock()
 		if hasStale {
-			return filterDirectoryForOS(stale, goos)
+			return filterDirectoryForOSes(stale, oses)
 		}
-		return fallbackDirectory(goos)
+		return fallbackDirectoryForOSes(oses)
 	}
 	c.mu.Unlock()
 
@@ -102,16 +105,16 @@ func (c *catalogDirCache) list(ctx context.Context, goos string) []directoryCata
 		hasStale := !c.fetchedAt.IsZero()
 		c.mu.Unlock()
 		if hasStale {
-			return filterDirectoryForOS(stale, goos)
+			return filterDirectoryForOSes(stale, oses)
 		}
-		return fallbackDirectory(goos)
+		return fallbackDirectoryForOSes(oses)
 	}
 	c.entries = entries
 	c.fetchedAt = c.now()
 	c.failedAt = time.Time{}
 	c.mu.Unlock()
 
-	return filterDirectoryForOS(entries, goos)
+	return filterDirectoryForOSes(entries, oses)
 }
 
 func fetchCatalogDirectory(ctx context.Context, client *http.Client, u string) ([]directoryCatalog, error) {
@@ -168,25 +171,38 @@ func parseCatalogDirectory(data []byte) ([]directoryCatalog, error) {
 	return out, nil
 }
 
-func filterDirectoryForOS(entries []directoryCatalog, goos string) []directoryCatalog {
+func filterDirectoryForOSes(entries []directoryCatalog, oses []string) []directoryCatalog {
 	out := []directoryCatalog{}
 	for _, e := range entries {
-		if len(e.OS) == 0 || slices.Contains(e.OS, goos) {
+		if len(e.OS) == 0 {
 			out = append(out, e)
+			continue
+		}
+		for _, osName := range oses {
+			if slices.Contains(e.OS, osName) {
+				out = append(out, e)
+				break
+			}
 		}
 	}
 	return out
 }
 
-func fallbackDirectory(goos string) []directoryCatalog {
-	defaults := defaultCatalogs(goos)
-	out := make([]directoryCatalog, 0, len(defaults))
-	for _, d := range defaults {
-		out = append(out, directoryCatalog{
-			ID:   d.ID,
-			Name: d.Name,
-			URL:  d.URL,
-		})
+func fallbackDirectoryForOSes(oses []string) []directoryCatalog {
+	seen := map[string]bool{}
+	out := []directoryCatalog{}
+	for _, goos := range oses {
+		for _, d := range defaultCatalogs(goos) {
+			if seen[d.ID] {
+				continue
+			}
+			seen[d.ID] = true
+			out = append(out, directoryCatalog{
+				ID:   d.ID,
+				Name: d.Name,
+				URL:  d.URL,
+			})
+		}
 	}
 	return out
 }
@@ -196,6 +212,9 @@ func (s *server) handleCatalogDirectory(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Keep the directory scoped to the host's native OS even when Linuxulator
+	// is enabled: generic Linux catalogs (such as LinuxServer.io) ship images
+	// using s6-overlay that abort without PID 1 namespaces under FreeBSD jails.
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(s.catalogDir.list(r.Context(), runtime.GOOS))
+	json.NewEncoder(w).Encode(s.catalogDir.list(r.Context(), s.effectiveOS()))
 }

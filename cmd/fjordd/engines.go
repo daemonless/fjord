@@ -39,8 +39,10 @@ type engineInfo struct {
 	RestartOnExit   bool     `json:"restartOnExit,omitempty"`
 	// KeepsUpToDate: automatic updates can act on its stacks (they need an
 	// update of one service at a time, watched).
-	KeepsUpToDate   bool `json:"keepsUpToDate,omitempty"`
-	DirectorBundles bool `json:"directorBundles,omitempty"`
+	KeepsUpToDate   bool     `json:"keepsUpToDate,omitempty"`
+	DirectorBundles bool     `json:"directorBundles,omitempty"`
+	LinuxCompat     bool     `json:"linuxCompat,omitempty"`
+	Platforms       []string `json:"platforms,omitempty"`
 }
 
 // pinDefaultEngine writes the default that is in effect right now, so adding
@@ -93,6 +95,8 @@ func (s *server) handleEngine(w http.ResponseWriter, r *http.Request) {
 				info.RestartPolicies, info.RestartOnExit = c.RestartPolicies, c.RestartOnExit
 				info.KeepsUpToDate = c.UpdateServices
 				info.DirectorBundles = info.DirectorBundles || c.DirectorBundles
+				info.LinuxCompat = c.LinuxCompat
+				info.Platforms = engine.SupportedPlatformsFor(s.effectiveOS(), s.effectiveArch(), c, s.linuxContainersEnabled())
 			}
 			engines = append(engines, info)
 		}
@@ -114,13 +118,17 @@ func (s *server) handleEngine(w http.ResponseWriter, r *http.Request) {
 				RestartOnExit:   c.RestartOnExit,
 				KeepsUpToDate:   c.UpdateServices,
 				DirectorBundles: c.DirectorBundles,
+				LinuxCompat:     c.LinuxCompat,
+				Platforms:       engine.SupportedPlatformsFor(s.effectiveOS(), s.effectiveArch(), c, s.linuxContainersEnabled()),
 			})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"default": s.defaultEngine(),
-			"jailed":  engine.Jailed(),
-			"engines": engines,
+			"default":              s.defaultEngine(),
+			"jailed":               engine.Jailed(),
+			"engines":              engines,
+			"allowLinuxContainers": s.linuxContainersEnabled(),
+			"linuxCompatSupported": s.linuxCompatSupported(),
 		})
 
 	case http.MethodPost:

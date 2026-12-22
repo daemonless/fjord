@@ -62,3 +62,21 @@ func TestRunsHere(t *testing.T) {
 		t.Error("only another platform, accepted")
 	}
 }
+
+func TestRunsOn(t *testing.T) {
+	if !RunsOn(nil, []string{"freebsd/amd64"}) {
+		t.Error("empty image platform list must not refuse")
+	}
+	if RunsOn([]string{"linux/amd64"}, nil) {
+		t.Error("empty allowed list must refuse non-empty image platforms")
+	}
+	if !RunsOn([]string{"linux/amd64", "linux/arm64"}, []string{"freebsd/amd64", "linux/amd64"}) {
+		t.Error("linux/amd64 allowed via Linuxulator, refused")
+	}
+	if RunsOn([]string{"linux/amd64"}, []string{"freebsd/amd64"}) {
+		t.Error("linux/amd64 without linux in allowed list must be refused")
+	}
+	if RunsOn([]string{"linux/arm64"}, []string{"freebsd/amd64", "linux/amd64"}) {
+		t.Error("foreign arch must be refused")
+	}
+}

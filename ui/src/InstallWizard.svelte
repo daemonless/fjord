@@ -27,6 +27,7 @@
   import { notesTeaser, parseMarkdownNotes, type NoteBlock } from './markdownNotes';
   import MarkdownNotes from './MarkdownNotes.svelte';
   import FixSnippet from './FixSnippet.svelte';
+  import LinuxulatorBadge from './LinuxulatorBadge.svelte';
   import { browserZone } from './setupPlan';
   import { toast } from './toast';
   import { DEFAULT_RETRIES } from './restartPolicy';
@@ -50,6 +51,7 @@
     catalog_icon?: string;
     manifest_url: string;
     version?: string;
+    os?: string[];
     variants: any[];
   }[] = [];
   export let appName: string;
@@ -154,8 +156,11 @@
 
   // Host-mode fjordd can browse the host filesystem; a container can't.
   let hostMode = false;
+  let hostOS = '';
+  let planLinuxCompat = false;
+  let platformLinuxCompat = false;
   // Runtime engines available for this install (podman, appjail, ...).
-  let engines: { name: string; available: boolean; default: boolean; warning?: string; restartPolicies?: string[]; restartOnExit?: boolean; keepsUpToDate?: boolean }[] = [];
+  let engines: { name: string; available: boolean; default: boolean; warning?: string; restartPolicies?: string[]; restartOnExit?: boolean; keepsUpToDate?: boolean; linuxCompat?: boolean }[] = [];
   // Keep up to date: starts from the host default (off until turned on in Settings or Setup).
   let keepUpToDate = false;
   let startAfterInstall = true;
@@ -179,6 +184,17 @@
   $: if (engineChoice && engineChoice !== restartFor) restartFromDefault(engineChoice);
   let engineChoice = '';
   $: availableEngines = engines.filter((e) => e.available);
+  $: sourceLinuxCompat =
+    !!hostOS &&
+    hostOS !== 'linux' &&
+    Array.isArray(activeSource?.os) &&
+    activeSource.os.includes('linux') &&
+    !activeSource.os.includes(hostOS);
+  $: linuxCompatNeeded = planLinuxCompat || platformLinuxCompat || sourceLinuxCompat;
+  $: selectableEngines = availableEngines.filter((e) => !linuxCompatNeeded || e.linuxCompat);
+  $: if (enginesKnown && selectableEngines.length > 0 && !selectableEngines.some((e) => e.name === engineChoice)) {
+    engineChoice = selectableEngines[0].name;
+  }
   // Until the engine list answers, the summary said "podman" and Install
   // was live; on a host defaulting to AppJail an early click, or an engine
   // picked before the answer (which then overwrote it), installed on the
@@ -205,7 +221,10 @@
     fetch('/api/about')
       .then((res) => (res.ok ? res.json() : null))
       .then((d) => {
-        if (d) hostMode = d.mode === 'host';
+        if (d) {
+          hostMode = d.mode === 'host';
+          hostOS = d.os || '';
+        }
       })
       .catch(() => {}); // leave browsing off; the plain field still works
     fetch('/api/engine')
@@ -328,17 +347,24 @@
   // round trip each). Said here, before Install, rather than by a container
   // that cannot run.
   let noBuild = '';
-  let checkedTag = '';
-  $: if (tag && variants.length && tag !== checkedTag) checkBuild(tag);
-  async function checkBuild(t: string) {
-    checkedTag = t;
+  let checkedKey = '';
+  $: checkBuildKey = tag ? `${tag}|${engineChoice}|${manifestUrl}` : '';
+  $: if (checkBuildKey && variants.length && checkBuildKey !== checkedKey) checkBuild(tag, engineChoice, checkBuildKey);
+  async function checkBuild(t: string, eng: string, key: string) {
+    checkedKey = key;
     noBuild = '';
+    platformLinuxCompat = false;
     try {
-      const r = await fetch(`/api/registry/platforms?image=${encodeURIComponent(imageRepo())}&tag=${encodeURIComponent(t)}`);
+      const q = new URLSearchParams({ image: imageRepo(), tag: t });
+      if (eng) q.set('engine', eng);
+      const r = await fetch(`/api/registry/platforms?${q.toString()}`);
       if (!r.ok) return;
       const d = await r.json();
-      if (t === checkedTag && d.runsHere === false)
-        noBuild = `:${t} has no build for this host (${d.host}) — it is built for ${(d.platforms || []).join(', ')}.`;
+      if (key === checkedKey) {
+        platformLinuxCompat = Boolean(d.linuxCompat);
+        if (d.runsHere === false)
+          noBuild = `:${t} has no build for this host (${d.host}) — it is built for ${(d.platforms || []).join(', ')}.`;
+      }
     } catch {}
   }
 
@@ -1048,6 +1074,8 @@
     missingRequires = [];
     enablingRequire = '';
     requireError = '';
+    planLinuxCompat = false;
+    platformLinuxCompat = false;
     variables = [];
     formData = {};
     paths = {};
@@ -1071,6 +1099,7 @@
       if (planData) {
         manifestText = planData.manifest || '';
         missingRequires = Array.isArray(planData.missingRequires) ? planData.missingRequires : [];
+        planLinuxCompat = Boolean(planData.linuxCompat);
       } else {
         const res = await fetch(manifestUrl, { cache: 'no-store' });
         if (seq !== manifestSeq) return;
@@ -1231,7 +1260,12 @@
 >
   <div class="bg-fjord-bg border border-fjord-border rounded-xl shadow-2xl w-full {notesOpen ? 'max-w-5xl' : 'max-w-2xl'} flex flex-col overflow-hidden max-h-full transition-[max-width] duration-200">
     <div class="p-6 border-b border-fjord-border flex justify-between items-center gap-3 bg-fjord-card">
-      <h3 class="text-2xl font-bold text-fjord-fg truncate">Install {appName}</h3>
+      <div class="flex items-center gap-2.5 min-w-0">
+        <h3 class="text-2xl font-bold text-fjord-fg truncate">Install {appName}</h3>
+        {#if linuxCompatNeeded}
+          <LinuxulatorBadge />
+        {/if}
+      </div>
       <div class="flex items-center gap-2 shrink-0">
         {#if noteBlocks.length > 0 && notesOpen}
           <button
@@ -2028,7 +2062,7 @@
                     </div>
                     <Switch bind:checked={startAfterInstall} label="Start after install" />
                   </div>
-          {#if availableEngines.length > 1}
+          {#if selectableEngines.length > 1}
             <div class="flex flex-col gap-1">
               <label class="text-sm font-semibold text-fjord-fg-secondary" for="engine">Engine</label>
               <p class="text-xs text-fjord-fg-dim">The runtime this stack runs on — fixed once installed.</p>
@@ -2037,7 +2071,7 @@
                 bind:value={engineChoice}
                 class="bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
               >
-                {#each availableEngines as e}
+                {#each selectableEngines as e}
                   <option value={e.name}>{e.name}{e.default ? ' (default)' : ''}</option>
                 {/each}
               </select>

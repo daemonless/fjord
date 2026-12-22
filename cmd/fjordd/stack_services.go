@@ -26,6 +26,7 @@ type serviceView struct {
 	Name      string                  `json:"name"`
 	Container string                  `json:"container,omitempty"`
 	Image     string                  `json:"image,omitempty"`
+	Platform  string                  `json:"platform,omitempty"`
 	State     string                  `json:"state,omitempty"`
 	Detail    string                  `json:"detail,omitempty"`
 	Address   string                  `json:"address,omitempty"`
@@ -86,8 +87,9 @@ func composeServiceViews(st *stack.Stack) []serviceView {
 	var out []serviceView
 	for _, svc := range composepkg.ParseServices(st.Compose, env) {
 		v := serviceView{
-			Name:  svc.Name,
-			Image: svc.Image,
+			Name:     svc.Name,
+			Image:    svc.Image,
+			Platform: svc.Platform,
 			// Named PER SERVICE: the numbering restarts inside every
 			// container, so the stack-level pass over one flat list gave the
 			// second service eth1 for its only interface. It never reached

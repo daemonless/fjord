@@ -45,6 +45,7 @@ type installPlan struct {
 	PortNotes       map[string]string      `json:"portNotes,omitempty"`
 	Interfaces      map[string][]planIface `json:"interfaces,omitempty"`
 	MissingRequires []missingRequire       `json:"missingRequires,omitempty"`
+	LinuxCompat     bool                   `json:"linuxCompat,omitempty"`
 }
 
 // handleAppRoutes dispatches /api/apps/<id>/<action>.
@@ -84,9 +85,18 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 		return
 	}
 
+	linuxCompat := s.effectiveOS() != "linux" && (s.isEntryLinuxOnly(entry) || hasLinuxPlatform(m.Compose(), nil))
 	eng := strings.TrimSpace(q.Get("engine"))
 	if eng == "" {
 		eng = s.defaultEngine()
+		if linuxCompat && !s.engineSupportsLinuxCompat(eng) {
+			if pref := s.preferredLinuxCompatEngine(); pref != "" {
+				eng = pref
+			}
+		}
+	} else if linuxCompat && !s.engineSupportsLinuxCompat(eng) {
+		http.Error(w, appID+" requires Linux compatibility -- "+eng+" does not support linux/* containers", http.StatusBadRequest)
+		return
 	}
 
 	name := strings.TrimSpace(q.Get("name"))
@@ -320,7 +330,11 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 
 	// New installs follow the host's Keep up to date default (off unless turned on in Settings or Setup).
 	keepUpToDate := loadSettings(s.fjordRoot).AutoUpdateDefault
-	missingReqs := s.missingRequirements(r.Context(), m.Requires, eng)
+	requires := slices.Clone(m.Requires)
+	if linuxCompat && !slices.Contains(requires, "linuxulator") {
+		requires = append(requires, "linuxulator")
+	}
+	missingReqs := s.missingRequirements(r.Context(), requires, eng)
 	plan := installPlan{
 		installRequest: installRequest{
 			KeepUpToDate: &keepUpToDate,
@@ -343,6 +357,7 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 		PortNotes:       portNotes,
 		Interfaces:      interfaces,
 		MissingRequires: missingReqs,
+		LinuxCompat:     linuxCompat,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(plan)

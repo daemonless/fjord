@@ -10,6 +10,7 @@
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import EmptyState from './EmptyState.svelte';
+  import LinuxulatorBadge from './LinuxulatorBadge.svelte';
   import { toast } from './toast';
 
   const dispatch = createEventDispatcher();
@@ -39,6 +40,7 @@
     variants: AppVariant[];
     parts?: AppPart[];
     catalog_icon?: string;
+    os?: string[];
     architectures?: string[]; // OCI names the image is built for; absent = no restriction
     sources?: AppSource[];
   };
@@ -51,6 +53,7 @@
     icon?: string;
     image?: string;
     version: string;
+    os?: string[];
     variants: AppVariant[];
     parts?: AppPart[];
   };
@@ -158,15 +161,19 @@
   // Host CPU architecture (OCI spelling). Apps whose images aren't built for
   // it are hidden by default: an arm64 host showing 75 amd64-only apps is a
   // store full of things that can't run.
+  let hostOS = '';
   let hostArch = '';
   let showUnsupported = false;
   const supported = (a: any) => !hostArch || !Array.isArray(a.architectures) || a.architectures.length === 0 || a.architectures.includes(hostArch);
+  const isLinuxCompat = (a: CatalogApp) =>
+    !!hostOS && hostOS !== 'linux' && Array.isArray(a.os) && a.os.includes('linux') && !a.os.includes(hostOS);
   onMount(async () => {
     try {
       const res = await fetch('/api/about');
       if (res.ok) {
         const about = await res.json();
         sourceCount = about.catalogs || 0;
+        hostOS = about.os || '';
         hostArch = about.arch || '';
       }
       const cr = await fetch('/api/catalogs');
@@ -394,6 +401,9 @@
                 {:else if multiCatalog && app.catalog_name}
                   <span class="text-[10px] font-medium px-1 py-0.2 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted">{app.catalog_name}</span>
                 {/if}
+                {#if isLinuxCompat(app)}
+                  <LinuxulatorBadge compact />
+                {/if}
               </div>
             </div>
             <p class="flex-1 min-w-0 text-xs text-fjord-fg-muted truncate hidden md:block">{app.description || (app.parts?.length ? partLabels(app.name, app.parts).join(', ') : '')}</p>
@@ -449,11 +459,16 @@
                 <div class="min-w-0 flex-1">
                     <h3 class="text-xl font-bold text-fjord-fg break-words leading-tight group-hover:text-fjord-accent transition-colors">{app.name}</h3>
                     <p class="text-xs text-fjord-accent font-medium mt-0.5">{app.category}</p>
-                    {#if (app.sources?.length ?? 1) > 1}
-                        <span class="inline-block mt-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted" title="Available from {app.sources?.map((s) => s.catalog_name).join(', ')} — pick one when installing">{app.sources?.length} catalogs</span>
-                    {:else if multiCatalog && app.catalog_name}
-                        <span class="inline-block mt-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted" title="From the {app.catalog_name} catalog">{app.catalog_name}</span>
-                    {/if}
+                    <div class="flex flex-wrap items-center gap-1 mt-1">
+                      {#if (app.sources?.length ?? 1) > 1}
+                        <span class="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted" title="Available from {app.sources?.map((s) => s.catalog_name).join(', ')} — pick one when installing">{app.sources?.length} catalogs</span>
+                      {:else if multiCatalog && app.catalog_name}
+                        <span class="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted" title="From the {app.catalog_name} catalog">{app.catalog_name}</span>
+                      {/if}
+                      {#if isLinuxCompat(app)}
+                        <LinuxulatorBadge compact />
+                      {/if}
+                    </div>
                 </div>
             </div>
             {#if app.description}
@@ -506,6 +521,9 @@
               <h3 class="text-2xl font-bold text-fjord-fg truncate">{detailApp.name}</h3>
               {#if detailApp.class === 'stack'}
                 <span class="shrink-0 text-[11px] font-medium bg-fjord-accent/20 text-fjord-accent px-1.5 py-0.5 rounded" title="Multi-service stack">Stack</span>
+              {/if}
+              {#if isLinuxCompat(detailApp)}
+                <LinuxulatorBadge />
               {/if}
             </div>
             <p class="text-sm text-fjord-accent font-medium">{detailApp.category}{ver(detailApp.version) ? ` · ${ver(detailApp.version)}` : ''}</p>
@@ -574,7 +592,7 @@
 
   {#if installingApp}
     <InstallWizard
-      sources={installingApp.sources ?? [{ catalog: installingApp.catalog ?? '', catalog_name: installingApp.catalog_name ?? '', manifest_url: installingApp.manifest_url, version: installingApp.version, variants: installingApp.variants }]}
+      sources={installingApp.sources ?? [{ catalog: installingApp.catalog ?? '', catalog_name: installingApp.catalog_name ?? '', manifest_url: installingApp.manifest_url, version: installingApp.version, os: installingApp.os, variants: installingApp.variants }]}
       appName={installingApp.name}
       appId={installingApp.id}
       appClass={installingApp.class}

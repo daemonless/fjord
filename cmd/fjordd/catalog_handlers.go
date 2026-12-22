@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -167,6 +168,10 @@ func (s *server) handleRegistryPlatforms(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "image and tag query params required", 400)
 		return
 	}
+	eng := strings.TrimSpace(r.URL.Query().Get("engine"))
+	if eng == "" {
+		eng = s.defaultEngine()
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	ps, err := s.platformsOf(ctx, image, tag)
@@ -174,9 +179,14 @@ func (s *server) handleRegistryPlatforms(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), 502)
 		return
 	}
+	allowed := s.allowedPlatforms(eng)
+	runsHere := registry.RunsOn(ps, allowed)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"platforms": ps, "host": registry.HostPlatform(), "runsHere": registry.RunsHere(ps),
+		"platforms":   ps,
+		"host":        s.hostPlatform(),
+		"runsHere":    runsHere,
+		"linuxCompat": s.isLinuxCompatPlatforms(ps, allowed),
 	})
 }
 
@@ -193,10 +203,20 @@ func (s *server) platformsOf(ctx context.Context, image, tag string) ([]string, 
 // it has one -- or when the registry cannot say: a hiccup must not block a
 // version change, the engine checks the pulled image again anyway.
 func (s *server) noBuildHere(ctx context.Context, image, tag string) string {
+	return s.noBuildHereOn(ctx, image, tag, "")
+}
+
+// noBuildHereOn is noBuildHere scoped to eng's supported platforms.
+func (s *server) noBuildHereOn(ctx context.Context, image, tag, eng string) string {
 	ps, err := s.platformsOf(ctx, image, tag)
-	if err != nil || registry.RunsHere(ps) {
+	allowed := s.allowedPlatforms(eng)
+	if err != nil || registry.RunsOn(ps, allowed) {
 		return ""
 	}
+	if s.linuxContainersEnabled() && !s.engineSupportsLinuxCompat(eng) && registry.RunsOn(ps, []string{"linux/" + s.effectiveArch()}) {
+		return fmt.Sprintf("%s:%s requires Linux compatibility -- %s only runs native %s images",
+			image, tag, cmp.Or(eng, s.defaultEngine()), s.hostPlatform())
+	}
 	return fmt.Sprintf("%s:%s has no build for this host (%s) -- it is built for %s",
-		image, tag, registry.HostPlatform(), strings.Join(ps, ", "))
+		image, tag, s.hostPlatform(), strings.Join(ps, ", "))
 }

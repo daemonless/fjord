@@ -78,6 +78,9 @@ type savedSettings struct {
 	// Timezone is an optional IANA timezone override (e.g. "America/New_York").
 	// Empty means follow the host timezone, falling back to UTC.
 	Timezone string `json:"timezone,omitempty"`
+	// AllowLinuxContainers lets Podman on FreeBSD pull and run linux/<arch>
+	// images via Linuxulator (off by default on fresh FreeBSD installs).
+	AllowLinuxContainers bool `json:"allow_linux_containers,omitempty"`
 }
 
 func settingsPath(fjordRoot string) string {

@@ -131,7 +131,8 @@ func (s *server) handleStacksList(w http.ResponseWriter, r *http.Request) {
 			Services:    svcs,
 			LinkHost:    linkHost(svcs, ownAddress),
 			Restart:     s.restartViewOf(st, saved),
-			Recovery:    s.recoveryViewOf(st)}
+			Recovery:    s.recoveryViewOf(st),
+			LinuxCompat: s.isStackLinuxCompat(st)}
 		// The legacy single-network fields. With per-service networking they
 		// are an arbitrary pick among several, so nothing new should read them
 		// -- Services carries the truth, and LinkHost the one answer the UI
@@ -331,6 +332,7 @@ func (s *server) stackDetail(w http.ResponseWriter, r *http.Request, name string
 		StashedNetworks: composepkg.StashedNetworks(st.Compose),
 		Restart:         s.restartViewOf(st, loadSettings(s.fjordRoot)),
 		Recovery:        s.recoveryViewOf(st),
+		LinuxCompat:     s.isStackLinuxCompat(st),
 	})
 }
 
@@ -845,6 +847,16 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 		}
 		composeYAML = attached
 	}
+	if !isDirector && strings.TrimSpace(composeYAML) != "" {
+		saveEng := payload.Engine
+		if existingPreErr == nil && existingPre.EngineName() != "" {
+			saveEng = existingPre.EngineName()
+		}
+		if saveEng == "" {
+			saveEng = s.defaultEngine()
+		}
+		composeYAML = s.ensureLinuxPlatforms(r.Context(), composeYAML, envMap(payload.Env), saveEng)
+	}
 	// If it's a new stack it might not exist on disk yet; use the payload.
 	st := &stack.Stack{Name: name, Compose: composeYAML, Env: payload.Env}
 	created := false
@@ -1080,7 +1092,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 			done()
 			return
 		}
-		if why := s.noBuildForRetag(r.Context(), st.Compose, body.Service, body.Tag); why != "" {
+		if why := s.noBuildForRetagOn(r.Context(), st.Compose, body.Service, body.Tag, st.EngineName()); why != "" {
 			http.Error(w, why, http.StatusConflict)
 			return
 		}
@@ -1089,6 +1101,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 			http.Error(w, err.Error(), 400)
 			return
 		}
+		newCompose = s.ensureLinuxPlatforms(r.Context(), newCompose, envMap(newEnv), st.EngineName())
 		if body.Pin {
 			// This service only: PinImageDigests would freeze every image.
 			if newCompose, err = pinService(newCompose, body.Service, envMap(newEnv)); err != nil {
@@ -1124,7 +1137,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 		http.Error(w, "multi-service stack: name the service to retag", 400)
 		return
 	}
-	if why := s.noBuildForRetag(r.Context(), st.Compose, "", body.Tag); why != "" {
+	if why := s.noBuildForRetagOn(r.Context(), st.Compose, "", body.Tag, st.EngineName()); why != "" {
 		http.Error(w, why, http.StatusConflict)
 		return
 	}
@@ -1133,6 +1146,7 @@ func (s *server) stackSetTag(w http.ResponseWriter, r *http.Request, name string
 		http.Error(w, err.Error(), 400)
 		return
 	}
+	newCompose = s.ensureLinuxPlatforms(r.Context(), newCompose, envMap(newEnv), st.EngineName())
 	if body.Pin {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -1677,13 +1691,17 @@ func anotherOperation(name string) string {
 // noBuildForRetag is the refusal when the image a retag would put a service
 // on (every service when none is named) has no build for this host.
 func (s *server) noBuildForRetag(ctx context.Context, compose, service, tag string) string {
+	return s.noBuildForRetagOn(ctx, compose, service, tag, "")
+}
+
+func (s *server) noBuildForRetagOn(ctx context.Context, compose, service, tag, eng string) string {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for _, svc := range composepkg.ParseServices(compose, nil) {
 		if service != "" && svc.Name != service {
 			continue
 		}
-		if why := s.noBuildHere(ctx, registry.Repo(svc.Image), tag); why != "" {
+		if why := s.noBuildHereOn(ctx, registry.Repo(svc.Image), tag, eng); why != "" {
 			return why
 		}
 	}
@@ -1697,7 +1715,7 @@ func (s *server) directorSetTag(ctx context.Context, st *stack.Stack, service, t
 	if cur == "" {
 		return httpError{400, "no service " + service + " in the director"}
 	}
-	if why := s.noBuildHere(ctx, registry.Repo(cur), tag); why != "" {
+	if why := s.noBuildHereOn(ctx, registry.Repo(cur), tag, st.EngineName()); why != "" {
 		return httpError{http.StatusConflict, why}
 	}
 	img := imageRepo(cur) + ":" + tag

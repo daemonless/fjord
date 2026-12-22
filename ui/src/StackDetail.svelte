@@ -25,6 +25,7 @@
   import { fitMenu } from './fitMenu';
   import ServiceResources from './ServiceResources.svelte';
   import EngineMark from './EngineMark.svelte';
+  import LinuxulatorBadge from './LinuxulatorBadge.svelte';
   import { imageIcons, serviceIcon } from './appIcons';
   import { toast } from './toast';
   import { directHostStore, openHow, noWebUI } from './appUrl';
@@ -864,6 +865,9 @@
         <span class="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-fjord-bg border border-fjord-border text-fjord-fg-muted" title="Runtime engine"
           ><EngineMark engine={stack.state.engine} size={12} strokeWidth={2.25} />{stack.state.engine}</span
         >
+      {/if}
+      {#if stack.linuxCompat}
+        <LinuxulatorBadge />
       {/if}
       {#if noAddress}
         <!-- Open stays where it is, greyed: the reason is the status line. -->
@@ -1916,6 +1920,7 @@
     image={changeVersion.image}
     suggestTag={changeVersion.suggest ?? ''}
     appId={stack.state?.origin?.app_id ?? ''}
+    engine={stack.state?.engine || stack.engine || ''}
     on:apply={(e) => {
       if (changeVersion) onApplyVersion(changeVersion, e.detail.tag, e.detail.pin);
       changeVersion = null;

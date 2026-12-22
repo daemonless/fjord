@@ -302,8 +302,6 @@ func main() {
 		}
 	}
 	cat := catalog.New(filepath.Join(fjordRoot, "catalog"), sources)
-	// The store offers only what this OS can run.
-	cat.RunsOn = func(os []string) bool { return slices.Contains(os, runtime.GOOS) }
 	if unfetched := cat.Unfetched(); len(unfetched) > 0 {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -367,6 +365,8 @@ func main() {
 		conds:      newConditionsState(),
 		health:     newHealthMonitor(),
 	}
+	srv.allowLinux.Store(settings.AllowLinuxContainers)
+	cat.RunsOn = srv.catalogRunsOn
 	gate.store.onRevoke = func(ids []string) {
 		closeShellsForSessions(ids)
 		srv.events.closeSessions(ids)
