@@ -23,4 +23,18 @@ describe('App Store stack parts search and labels', () => {
   it('strips the stack title prefix from part labels', () => {
     expect(partLabels(weavestream.name, weavestream.parts)).toEqual(['API', 'Worker', 'Web']);
   });
+
+  it('matches keywords and hyphenated phrases in app descriptions', () => {
+    const garage = {
+      id: 'garage',
+      name: 'Garage',
+      category: 'Storage & Backup',
+      description: 'Self-hosted S3-compatible distributed object storage',
+    };
+    expect(matchesSearch(garage, 'object storage')).toBe(true);
+    expect(matchesSearch(garage, 's3 compatible')).toBe(true);
+    expect(matchesSearch(garage, 'self hosted')).toBe(true);
+    expect(matchesSearch(garage, 'passwords')).toBe(false);
+    expect(matchesSearch(weavestream, 'object storage')).toBe(false);
+  });
 });

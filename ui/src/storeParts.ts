@@ -6,15 +6,22 @@ export type AppPart = {
 
 const fold = (s: string) => s.toLowerCase().replace(/[-_\s]+/g, ' ');
 
-// By name, id, category or stack part, dashes and spaces alike: "uptime-kuma"
-// finds Uptime Kuma, and "weavestream api" finds the Weavestream stack.
+// By name, id, category, description or stack part, dashes and spaces alike:
+// "uptime-kuma" finds Uptime Kuma, "s3" finds Garage, and "weavestream api"
+// finds the Weavestream stack.
 export function matchesSearch(
-  a: { name: string; id: string; category?: string; parts?: AppPart[] },
+  a: { name: string; id: string; category?: string; description?: string; parts?: AppPart[] },
   search: string
 ): boolean {
   const q = fold(search.trim());
   if (!q) return true;
-  const fields = [a.name, a.id, a.category || '', ...(a.parts?.flatMap((p) => [p.name, p.id]) ?? [])];
+  const fields = [
+    a.name,
+    a.id,
+    a.category || '',
+    a.description || '',
+    ...(a.parts?.flatMap((p) => [p.name, p.id]) ?? []),
+  ];
   return fields.some((f) => fold(f).includes(q));
 }
 
