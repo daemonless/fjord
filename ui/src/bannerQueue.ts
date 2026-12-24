@@ -68,9 +68,11 @@ export function conditionTone(c: Condition): BannerTone {
 export function buildGlobalBannerQueue(input: GlobalQueueInput): GlobalBannerItem[] {
   const out: GlobalBannerItem[] = [];
   const onChecksPage = !input.selectedStack && input.currentView === 'system' && input.systemTab === 'checks';
+  const onSettingsPage = !input.selectedStack && input.currentView === 'settings';
 
   if (!onChecksPage) {
     for (const c of input.conditions || []) {
+      if (onSettingsPage && c.id === 'app-data-zfs') continue;
       const priority = c.severity === 'critical' ? 1 : c.severity === 'warning' ? 4 : 5;
       out.push({
         kind: 'condition',

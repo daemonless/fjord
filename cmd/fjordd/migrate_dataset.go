@@ -191,6 +191,40 @@ func zfsCreateHintForHost(ctx context.Context) string {
 	return fmt.Sprintf("zfs create -o mountpoint=%s %s/containers", defaultZFSSuggestedPath, pool)
 }
 
+func zfsHintForLocation(ctx context.Context, loc string, plan dataset.LocationPlan) string {
+	clean := filepath.Clean(strings.TrimSpace(loc))
+	pool := dataset.FirstPool(ctx)
+	if pool == "" {
+		pool = "zroot"
+	}
+	if plan.Creatable && plan.Dataset != "" {
+		return fmt.Sprintf("zfs create -o mountpoint=%s %s", clean, plan.Dataset)
+	}
+	// Only suggest converting a top-level mountpoint (such as /containers) in
+	// place; nested paths like /var/db/fjord/containers should move to /containers
+	// so we never create unmounted intermediate datasets under /var/db.
+	topLevel := strings.Count(clean, "/") == 1 && clean != "/"
+	ds := plan.Dataset
+	if ds == "" {
+		base := filepath.Base(clean)
+		if base == "" || base == "." || base == "/" {
+			base = "containers"
+		}
+		ds = pool + "/" + base
+	}
+	nonEmpty := strings.Contains(plan.Reason, "already has files")
+	if !nonEmpty && topLevel {
+		nonEmpty = dirHasEntries(clean)
+	}
+	if topLevel && nonEmpty {
+		return fmt.Sprintf(
+			"# Stop apps using %s first, then move it onto its own ZFS dataset:\nzfs create -o mountpoint=%s.zfs-new %s\ncp -a %s/. %s.zfs-new/\nmv %s %s.pre-zfs\nzfs set mountpoint=%s %s\n# Verify apps start cleanly, then remove %s.pre-zfs",
+			clean, clean, ds, clean, clean, clean, clean, clean, ds, clean,
+		)
+	}
+	return zfsCreateHintForHost(ctx)
+}
+
 // ownDataDirs returns app-data directories named after st.Name that st binds
 // into and no other stack shares.
 func (s *server) ownDataDirs(st *stack.Stack) []string {
@@ -1117,7 +1151,7 @@ func (s *server) inspectStorageLocation(ctx context.Context, loc string, hasZFS,
 		info.IsDataset = true
 		return info
 	}
-	info.ZFSCreateHint = hint
+	info.ZFSCreateHint = zfsHintForLocation(ctx, loc, plan)
 	if canCreate && plan.Creatable {
 		info.Creatable = true
 		info.TargetDataset = plan.Dataset
@@ -1199,6 +1233,7 @@ func (s *server) createAndSaveStorageDataset(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "persist: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.triggerConditions()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
@@ -1242,6 +1277,9 @@ func (s *server) handleStorageDatasets(w http.ResponseWriter, r *http.Request) {
 
 	for _, loc := range s.appDataLocations() {
 		resp.Locations = append(resp.Locations, s.inspectStorageLocation(ctx, loc, hasZFS, canCreate, resp.ZFSCreateHint))
+	}
+	if hasZFS && len(resp.Locations) > 0 && s.hasActiveCondition("app-data-zfs") == resp.Locations[0].IsDataset {
+		s.triggerConditions()
 	}
 	if preview := strings.TrimSpace(r.URL.Query().Get("preview")); preview != "" {
 		info := s.inspectStorageLocation(ctx, preview, hasZFS, canCreate, resp.ZFSCreateHint)

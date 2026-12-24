@@ -41,8 +41,12 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 			engines = append(engines, name)
 		}
 	}
+	appData := ""
+	if locs := s.appDataLocations(); len(locs) > 0 {
+		appData = locs[0]
+	}
 	// ?tz= is the browser's zone, for the timezone check to offer.
-	report := doctor.Run(ctx, doctor.Config{Engines: engines, FjordRoot: s.fjordRoot, TimeZone: r.URL.Query().Get("tz")})
+	report := doctor.Run(ctx, doctor.Config{Engines: engines, FjordRoot: s.fjordRoot, AppData: appData, TimeZone: r.URL.Query().Get("tz")})
 	complete := ctx.Err() == nil
 	if complete {
 		for _, c := range report.Checks {
@@ -91,7 +95,11 @@ func (s *server) handleSetupInstall(w http.ResponseWriter, r *http.Request) {
 	// Outlives the request: a closed tab must not SIGKILL pkg mid-transaction.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 	defer cancel()
-	cfg := doctor.Config{Engines: s.doctorEngines(), FjordRoot: s.fjordRoot, TimeZone: req.TimeZone}
+	appData := ""
+	if locs := s.appDataLocations(); len(locs) > 0 {
+		appData = locs[0]
+	}
+	cfg := doctor.Config{Engines: s.doctorEngines(), FjordRoot: s.fjordRoot, AppData: appData, TimeZone: req.TimeZone}
 	if r.URL.Query().Get("stream") == "1" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

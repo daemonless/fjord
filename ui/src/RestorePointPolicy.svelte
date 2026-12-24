@@ -24,6 +24,8 @@
   let dailyTime = '02:00';
   let eligibleToMove = false;
   let existingDataset = false;
+  let hasSourceDir = false;
+  let migrateReason = '';
   let saving = false;
 
   async function load(stackName: string) {
@@ -39,12 +41,16 @@
       if (d.dailyTime) dailyTime = d.dailyTime;
       eligibleToMove = false;
       existingDataset = false;
+      hasSourceDir = false;
+      migrateReason = '';
       if (hasZfs && !dataset) {
         const mr = await fetch(`/api/stacks/${encodeURIComponent(stackName)}/migrate-dataset`).catch(() => null);
         if (mr?.ok && loadedFor === stackName) {
           const md = await mr.json();
           eligibleToMove = !!md.eligible;
           existingDataset = !!md.existingDataset;
+          hasSourceDir = !!md.sourceDir;
+          migrateReason = (md.reason || '').trim();
         }
       }
     } catch {}
@@ -108,8 +114,12 @@
         <span class="text-xs text-fjord-fg-dim">
           {#if eligibleToMove && existingDataset}
             Off: uses an existing ZFS dataset not yet used by fjord.
-          {:else}
+          {:else if eligibleToMove || hasSourceDir}
             Off: uses a plain folder instead of its own ZFS dataset.
+          {:else if migrateReason}
+            Off: {migrateReason}.
+          {:else}
+            Off: no dedicated App data folder mounted.
           {/if}
         </span>
         {#if eligibleToMove}
@@ -117,9 +127,9 @@
             href="#/stacks/{encodeURIComponent(name)}/history"
             class="text-xs font-medium text-fjord-accent hover:underline"
           >{existingDataset ? 'Use dataset' : 'Move to dataset'}</a>
-        {:else}
+        {:else if hasSourceDir}
           <a
-            href="#/settings/maintenance"
+            href="#/settings/storage"
             class="text-xs font-medium text-fjord-accent hover:underline"
           >Set up ZFS</a>
         {/if}

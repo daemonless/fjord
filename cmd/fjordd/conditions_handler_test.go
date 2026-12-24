@@ -69,10 +69,17 @@ func TestOnHostCheckBecomesACondition(t *testing.T) {
 	now := time.Now()
 	conds, _ := conditionsFromChecks([]doctor.Result{
 		{ID: "pf-local", Optional: true, OnHost: true, Status: doctor.Warn},
+		{ID: "app-data-zfs", Optional: true, Status: doctor.Warn, Detail: "/containers is a plain folder"},
 		{ID: "extra", Optional: true, Status: doctor.Warn},
 	}, nil, now)
-	if len(conds) != 1 || conds[0].ID != "pf-local" || !conds[0].OnHost {
-		t.Fatalf("got %+v, want only pf-local, marked on-host", conds)
+	if len(conds) != 2 {
+		t.Fatalf("got %+v, want app-data-zfs and pf-local", conds)
+	}
+	if conds[0].ID != "app-data-zfs" || conds[0].Title != "Default App data folder is not on a ZFS dataset" {
+		t.Fatalf("first condition = %+v, want app-data-zfs warning condition", conds[0])
+	}
+	if conds[1].ID != "pf-local" || !conds[1].OnHost {
+		t.Fatalf("second condition = %+v, want pf-local marked on-host", conds[1])
 	}
 }
 

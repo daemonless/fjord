@@ -200,3 +200,66 @@ func TestStorageDatasetsOneClickCreateReplacesUnusedDefaultOrPreservesPopulatedD
 		t.Fatalf("expected [/containers, %s], got %v", defDir2, got2)
 	}
 }
+
+func TestStorageLocationTailoredZFSHints(t *testing.T) {
+	t.Setenv("FJORD_STORAGE_BASE", "")
+	root := t.TempDir()
+	nested := filepath.Join(root, "containers")
+	if err := os.MkdirAll(filepath.Join(nested, "radarr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveSettings(root, savedSettings{AppData: []string{"/containers", nested, "/apps"}}); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{
+		fjordRoot: root,
+		manager:   stack.NewManager(filepath.Join(root, "stacks")),
+	}
+	stubZFSStorageHooks(t, false,
+		func(dir string) dataset.LocationPlan {
+			if dir == "/apps" {
+				return dataset.LocationPlan{Path: "/apps", Dataset: "zroot/apps", Creatable: true}
+			}
+			return dataset.LocationPlan{Path: dir, Reason: dir + " already has files in it"}
+		},
+		func(dir string) (string, error) { return "zroot/apps", nil },
+	)
+
+	rec := httptest.NewRecorder()
+	s.handleStorageDatasets(rec, httptest.NewRequest(http.MethodGet, "/api/settings/storage/datasets", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET datasets = %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp storageDatasetsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Locations) != 3 {
+		t.Fatalf("locations = %+v, want 3", resp.Locations)
+	}
+
+	// Top-level non-empty /containers gets a copy-and-swap snippet for zroot/containers.
+	topLoc := resp.Locations[0]
+	for _, want := range []string{
+		"zfs create -o mountpoint=/containers.zfs-new zroot/containers",
+		"cp -a /containers/. /containers.zfs-new/",
+		"mv /containers /containers.pre-zfs",
+		"zfs set mountpoint=/containers zroot/containers",
+	} {
+		if !strings.Contains(topLoc.ZFSCreateHint, want) {
+			t.Errorf("top-level non-empty ZFSCreateHint missing %q:\n%s", want, topLoc.ZFSCreateHint)
+		}
+	}
+
+	// Nested non-empty /var/db/fjord/containers never suggests zroot/var/db/...; falls back to /containers.
+	nestedLoc := resp.Locations[1]
+	if strings.Contains(nestedLoc.ZFSCreateHint, "var/") || !strings.Contains(nestedLoc.ZFSCreateHint, "mountpoint=/containers") {
+		t.Fatalf("nested location should suggest /containers, got:\n%s", nestedLoc.ZFSCreateHint)
+	}
+
+	// Creatable location gets a 1-line zfs create hint tailored to /apps and zroot/apps.
+	appsLoc := resp.Locations[2]
+	if !appsLoc.Creatable || appsLoc.ZFSCreateHint != "zfs create -o mountpoint=/apps zroot/apps" {
+		t.Fatalf("unexpected creatable location hint: %+v", appsLoc)
+	}
+}

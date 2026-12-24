@@ -459,6 +459,15 @@
     [next[i], next[j]] = [next[j], next[i]];
     appData = next;
   }
+  async function makeLocationDefault(path: string) {
+    const clean = path.trim().replace(/\/+$/, '');
+    const next = [clean, ...appData.map((x) => x.trim().replace(/\/+$/, '')).filter((x) => x && x !== clean)];
+    appData = next;
+    await saveStorage();
+  }
+  $: defaultAppDataPath = (appData[0] || '').trim().replace(/\/+$/, '');
+  $: defaultLocInfo = storageDatasets?.locations?.find((l) => l.path === defaultAppDataPath);
+  $: otherDatasetLoc = storageDatasets?.locations?.find((l) => l.isDataset && l.path !== defaultAppDataPath);
   // Which inline help panel is open ('' = none); a click toggles, not a hover.
   let helpOpen: '' | 'appdata' | 'sets' = '';
   interface StorageLocationInfo {
@@ -1361,20 +1370,56 @@
             >{savingStorage ? 'Saving…' : 'Save'}</button
           >
         </div>
-        {#if storageDatasets?.hasZfs && storageDatasets.canCreateDataset && storageDatasets.suggestedLocation && !storageDatasets.locations.some((l) => l.isDataset) && !storageDatasets.locations.some((l) => l.creatable)}
-          <div class="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3.5 py-2.5">
-            <p class="max-w-prose text-xs text-fjord-fg-body">
-              Sits on the OS root dataset, so apps stored here cannot save ZFS restore points.
-              {#if storageDatasets.suggestedDataset}
-                Create <span class="font-mono">{storageDatasets.suggestedDataset}</span> at <span class="font-mono">{storageDatasets.suggestedLocation}</span> so new apps get their own dataset automatically.
+        {#if storageDatasets?.hasZfs && defaultLocInfo && !defaultLocInfo.isDataset}
+          <div class="mt-2.5 rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3.5 py-2.5 space-y-2.5">
+            {#if storageDatasets.canCreateDataset && defaultLocInfo.creatable && defaultLocInfo.targetDataset}
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <p class="max-w-prose text-xs text-fjord-fg-body">
+                  Default location <span class="font-mono">{defaultLocInfo.path}</span> is a plain folder on the OS root dataset.
+                  Create ZFS dataset <span class="font-mono">{defaultLocInfo.targetDataset}</span> so new apps get automatic restore points.
+                </p>
+                <button
+                  type="button"
+                  disabled={!!creatingStorageDataset}
+                  on:click={() => createStorageDataset(defaultLocInfo.path, true)}
+                  class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
+                >{creatingStorageDataset === defaultLocInfo.path ? 'Creating…' : 'Create ZFS dataset'}</button>
+              </div>
+            {:else}
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <p class="max-w-prose text-xs text-fjord-fg-body">
+                  Default location <span class="font-mono">{defaultLocInfo.path}</span> sits on the OS root dataset{defaultLocInfo.reason ? ` (${defaultLocInfo.reason})` : ''}, so new apps stored here cannot save ZFS restore points.
+                </p>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  {#if otherDatasetLoc}
+                    <button
+                      type="button"
+                      disabled={savingStorage}
+                      on:click={() => makeLocationDefault(otherDatasetLoc.path)}
+                      class="shrink-0 rounded-lg border border-fjord-border bg-fjord-inset px-3 py-1.5 text-xs font-medium text-fjord-fg hover:border-fjord-accent transition-colors disabled:opacity-50"
+                    >Make {otherDatasetLoc.path} default</button>
+                  {/if}
+                  {#if storageDatasets.canCreateDataset && storageDatasets.suggestedLocation && storageDatasets.suggestedLocation !== defaultLocInfo.path}
+                    <button
+                      type="button"
+                      disabled={!!creatingStorageDataset}
+                      on:click={() => createStorageDataset(storageDatasets?.suggestedLocation || '/containers', true)}
+                      class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
+                    >{creatingStorageDataset ? 'Creating…' : `Use ${storageDatasets.suggestedLocation} dataset`}</button>
+                  {/if}
+                </div>
+              </div>
+              {#if defaultLocInfo.zfsCreateHint || storageDatasets.zfsCreateHint}
+                <details class="text-xs">
+                  <summary class="cursor-pointer text-fjord-fg-muted hover:text-fjord-fg select-none">
+                    How to move <span class="font-mono">{defaultLocInfo.path}</span> onto a ZFS dataset
+                  </summary>
+                  <div class="mt-2">
+                    <FixSnippet fix={defaultLocInfo.zfsCreateHint || storageDatasets.zfsCreateHint || ''} />
+                  </div>
+                </details>
               {/if}
-            </p>
-            <button
-              type="button"
-              disabled={!!creatingStorageDataset}
-              on:click={() => createStorageDataset(storageDatasets?.suggestedLocation || '/containers', true)}
-              class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
-            >{creatingStorageDataset ? 'Creating…' : `Use ${storageDatasets.suggestedLocation} dataset`}</button>
+            {/if}
           </div>
         {/if}
         <p class="text-xs text-fjord-fg-dim mt-1.5">
@@ -2200,7 +2245,11 @@
                       </div>
                     {:else if nonDatasetLocs.length > 0 && datasetLocs.length > 0}
                       <div class="rounded-lg border border-fjord-border bg-fjord-card px-3 py-2 text-xs text-fjord-fg-muted">
-                        <span class="font-mono">{nonDatasetLocs.map((l) => l.path).join(', ')}</span> sits on the OS root dataset, so apps stored there cannot use restore points. New apps installed in <span class="font-mono">{datasetLocs[0].path}</span> get their own ZFS dataset automatically.
+                        {#if defaultLocInfo && !defaultLocInfo.isDataset}
+                          Default location <span class="font-mono">{defaultLocInfo.path}</span> sits on the OS root dataset, so new apps stored there cannot save ZFS restore points. Set up <span class="font-mono">{defaultLocInfo.path}</span> on ZFS or make <span class="font-mono">{datasetLocs[0].path}</span> the default in <button type="button" class="text-fjord-accent hover:underline" on:click={() => selectTab('storage')}>Settings → Storage</button>.
+                        {:else}
+                          <span class="font-mono">{nonDatasetLocs.map((l) => l.path).join(', ')}</span> sits on the OS root dataset, so apps stored there cannot use restore points. New apps installed in <span class="font-mono">{datasetLocs[0].path}</span> get their own ZFS dataset automatically.
+                        {/if}
                       </div>
                     {/if}
 

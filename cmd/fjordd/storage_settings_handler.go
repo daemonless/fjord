@@ -158,6 +158,7 @@ func (s *server) handleStorageSettings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "persist: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
+		s.triggerConditions()
 		out := map[string]any{"locations": s.appDataLocations()}
 		if createdDataset != "" {
 			out["dataset"] = createdDataset
