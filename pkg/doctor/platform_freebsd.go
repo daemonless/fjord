@@ -193,6 +193,9 @@ func platform(cfg Config) platformInfo {
 	if backend == "netavark" {
 		checks = forNetavark(checks, dnsPath)
 	}
+	if chk, ok := appDataZFSCheck(context.Background(), cfg.AppData); ok {
+		checks = append(checks, chk)
+	}
 	return platformInfo{os: "freebsd", mode: mode, canInstall: pkgErr == nil, checks: checks}
 }
 

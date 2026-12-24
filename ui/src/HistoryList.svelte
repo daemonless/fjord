@@ -95,6 +95,8 @@
   let rp: RestorePointsData | null = null;
   let migratePlan: MigratePreview | null = null;
   let zfsLocations: string[] = [];
+  let defaultPlainLoc: { path: string; creatable?: boolean; targetDataset?: string } | null = null;
+  let canCreateStorageDataset = false;
   let migrateModalOpen = false;
   let migrateKeepOld = true;
   let loading = true;
@@ -190,17 +192,26 @@
           if (sr.ok) {
             const sd = await sr.json();
             zfsLocations = (sd?.locations ?? []).filter((l: any) => l?.isDataset && l?.path).map((l: any) => l.path);
+            const first = sd?.locations?.[0];
+            defaultPlainLoc = sd?.hasZfs && first && !first.isDataset && first.path ? first : null;
+            canCreateStorageDataset = !!sd?.canCreateDataset;
           } else {
             zfsLocations = [];
+            defaultPlainLoc = null;
+            canCreateStorageDataset = false;
           }
         } else {
           migratePlan = null;
           zfsLocations = [];
+          defaultPlainLoc = null;
+          canCreateStorageDataset = false;
         }
       } else {
         rp = null;
         migratePlan = null;
         zfsLocations = [];
+        defaultPlainLoc = null;
+        canCreateStorageDataset = false;
       }
       failedToLoad = false;
     } catch {
@@ -628,6 +639,25 @@
               {/if}
             {:else if migratePlan && migratePlan.reason}
               <p class="text-xs text-fjord-fg-muted">{migratePlan.reason}.</p>
+              {#if defaultPlainLoc}
+                {#if canCreateStorageDataset && defaultPlainLoc.creatable && defaultPlainLoc.targetDataset}
+                  <div class="flex flex-wrap items-center justify-between gap-3 pt-0.5 text-xs text-fjord-fg-muted">
+                    <span>
+                      Default App data folder <span class="font-mono">{defaultPlainLoc.path}</span> is a plain folder on the OS root dataset. Create <span class="font-mono">{defaultPlainLoc.targetDataset}</span> so new App data folders get ZFS restore points.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={creatingZfsLoc || busy}
+                      class="shrink-0 rounded-md bg-fjord-accent px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                      on:click={() => createZfsAppDataLocation(defaultPlainLoc?.path || '/containers')}
+                    >{creatingZfsLoc ? 'Creating…' : `Create ${defaultPlainLoc.path} dataset`}</button>
+                  </div>
+                {:else}
+                  <p class="text-xs text-fjord-fg-muted">
+                    Default App data folder <span class="font-mono">{defaultPlainLoc.path}</span> sits on the OS root dataset instead of ZFS. Open <a href="#/settings/storage" class="text-fjord-accent hover:underline">Settings → Storage</a> to set up a ZFS dataset for new App data folders.
+                  </p>
+                {/if}
+              {/if}
             {:else}
               <p class="text-xs text-fjord-fg-muted">
                 Uses a plain folder instead of its own ZFS dataset. Check <a href="#/settings/storage" class="text-fjord-accent hover:underline">Settings → Storage</a> to configure a ZFS App data location.

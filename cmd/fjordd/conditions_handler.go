@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/daemonless/fjord/pkg/doctor"
@@ -40,12 +41,13 @@ type Condition struct {
 // conditionsState caches the active conditions from the background doctor loop
 // so GET /api/conditions never runs probes on a read path.
 type conditionsState struct {
-	mu        sync.Mutex
-	active    []Condition
-	since     map[string]time.Time
-	checkedAt time.Time
-	pkgMod    time.Time
-	wake      chan struct{}
+	mu         sync.Mutex
+	active     []Condition
+	since      map[string]time.Time
+	checkedAt  time.Time
+	pkgMod     time.Time
+	appDataSig string
+	wake       chan struct{}
 }
 
 func newConditionsState() *conditionsState {
@@ -99,6 +101,8 @@ func conditionTitle(r doctor.Result) string {
 		return "Host DHCP is running on every container interface"
 	case "pf-local":
 		return "Apps do not open at localhost on this host"
+	case "app-data-zfs":
+		return "Default App data folder is not on a ZFS dataset"
 	}
 	return r.Name
 }
@@ -110,7 +114,7 @@ func conditionsFromChecks(checks []doctor.Result, since map[string]time.Time, no
 	nextSince := make(map[string]time.Time, len(checks))
 	out := make([]Condition, 0)
 	for _, c := range checks {
-		if c.Optional && !c.OnHost {
+		if c.Optional && !c.OnHost && c.ID != "app-data-zfs" {
 			continue
 		}
 		if c.Status != doctor.Fail && c.Status != doctor.Warn {
@@ -184,6 +188,38 @@ func pkgDBModTime() time.Time {
 	return fi.ModTime()
 }
 
+// appDataMountSig returns a cheap stat signature (path + filesystem device ID)
+// for the default App data folder so mounting or creating a ZFS dataset in an
+// SSH shell wakes the condition loop within seconds instead of waiting 5m.
+func (s *server) appDataMountSig() string {
+	locs := s.appDataLocations()
+	if len(locs) == 0 || locs[0] == "" {
+		return ""
+	}
+	fi, err := os.Stat(locs[0])
+	if err != nil {
+		return "missing:" + locs[0]
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
+		return fmt.Sprintf("%s:%d", locs[0], uint64(st.Dev))
+	}
+	return "present:" + locs[0]
+}
+
+func (s *server) hasActiveCondition(id string) bool {
+	if s.conds == nil {
+		return false
+	}
+	s.conds.mu.Lock()
+	defer s.conds.mu.Unlock()
+	for _, c := range s.conds.active {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // triggerConditions schedules an immediate background condition check (used
 // when an operation hits a known runtime error such as a stale podman socket).
 func (s *server) triggerConditions() {
@@ -213,7 +249,11 @@ func (s *server) refreshConditions(ctx context.Context) []Condition {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	report := doctor.Run(cctx, doctor.Config{Engines: engines, FjordRoot: s.fjordRoot})
+	appData := ""
+	if locs := s.appDataLocations(); len(locs) > 0 {
+		appData = locs[0]
+	}
+	report := doctor.Run(cctx, doctor.Config{Engines: engines, FjordRoot: s.fjordRoot, AppData: appData})
 	return s.applyConditionsReport(engines, report)
 }
 
@@ -244,6 +284,7 @@ func (s *server) applyConditionsReport(engines []string, report doctor.Report) [
 	s.conds.since = nextSince
 	s.conds.checkedAt = now
 	s.conds.pkgMod = pkgDBModTime()
+	s.conds.appDataSig = s.appDataMountSig()
 	changed := conditionsChanged(prev, active)
 	s.conds.mu.Unlock()
 
@@ -332,10 +373,12 @@ func (s *server) runConditionsLoop() {
 				continue
 			}
 			mod := pkgDBModTime()
+			sig := s.appDataMountSig()
 			s.conds.mu.Lock()
 			prevMod := s.conds.pkgMod
+			prevSig := s.conds.appDataSig
 			s.conds.mu.Unlock()
-			if (!mod.IsZero() && !mod.Equal(prevMod)) || time.Since(lastFull) >= conditionsPollInterval {
+			if (!mod.IsZero() && !mod.Equal(prevMod)) || (sig != "" && sig != prevSig) || time.Since(lastFull) >= conditionsPollInterval {
 				s.refreshConditions(daemonCtx)
 				lastFull = time.Now()
 			}
@@ -382,7 +425,11 @@ func (s *server) handleConditionsFix(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 	defer cancel()
-	cfg := doctor.Config{Engines: s.doctorEngines(), FjordRoot: s.fjordRoot, TimeZone: req.TimeZone}
+	appData := ""
+	if locs := s.appDataLocations(); len(locs) > 0 {
+		appData = locs[0]
+	}
+	cfg := doctor.Config{Engines: s.doctorEngines(), FjordRoot: s.fjordRoot, AppData: appData, TimeZone: req.TimeZone}
 	var out bytes.Buffer
 	installErr := doctor.Install(ctx, cfg, req.ID, &out)
 	podman.ForgetNetworkBackend()

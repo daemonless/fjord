@@ -9,6 +9,7 @@
   import Adopt from './Adopt.svelte';
   import Spinner from './Spinner.svelte';
   import DirPicker from './DirPicker.svelte';
+  import FixSnippet from './FixSnippet.svelte';
   import FolderRows from './FolderRows.svelte';
   import SetupReady from './SetupReady.svelte';
   import Switch from './Switch.svelte';
@@ -81,6 +82,7 @@
     creatable?: boolean;
     targetDataset?: string;
     reason?: string;
+    zfsCreateHint?: string;
   };
   let appData = '';
   let existingLocations: string[] = [];
@@ -88,6 +90,8 @@
   let storageHasZfs = false;
   let canCreateDataset = false;
   let createZfsDataset = false;
+  let suggestedLocation = '';
+  let suggestedExists = false;
   let previewLocation: StoragePreviewInfo | null = null;
   let previewTimer: ReturnType<typeof setTimeout> | null = null;
   let previewSeq = 0;
@@ -145,6 +149,8 @@
         appDataDefault = init.appDataDefault;
         storageHasZfs = !!d.hasZfs;
         canCreateDataset = !!d.canCreateDataset;
+        suggestedLocation = d.suggestedLocation || '';
+        suggestedExists = !!d.suggestedExists;
         createZfsDataset = init.createDataset;
         if (storageHasZfs) {
           await loadStoragePreview(appData || appDataDefault);
@@ -521,6 +527,27 @@
           <p class="text-xs text-fjord-fg-dim mb-6">
             Backed by <span class="font-mono">{previewLocation.dataset}</span>. Each app gets its own dataset and restore points.
           </p>
+        {:else if storageHasZfs && previewLocation && !previewLocation.isDataset}
+          <div class="mt-2 mb-5 rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3.5 py-2.5 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p class="max-w-prose text-xs text-fjord-fg-body">
+                <span class="font-mono">{previewLocation.path}</span> sits on the OS root dataset ({previewLocation.reason || 'plain folder'}), so new apps stored here will not get automatic ZFS restore points.
+              </p>
+              {#if canCreateDataset && suggestedLocation && suggestedLocation !== previewLocation.path}
+                <button
+                  type="button"
+                  on:click={() => {
+                    appData = suggestedLocation;
+                    createZfsDataset = !suggestedExists;
+                  }}
+                  class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors"
+                >Use {suggestedLocation} (ZFS dataset)</button>
+              {/if}
+            </div>
+            {#if previewLocation.zfsCreateHint}
+              <FixSnippet fix={previewLocation.zfsCreateHint} />
+            {/if}
+          </div>
         {:else}
           <p class="text-xs text-fjord-fg-dim mb-6">Leave it empty to use <span class="font-mono">{appDataDefault}</span>.</p>
         {/if}
