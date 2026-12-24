@@ -50,6 +50,10 @@
             "type": "array",
             "items": { "type": "string", "minLength": 1 }
           },
+          "min_catalog_version": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+$"
+          },
           "parts": {
             "type": "array",
             "items": {

@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,45 @@ import (
 // LocalID is the reserved source id for a hand-seeded catalog at the cache
 // root. It has no URL: nothing to refresh, deletion means removing the files.
 const LocalID = "local"
+
+// SupportedCatalogVersion is the highest catalog/manifest schema version this
+// fjord binary understands. Catalog entries with a higher min_catalog_version
+// are hidden from the store instead of failing at install time.
+const SupportedCatalogVersion = "0.2"
+
+// CatalogVersionSupported reports whether this fjord binary satisfies an
+// entry's min_catalog_version (empty means 0.1 and is always supported).
+func CatalogVersionSupported(minVer string) bool {
+	s := strings.TrimSpace(minVer)
+	if s == "" {
+		return true
+	}
+	reqMaj, reqMin, ok := parseCatalogVersion(s)
+	if !ok {
+		return false
+	}
+	supMaj, supMin, ok := parseCatalogVersion(SupportedCatalogVersion)
+	if !ok {
+		return false
+	}
+	if reqMaj != supMaj {
+		return reqMaj < supMaj
+	}
+	return reqMin <= supMin
+}
+
+func parseCatalogVersion(v string) (int, int, bool) {
+	parts := strings.Split(v, ".")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	maj, err1 := strconv.Atoi(parts[0])
+	min, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || maj < 0 || min < 0 {
+		return 0, 0, false
+	}
+	return maj, min, true
+}
 
 // Source is one configured catalog: a base URL under which catalog.json,
 // icons/<id>.<ext> and manifests/<id>.yaml are published.
@@ -352,6 +392,9 @@ func (c *Cache) Merged() ([]byte, error) {
 			// the card (daemonless's FreeBSD jellyfin over linuxserver's).
 			osList := entryOS(a, doc.OS)
 			if c.RunsOn != nil && len(osList) > 0 && !c.RunsOn(osList) {
+				continue
+			}
+			if minVer, _ := a["min_catalog_version"].(string); !CatalogVersionSupported(minVer) {
 				continue
 			}
 			if len(osList) > 0 {
