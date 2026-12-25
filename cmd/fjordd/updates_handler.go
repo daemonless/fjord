@@ -26,6 +26,9 @@ import (
 // An engine that cannot report running images leaves Running empty, and the
 // check falls back to comparing the local tag.
 func (s *server) updateServices(ctx context.Context, st *stack.Stack) []updates.Service {
+	if st != nil && st.State != nil && st.State.PersistentJail {
+		return nil
+	}
 	list, _ := composepkg.ServiceImageList(st.Compose)
 	env := st.EnvMap()
 	running := map[string]engine.RunningImage{}

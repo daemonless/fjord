@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/engine"
@@ -36,9 +38,10 @@ type serviceView struct {
 	// Live is the address each network gave the running container. Kept apart
 	// from Networks[].IP, which is a pin: filling the pin with the lease made
 	// the editor save every DHCP address as a fixed one.
-	Live    map[string]string `json:"live,omitempty"`
-	Volumes []serviceVolume   `json:"volumes,omitempty"`
-	Ports   []engine.Port     `json:"ports,omitempty"`
+	Live        map[string]string   `json:"live,omitempty"`
+	RootStorage *engine.JailStorage `json:"rootStorage,omitempty"`
+	Volumes     []serviceVolume     `json:"volumes,omitempty"`
+	Ports       []engine.Port       `json:"ports,omitempty"`
 }
 
 // serviceVolume is one mount, named the way the person who set it up thinks of
@@ -68,6 +71,28 @@ func stackServices(st *stack.Stack, status engine.StackStatus) []serviceView {
 	}
 	attachStatus(out, status)
 	return out
+}
+
+// attachJailStorage populates the writable root filesystem storage row on a
+// persistent jail or container so operators see where `/` lives on the host
+// (overlay UpperDir, ZFS clone/dataset, or jail root) and how much it holds.
+func attachJailStorage(ctx context.Context, be engine.Backend, st *stack.Stack, views []serviceView) {
+	if st == nil || st.State == nil || !st.State.PersistentJail || len(views) == 0 {
+		return
+	}
+	pj, ok := be.(engine.PersistentJailer)
+	if !ok {
+		return
+	}
+	target := views[0].Container
+	if target == "" {
+		target = st.Name
+	}
+	storageCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if root, err := pj.JailStorage(storageCtx, target); err == nil && root != nil {
+		views[0].RootStorage = root
+	}
 }
 
 // nameServiceIfaces fills in what THIS service's container calls each of its

@@ -509,6 +509,16 @@ func SnapshotManual(ctx context.Context, name, stack, note string, at time.Time,
 	if err := Owned(ctx, name, stack); err != nil {
 		return "", err
 	}
+	return SnapshotManualUnowned(ctx, name, note, at, imagesJSON...)
+}
+
+// SnapshotManualUnowned creates a manual restore point on an engine-resolved
+// ZFS rootfs dataset (such as a persistent jail's ZFS layer) where ownership
+// was verified through the container/jail runtime rather than fjord:stack.
+func SnapshotManualUnowned(ctx context.Context, name, note string, at time.Time, imagesJSON ...string) (string, error) {
+	if !validDatasetName(name) {
+		return "", fmt.Errorf("invalid dataset name %q", name)
+	}
 	// Strip tabs and all ASCII control characters so fjord:note can never
 	// split tab-delimited `zfs list -H` fields when parsed back.
 	note = strings.TrimSpace(strings.Map(func(r rune) rune {
@@ -564,6 +574,15 @@ func SetSnapshotKeep(ctx context.Context, name, snap, stack string, keep bool) e
 	if err := Owned(ctx, name, stack); err != nil {
 		return err
 	}
+	return SetSnapshotKeepUnowned(ctx, name, snap, keep)
+}
+
+// SetSnapshotKeepUnowned toggles fjord:keep on a fjord-managed snapshot of an
+// engine-resolved ZFS rootfs dataset.
+func SetSnapshotKeepUnowned(ctx context.Context, name, snap string, keep bool) error {
+	if !validDatasetName(name) {
+		return fmt.Errorf("invalid dataset name %q", name)
+	}
 	if !IsFjordSnap(name, snap) {
 		return fmt.Errorf("%s is not one of fjord's snapshots of %s", snap, name)
 	}
@@ -585,6 +604,15 @@ func SetSnapshotKeep(ctx context.Context, name, snap, stack string, keep bool) e
 func DestroySnapshot(ctx context.Context, name, snap, stack string) (int64, error) {
 	if err := Owned(ctx, name, stack); err != nil {
 		return 0, err
+	}
+	return DestroySnapshotUnowned(ctx, name, snap)
+}
+
+// DestroySnapshotUnowned removes a fjord-managed snapshot on an engine-resolved
+// ZFS rootfs dataset.
+func DestroySnapshotUnowned(ctx context.Context, name, snap string) (int64, error) {
+	if !validDatasetName(name) {
+		return 0, fmt.Errorf("invalid dataset name %q", name)
 	}
 	if !IsFjordSnap(name, snap) {
 		return 0, fmt.Errorf("%s is not one of fjord's snapshots of %s", snap, name)

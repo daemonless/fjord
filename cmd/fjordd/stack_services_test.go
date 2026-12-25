@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -323,5 +325,74 @@ func TestStackServicesJailLease(t *testing.T) {
 	}
 	if got := linkHost(views, func(n string) bool { return n == "vlan6" }); got != "192.168.6.137" {
 		t.Fatalf("linkHost = %q", got)
+	}
+}
+
+type fakeJailStorageBackend struct {
+	engine.Backend
+	gotName string
+	storage *engine.JailStorage
+}
+
+func (f *fakeJailStorageBackend) Releases(context.Context) ([]engine.JailRelease, error) {
+	return nil, nil
+}
+func (f *fakeJailStorageBackend) CreateJail(context.Context, engine.PersistentJailSpec, io.Writer) error {
+	return nil
+}
+func (f *fakeJailStorageBackend) DestroyJail(context.Context, string, io.Writer) error { return nil }
+func (f *fakeJailStorageBackend) ListPackages(context.Context, string) ([]engine.JailPackage, error) {
+	return nil, nil
+}
+func (f *fakeJailStorageBackend) InstallPackages(context.Context, string, []string, io.Writer) error {
+	return nil
+}
+func (f *fakeJailStorageBackend) RemovePackage(context.Context, string, string, io.Writer) error {
+	return nil
+}
+func (f *fakeJailStorageBackend) ListServices(context.Context, string) ([]engine.JailService, error) {
+	return nil, nil
+}
+func (f *fakeJailStorageBackend) ControlService(context.Context, string, string, string, io.Writer) error {
+	return nil
+}
+func (f *fakeJailStorageBackend) SetServiceEnabled(context.Context, string, string, bool) error {
+	return nil
+}
+func (f *fakeJailStorageBackend) ApplyJailConfig(context.Context, *stack.Stack, io.Writer) error {
+	return nil
+}
+func (f *fakeJailStorageBackend) JailStorage(_ context.Context, name string) (*engine.JailStorage, error) {
+	f.gotName = name
+	return f.storage, nil
+}
+
+func TestAttachJailStoragePersistentOnly(t *testing.T) {
+	be := &fakeJailStorageBackend{
+		storage: &engine.JailStorage{
+			Driver:        "overlay",
+			Path:          "/var/lib/containers/storage/overlay/abc/diff",
+			WritableBytes: 150009791,
+		},
+	}
+	regular := &stack.Stack{Name: "radarr", Compose: "services:\n  radarr:\n    image: ghcr.io/org/radarr:latest\n"}
+	regViews := stackServices(regular, engine.StackStatus{})
+	attachJailStorage(context.Background(), be, regular, regViews)
+	if regViews[0].RootStorage != nil {
+		t.Fatalf("regular stack got unexpected RootStorage: %+v", regViews[0].RootStorage)
+	}
+
+	jail := &stack.Stack{
+		Name:    "devbox",
+		Compose: "services:\n  devbox:\n    image: docker.io/library/debian:stable-slim\n",
+		State:   &stack.State{PersistentJail: true},
+	}
+	jailViews := stackServices(jail, engine.StackStatus{})
+	attachJailStorage(context.Background(), be, jail, jailViews)
+	if be.gotName != "devbox" {
+		t.Fatalf("gotName = %q, want devbox", be.gotName)
+	}
+	if jailViews[0].RootStorage == nil || jailViews[0].RootStorage.Driver != "overlay" || jailViews[0].RootStorage.WritableBytes != 150009791 {
+		t.Fatalf("unexpected RootStorage: %+v", jailViews[0].RootStorage)
 	}
 }

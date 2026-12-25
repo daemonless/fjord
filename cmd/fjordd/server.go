@@ -290,6 +290,9 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/apps/", s.handleAppRoutes)
 	mux.HandleFunc("/api/adopt", s.handleAdopt)
 	mux.HandleFunc("/api/adopt/names", s.handleAdoptable)
+	mux.HandleFunc("/api/jails/bases", s.handleJailBases)
+	mux.HandleFunc("/api/jails/base-tags", s.handleJailBaseTags)
+	mux.HandleFunc("/api/jails/create", s.handleJailCreate)
 	mux.HandleFunc("/api/stacks", s.handleStacksList)
 	mux.HandleFunc("/api/stacks/reorder", s.handleReorder) // exact match beats the subtree below
 	mux.HandleFunc("/api/stacks/", s.handleStackRoutes)

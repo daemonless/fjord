@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +35,8 @@ type apiExecSession struct {
 	argv0     string // what was exec'd; reap checks the pid still runs it
 	shellEnv  string // FJORD_SHELL=<token> inherited by children in the jail
 	http      httpDoer
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func (s *apiExecSession) Read(p []byte) (int, error)  { return s.rd.Read(p) }
@@ -48,11 +51,13 @@ func (s *apiExecSession) Write(p []byte) (int, error) { return s.conn.Write(p) }
 // exits right after, and a reap left running in the background never
 // finished -- the shell outlived fjordd and blocked the next update.
 func (s *apiExecSession) Close() error {
-	err := s.conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	s.reap(ctx)
-	return err
+	s.closeOnce.Do(func() {
+		s.closeErr = s.conn.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.reap(ctx)
+	})
+	return s.closeErr
 }
 
 // reap kills the exec'd process (best-effort): libpod has no remove-exec

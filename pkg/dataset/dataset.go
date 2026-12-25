@@ -494,6 +494,40 @@ func SnapshotScheduled(ctx context.Context, name string, at time.Time, imagesJSO
 	return snap, nil
 }
 
+// SnapshotAtSuffix creates <name>@<shortSnap> with optional fjord:note and
+// fjord:images so a persistent jail's rootfs dataset and owned App-data dataset
+// can share matching restore-point snapshot names.
+func SnapshotAtSuffix(ctx context.Context, name, shortSnap, note, imagesJSON string) (string, error) {
+	if !validDatasetName(name) || shortSnap == "" || strings.ContainsAny(shortSnap, "/@# \t\r\n") {
+		return "", fmt.Errorf("invalid snapshot target %s@%s", name, shortSnap)
+	}
+	snap := name + "@" + shortSnap
+	if !IsFjordSnap(name, snap) {
+		return "", fmt.Errorf("%s is not a fjord snapshot name", snap)
+	}
+	args := []string{"snapshot"}
+	if note = strings.TrimSpace(note); note != "" {
+		note = strings.Map(func(r rune) rune {
+			if r < 0x20 || r == 0x7f {
+				return ' '
+			}
+			return r
+		}, note)
+		if runes := []rune(note); len(runes) > 120 {
+			note = string(runes[:120])
+		}
+		args = append(args, "-o", PropNote+"="+note)
+	}
+	if imagesJSON != "" {
+		args = append(args, "-o", PropImages+"="+imagesJSON)
+	}
+	args = append(args, snap)
+	if _, err := run(ctx, args...); err != nil {
+		return "", fmt.Errorf("zfs snapshot %s: %w", snap, err)
+	}
+	return snap, nil
+}
+
 // PruneAutomaticSnapshots removes automatic restore points (pre-update and
 // scheduled) older than maxAge using deferred destroy (-d), while always
 // keeping the newest unkept countable automatic restore point whatever its age

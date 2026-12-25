@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -34,6 +35,12 @@ func requireSnapshot(ctx context.Context) bool {
 // the changes a Save left pending cleared as they land.
 // services nil is the whole stack.
 func (s *server) updateStream(ctx context.Context, st *stack.Stack, read uint64, services []string, record bool) (io.ReadCloser, error) {
+	isJail := st != nil && st.State != nil && st.State.PersistentJail
+	if isJail {
+		if status, serr := s.backendFor(st).Status(ctx, st); serr == nil && status.State != "running" {
+			return nil, httpError{http.StatusConflict, st.Name + " is stopped; start it first to upgrade its packages"}
+		}
+	}
 	var snapNote string
 	if record {
 		var snapErr error
@@ -41,15 +48,20 @@ func (s *server) updateStream(ctx context.Context, st *stack.Stack, read uint64,
 		if snapErr != nil && requireSnapshot(ctx) {
 			return nil, fmt.Errorf("%w: %w", errSnapshotAborted, snapErr)
 		}
-		s.recordRollback(ctx, st, services)
+		if !isJail {
+			s.recordRollback(ctx, st, services)
+		}
 	}
 	note := snapNote + keptNote(s.keepAddresses(ctx, st))
 	stream, err := s.backendFor(st).Update(watchable(ctx, st.Name), st, services)
 	if err != nil {
 		return nil, err
 	}
-	// An update recreates what it touches, from the saved config.
-	stream = s.clearPendingAfter(st.Name, services, read, stream)
+	// An update of an image stack recreates what it touches from the saved config;
+	// a persistent jail package upgrade does not apply pending compose changes.
+	if !isJail {
+		stream = s.clearPendingAfter(st.Name, services, read, stream)
+	}
 	if note != "" {
 		stream = struct {
 			io.Reader

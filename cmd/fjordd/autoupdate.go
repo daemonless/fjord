@@ -200,14 +200,15 @@ type autoRetag struct{ service, tag string }
 // autoAction is what the planner decided for one stack: the services to
 // update (and retag first), or why nothing.
 type autoAction struct {
-	Stack    string
-	Services []string
-	Retags   []autoRetag
-	Unholds  map[string]string // service -> image to give back before updating
-	Keys     map[string]string // service -> what its update installs
-	From, To string            // for the banner, when it fails
-	Result   string            // "" (act), waiting, skipped
-	Reason   string
+	Stack          string
+	Services       []string
+	Retags         []autoRetag
+	Unholds        map[string]string // service -> image to give back before updating
+	Keys           map[string]string // service -> what its update installs
+	From, To       string            // for the banner, when it fails
+	Result         string            // "" (act), waiting, skipped
+	Reason         string
+	PersistentJail bool
 }
 
 func formatSoakUntil(until, now time.Time) string {
@@ -363,12 +364,40 @@ func (s *server) autoUpdate(trigger string, window time.Time, end string) bool {
 	}
 	sort.Strings(names)
 	var planned []autoAction
+	plannedNames := map[string]bool{}
 	for _, name := range names {
 		act, ok := s.planStack(name, cached[name], decideAt)
 		if !ok || (act.Result == "" && len(act.Services) == 0) {
 			continue
 		}
 		planned = append(planned, act)
+		plannedNames[name] = true
+	}
+	// Persistent jails opt in to Keep up to date per jail (default off). When
+	// enabled, upgrade packages inside running jails during the window after
+	// taking a ZFS restore point, skipping stopped jails cleanly.
+	if allStacks, lerr := s.manager.List(); lerr == nil {
+		for _, item := range allStacks {
+			if plannedNames[item.Name] {
+				continue
+			}
+			state, _ := s.manager.LoadState(item.Name)
+			if state == nil || !state.PersistentJail || state.DesiredState == "deleting" || !policyIsOn(state.UpdatePolicy) {
+				continue
+			}
+			full, gerr := s.manager.Get(item.Name)
+			if gerr != nil {
+				continue
+			}
+			act := autoAction{Stack: item.Name, Services: []string{item.Name}, PersistentJail: true}
+			sctx, scancel := context.WithTimeout(daemonCtx, 10*time.Second)
+			live, serr := s.backendFor(full).Status(sctx, full)
+			scancel()
+			if full.LeftStopped() || (serr == nil && live.State != "running") {
+				act.Result, act.Reason = "skipped", "stopped"
+			}
+			planned = append(planned, act)
+		}
 	}
 	if len(planned) > 0 {
 		items := make([]bgJobItem, len(planned))
@@ -603,6 +632,14 @@ func (s *server) autoUpdateStack(act autoAction) autoResult {
 		}
 		res.Result, res.Reason = "failed", why
 		s.recordFailureNotice(act.Stack, stack.NoticeAutoUpdateNoSnapshot, why, time.Now())
+		return res
+	}
+	if act.PersistentJail {
+		// Persistent jails upgrade packages in place rather than pulling a new
+		// OCI image digest; their pre-update ZFS restore point is pinned on
+		// failure so the rootfs can be restored in one click.
+		res.Result, res.Reason = "failed", why
+		s.recordFailureNotice(act.Stack, stack.NoticeAutoUpdate, res.Reason, time.Now())
 		return res
 	}
 	back, backWhy := s.autoRollback(act, prevCompose, prevEnv, state)
@@ -883,7 +920,7 @@ func (s *server) unasked() []string {
 	}
 	var out []string
 	for _, st := range stacks {
-		if state, _ := s.manager.LoadState(st.Name); state != nil && state.UpdatePolicy == "" && state.DesiredState != "deleting" {
+		if state, _ := s.manager.LoadState(st.Name); state != nil && !state.PersistentJail && state.UpdatePolicy == "" && state.DesiredState != "deleting" {
 			out = append(out, st.Name)
 		}
 	}
@@ -975,6 +1012,10 @@ func (s *server) autoUpdateAll(w http.ResponseWriter, r *http.Request) {
 	for _, st := range stacks {
 		state, _ := s.manager.LoadState(st.Name)
 		if state != nil && state.DesiredState == "deleting" {
+			continue
+		}
+		// Persistent jails keep unattended package upgrades opt-in per jail.
+		if *req.On && state != nil && state.PersistentJail {
 			continue
 		}
 		cur := ""

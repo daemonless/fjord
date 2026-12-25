@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/daemonless/fjord/pkg/dataset"
+	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/history"
 	"github.com/daemonless/fjord/pkg/manifest"
 	"github.com/daemonless/fjord/pkg/stack"
@@ -36,6 +37,68 @@ func resolveStackDataset(ctx context.Context, name string, state *stack.State) s
 	return ""
 }
 
+// resolveStackDatasets returns a stack's primary ZFS dataset, an optional
+// companion ZFS dataset (when a persistent jail has BOTH a ZFS root filesystem
+// and its own fjord:stack App-data ZFS dataset), and whether the primary
+// dataset is a persistent jail rootfs (restored via in-place rollback).
+func (s *server) resolveStackDatasets(ctx context.Context, st *stack.Stack) (primary, companion string, isJailRoot bool) {
+	if st == nil {
+		return "", "", false
+	}
+	isJail := s != nil && st.State != nil && st.State.PersistentJail
+	if !isJail {
+		return resolveStackDataset(ctx, st.Name, st.State), "", false
+	}
+
+	var appDS string
+	if st.State != nil && st.State.Dataset != "" {
+		appDS = st.State.Dataset
+	} else if len(s.ownDataDirs(st)) > 0 {
+		appDS = resolveStackDataset(ctx, st.Name, st.State)
+	}
+
+	var rootDS string
+	if pj, ok := s.backendFor(st).(engine.PersistentJailer); ok {
+		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		root, err := pj.JailStorage(qctx, st.Name)
+		cancel()
+		if err == nil && root != nil && root.Dataset != "" {
+			rootDS = root.Dataset
+		}
+	}
+
+	if rootDS != "" {
+		if appDS != "" && appDS != rootDS {
+			companion = appDS
+		}
+		return rootDS, companion, true
+	}
+	if appDS != "" {
+		return appDS, "", false
+	}
+	return "", "", false
+}
+
+// resolveEffectiveDataset returns a stack's primary ZFS dataset and whether it
+// is a persistent jail root filesystem dataset (isJailRoot=true).
+func (s *server) resolveEffectiveDataset(ctx context.Context, st *stack.Stack) (ds string, isJailRoot bool) {
+	primary, _, isRoot := s.resolveStackDatasets(ctx, st)
+	return primary, isRoot
+}
+
+func mirrorCompanionSnapshot(ctx context.Context, companion, primarySnap, note, imagesJSON string) {
+	if companion == "" || primarySnap == "" {
+		return
+	}
+	_, shortSnap, ok := strings.Cut(primarySnap, "@")
+	if !ok || shortSnap == "" {
+		return
+	}
+	if _, err := dataset.SnapshotAtSuffix(ctx, companion, shortSnap, note, imagesJSON); err != nil {
+		log.Printf("companion snapshot %s@%s: %v", companion, shortSnap, err)
+	}
+}
+
 // shouldSkipSnapshotPrune reports whether automatic snapshot pruning should be
 // paused for name so a failing stack never ages out its last good snapshot.
 func (s *server) shouldSkipSnapshotPrune(name string, state *stack.State) bool {
@@ -51,15 +114,40 @@ func (s *server) pinUpdateSnapshotOnFailure(ctx context.Context, name string, st
 	if state == nil || state.UpdateSnapshot == "" {
 		return
 	}
-	ds := resolveStackDataset(ctx, name, state)
+	var ds, companion string
+	var isJailRoot bool
+	if s != nil && state.PersistentJail {
+		st, _ := s.manager.Get(name)
+		if st == nil {
+			st = &stack.Stack{Name: name, State: state}
+		}
+		ds, companion, isJailRoot = s.resolveStackDatasets(ctx, st)
+	} else {
+		ds = resolveStackDataset(ctx, name, state)
+	}
 	if ds == "" {
 		ds, _, _ = strings.Cut(state.UpdateSnapshot, "@")
+		isJailRoot = state.PersistentJail
 	}
 	if ds == "" {
 		return
 	}
-	if err := setSnapshotKeepFn(ctx, ds, state.UpdateSnapshot, name, true); err != nil {
+	var err error
+	if isJailRoot {
+		err = dataset.SetSnapshotKeepUnowned(ctx, ds, state.UpdateSnapshot, true)
+	} else {
+		err = setSnapshotKeepFn(ctx, ds, state.UpdateSnapshot, name, true)
+	}
+	if err != nil {
 		log.Printf("pin failed update snapshot %s: %v", state.UpdateSnapshot, err)
+	}
+	if companion != "" {
+		if _, shortSnap, ok := strings.Cut(state.UpdateSnapshot, "@"); ok && shortSnap != "" {
+			compSnap := companion + "@" + shortSnap
+			if dataset.SnapshotExists(ctx, compSnap) {
+				_ = setSnapshotKeepFn(ctx, companion, compSnap, name, true)
+			}
+		}
 	}
 }
 
@@ -109,7 +197,7 @@ func (s *server) snapshotBeforeUpdate(ctx context.Context, st *stack.Stack) (str
 	}
 	snapCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	ds := resolveStackDataset(snapCtx, st.Name, st.State)
+	ds, companion, _ := s.resolveStackDatasets(snapCtx, st)
 	if ds == "" {
 		clearStale()
 		return "", nil
@@ -122,8 +210,12 @@ func (s *server) snapshotBeforeUpdate(ctx context.Context, st *stack.Stack) (str
 		log.Printf("update %s: snapshot %s: %v", st.Name, ds, err)
 		return "[fjord] no snapshot of its data before this update: " + err.Error() + "\n", err
 	}
+	mirrorCompanionSnapshot(snapCtx, companion, snap, "", imagesJSON)
 	if !s.shouldSkipSnapshotPrune(st.Name, st.State) {
 		_, _ = pruneAutomaticSnapshotsFn(snapCtx, ds, time.Duration(retDays)*24*time.Hour, now.UTC())
+		if companion != "" {
+			_, _ = pruneAutomaticSnapshotsFn(snapCtx, companion, time.Duration(retDays)*24*time.Hour, now.UTC())
+		}
 	}
 	if err := s.manager.UpdateState(st.Name, func(state *stack.State) *stack.State {
 		if state == nil {

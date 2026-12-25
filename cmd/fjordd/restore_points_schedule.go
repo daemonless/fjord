@@ -151,7 +151,9 @@ func (s *server) restorePointCounts() (ready, daily, total int) {
 			continue
 		}
 		total++
-		if ds := resolveStackDataset(ctx, st.Name, state); ds != "" {
+		stCopy := *st
+		stCopy.State = state
+		if ds, _ := s.resolveEffectiveDataset(ctx, &stCopy); ds != "" {
 			ready++
 			if effectiveRestorePointPolicy(state) == rpPolicyDaily {
 				daily++
@@ -378,9 +380,10 @@ func (s *server) runDailyRestorePointsPass(trigger string, now time.Time) rpRunR
 		return rec
 	}
 	type rpTarget struct {
-		st    *stack.Stack
-		state *stack.State
-		ds    string
+		st        *stack.Stack
+		state     *stack.State
+		ds        string
+		companion string
 	}
 	var targets []rpTarget
 	for _, st := range stacks {
@@ -394,11 +397,13 @@ func (s *server) runDailyRestorePointsPass(trigger string, now time.Time) rpRunR
 		if effectiveRestorePointPolicy(state) != rpPolicyDaily {
 			continue
 		}
-		ds := resolveStackDataset(ctx, st.Name, state)
+		stCopy := *st
+		stCopy.State = state
+		ds, companion, _ := s.resolveStackDatasets(ctx, &stCopy)
 		if ds == "" {
 			continue
 		}
-		targets = append(targets, rpTarget{st: st, state: state, ds: ds})
+		targets = append(targets, rpTarget{st: st, state: state, ds: ds, companion: companion})
 	}
 
 	var jobID string
@@ -444,10 +449,17 @@ func (s *server) runDailyRestorePointsPass(trigger string, now time.Time) rpRunR
 		if !alreadyExists && !skipped {
 			s.jobs.setPhase(jobID, st.Name, "Saving restore point", 0, 0)
 			_, imagesJSON := currentStackVersionImage(ctx, s, st)
-			_, snapErr = snapshotScheduledFn(ctx, ds, snapAt, imagesJSON)
+			var createdSnap string
+			createdSnap, snapErr = snapshotScheduledFn(ctx, ds, snapAt, imagesJSON)
+			if snapErr == nil && tgt.companion != "" {
+				mirrorCompanionSnapshot(ctx, tgt.companion, createdSnap, "", imagesJSON)
+			}
 		}
 		if snapErr == nil && !s.shouldSkipSnapshotPrune(st.Name, state) {
 			_, _ = pruneAutomaticSnapshotsFn(ctx, ds, maxAge, now.UTC())
+			if tgt.companion != "" {
+				_, _ = pruneAutomaticSnapshotsFn(ctx, tgt.companion, maxAge, now.UTC())
+			}
 		}
 		unlock()
 

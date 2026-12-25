@@ -37,6 +37,9 @@ func (b *Backend) Capabilities() engine.Capabilities {
 		// start needs), so nothing can tell it to come back. fjord's start on
 		// boot follows these.
 		RestartPolicies: []string{"unless-stopped", "always", "no"},
+		LinuxCompat:     true,
+		PersistentJails: true,
+		NativeReleases:  true,
 	}
 }
 

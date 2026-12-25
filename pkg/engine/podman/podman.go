@@ -46,9 +46,10 @@ func NewBackend() engine.Backend {
 // treated as always available where fjord runs (the podman socket's health is
 // reported separately by the doctor).
 var Descriptor = engine.Descriptor{
-	Name:        "podman",
-	Description: "OCI containers via podman + podman-compose.",
-	Package:     "podman",
+	Name:            "podman",
+	Description:     "OCI containers via podman + podman-compose.",
+	Package:         "podman",
+	PersistentJails: true,
 	Available: func() (bool, string, string) {
 		if _, err := exec.LookPath("podman"); err != nil {
 			return false, "podman not found in PATH", ""
@@ -60,6 +61,10 @@ var Descriptor = engine.Descriptor{
 
 // Up brings a stack up. Streamed as create-then-start.
 func (b *Backend) Up(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		engine.InvalidateJailStorage(s.Name)
+		return streamPodmanCmd(ctx, "start", s.Name), nil
+	}
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
@@ -412,6 +417,10 @@ func (b *Backend) removeOrphanStorage(ctx context.Context, w io.Writer, project 
 // still present afterwards are force-removed (rm -f ignores exec sessions),
 // then the leftover compose network is dropped.
 func (b *Backend) Down(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		engine.InvalidateJailStorage(s.Name)
+		return streamPodmanCmd(ctx, "stop", s.Name), nil
+	}
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
@@ -467,6 +476,10 @@ func (b *Backend) Down(ctx context.Context, s *stack.Stack) (io.ReadCloser, erro
 // the old instance releases them -> "address already in use". Stopping first
 // frees the port, then start rebinds it cleanly. Streamed as two steps.
 func (b *Backend) Restart(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		engine.InvalidateJailStorage(s.Name)
+		return streamPodmanCmd(ctx, "restart", s.Name), nil
+	}
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
@@ -502,6 +515,9 @@ func (b *Backend) Restart(ctx context.Context, s *stack.Stack) (io.ReadCloser, e
 // them (see composepkg.WithDependents) but keeps the image it has -- updating
 // the database must not quietly update the server too.
 func (b *Backend) Update(ctx context.Context, s *stack.Stack, services []string) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		return persistentPodmanUpgrade(ctx, s.Name), nil
+	}
 	recreate := services
 	if len(services) > 0 {
 		recreate = composepkg.WithDependents(s.Compose, services)
@@ -577,6 +593,16 @@ func (b *Backend) notRunning(ctx context.Context, s *stack.Stack, services []str
 // session) is force-removed and retried, each container is checked to be new,
 // and the result is watched for the health window. Implements engine.Recreator.
 func (b *Backend) Recreate(ctx context.Context, s *stack.Stack, services []string) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		pr, pw := io.Pipe()
+		go func() {
+			defer pw.Close()
+			if err := b.ApplyJailConfig(ctx, s, pw); err != nil {
+				fmt.Fprintf(pw, "[error] %v\n", err)
+			}
+		}()
+		return pr, nil
+	}
 	recreate := composepkg.WithDependents(s.Compose, services)
 	pr, pw := io.Pipe()
 	go func() {

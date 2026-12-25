@@ -121,6 +121,9 @@ type State struct {
 	// count, first/last timestamps, last message, and dismissed state. Cleared
 	// automatically when the corresponding unattended task succeeds again.
 	FailureNotices []FailureNotice `json:"failure_notices,omitempty"`
+	// PersistentJail marks a first-class persistent OS jail or container
+	// (Stop stops in place without destroying; Update runs package upgrades).
+	PersistentJail bool `json:"persistent_jail,omitempty"`
 }
 
 // Unattended failure notice kinds.
