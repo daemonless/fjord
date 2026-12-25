@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -10,6 +11,63 @@ import (
 	"strings"
 	"syscall"
 )
+
+// LoginShellCmd returns a POSIX /bin/sh invocation that looks up the current
+// user's login shell in /etc/passwd (so `chsh -s` persists across reconnects),
+// exports SHELL/HOME/USER, moves from `/` into the user's home directory, and
+// execs the resolved shell with `-l` (falling back safely to /bin/sh when
+// /etc/passwd is missing, points to nologin/false, or names an absent binary).
+func LoginShellCmd() []string {
+	return []string{"/bin/sh", "-c", loginShellScriptFor("/etc/passwd", "-l")}
+}
+
+func loginShellScriptFor(passwdPath, loginFlag string) string {
+	execTail := `exec "$sh_bin"`
+	if loginFlag != "" {
+		execTail = `exec "$sh_bin" ` + loginFlag
+	}
+	return fmt.Sprintf(`u=$(id -u 2>/dev/null || echo 0)
+pw_file=%q
+sh_bin=""
+home_dir=""
+user_name=""
+if [ -r "$pw_file" ]; then
+	while IFS=: read -r pw_name _ pw_uid _ _ pw_home pw_shell || [ -n "$pw_name" ]; do
+		if [ "$pw_uid" = "$u" ]; then
+			user_name="$pw_name"
+			home_dir="$pw_home"
+			sh_bin="$pw_shell"
+			break
+		fi
+	done < "$pw_file"
+fi
+case "$sh_bin" in
+	""|*/nologin|*/false) sh_bin="" ;;
+	/*) [ -x "$sh_bin" ] || sh_bin="" ;;
+	*)
+		found=""
+		for d in /usr/local/bin /bin /usr/bin; do
+			if [ -x "$d/$sh_bin" ]; then
+				found="$d/$sh_bin"
+				break
+			fi
+		done
+		sh_bin="$found"
+		;;
+esac
+[ -n "$sh_bin" ] || sh_bin=/bin/sh
+export SHELL="$sh_bin"
+if [ -n "$user_name" ] && [ -z "${USER:-}" ]; then
+	export USER="$user_name" LOGNAME="$user_name"
+fi
+if [ -n "$home_dir" ] && [ -z "${HOME:-}" -o "${HOME:-}" = "/" ]; then
+	export HOME="$home_dir"
+fi
+if [ "$(pwd 2>/dev/null)" = "/" ] && [ -n "$home_dir" ] && [ -d "$home_dir" ]; then
+	cd "$home_dir" 2>/dev/null || true
+fi
+%s`, passwdPath, execTail)
+}
 
 // NewShellEnv returns a unique FJORD_SHELL=<hex> environment assignment tagged
 // onto an interactive shell session so Close can reap background children the

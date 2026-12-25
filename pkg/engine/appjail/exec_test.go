@@ -3,9 +3,12 @@ package appjail
 import (
 	"reflect"
 	"testing"
+
+	"github.com/daemonless/fjord/pkg/engine"
 )
 
 func TestExecArgs(t *testing.T) {
+	loginCmd := engine.LoginShellCmd()
 	cases := []struct {
 		name     string
 		jail     string
@@ -20,7 +23,7 @@ func TestExecArgs(t *testing.T) {
 			isOCI:    true,
 			shellEnv: "FJORD_SHELL=abc123",
 			cmd:      nil,
-			want:     []string{"oci", "exec", "-e", "TERM=xterm-256color", "-e", "FJORD_SHELL=abc123", "healthchecks_app", "/bin/sh"},
+			want:     append([]string{"oci", "exec", "-e", "TERM=xterm-256color", "-e", "FJORD_SHELL=abc123", "healthchecks_app"}, loginCmd...),
 		},
 		{
 			name:     "oci custom command",
@@ -36,7 +39,7 @@ func TestExecArgs(t *testing.T) {
 			isOCI:    false,
 			shellEnv: "FJORD_SHELL=abc123",
 			cmd:      nil,
-			want:     []string{"cmd", "jexec", "plain_jail", "-l", "env", "TERM=xterm-256color", "FJORD_SHELL=abc123", "/bin/sh"},
+			want:     append([]string{"cmd", "jexec", "plain_jail", "-e", "TERM=xterm-256color", "-e", "FJORD_SHELL=abc123"}, loginCmd...),
 		},
 	}
 	for _, tc := range cases {

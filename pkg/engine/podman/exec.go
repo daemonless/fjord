@@ -90,7 +90,7 @@ func (s *apiExecSession) reap(ctx context.Context) {
 	// exit and the host recycle its pid onto an unrelated daemon -- and
 	// fjordd is root, so the stray SIGKILL would land. os.FindProcess never
 	// errors on Unix, so it is no guard at all; the command check is.
-	if runsArgv0(st.Pid, s.argv0) {
+	if runsSession(st.Pid, s.argv0, s.shellEnv) {
 		if p, err := os.FindProcess(st.Pid); err == nil && p.Signal(syscall.SIGKILL) == nil {
 			return
 		}
@@ -122,6 +122,33 @@ func (s *apiExecSession) post(ctx context.Context, u string, body io.Reader) (*h
 	}
 	req.Header.Set("Content-Type", "application/json")
 	return s.http.Do(req)
+}
+
+// runsSession reports whether pid is still the exec'd session process, either
+// by program name (runsArgv0) or by carrying this session's unique FJORD_SHELL
+// token after LoginShellCmd replaces /bin/sh with the user's login shell.
+func runsSession(pid int, argv0, shellEnv string) bool {
+	if runsArgv0(pid, argv0) {
+		return true
+	}
+	if shellEnv == "" || pid <= 1 {
+		return false
+	}
+	if raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid)); err == nil {
+		for _, kv := range bytes.Split(raw, []byte{0}) {
+			if string(kv) == shellEnv {
+				return true
+			}
+		}
+	}
+	if out, err := exec.Command("ps", "-e", "-o", "command=", "-p", strconv.Itoa(pid)).Output(); err == nil {
+		for _, tok := range strings.Fields(string(out)) {
+			if tok == shellEnv {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // runsArgv0 reports whether pid is currently running a command whose name is
@@ -164,7 +191,7 @@ func (s *apiExecSession) Resize(cols, rows int) error {
 func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.ExecSession, error) {
 	cmd := opts.Cmd
 	if len(cmd) == 0 {
-		cmd = []string{"/bin/sh"}
+		cmd = engine.LoginShellCmd()
 	}
 
 	// 1. create the exec instance. TERM is set so full-screen apps (top, vi)

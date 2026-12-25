@@ -806,26 +806,56 @@ func parseReservedHosts(out, name, gateway string) []string {
 
 // --- not yet implemented on appjail (honest stubs) ---
 
-// isOCIJail reports whether an AppJail jail was created from an OCI image.
-func isOCIJail(ctx context.Context, jail string) bool {
-	out, err := exec.CommandContext(ctx, "appjail", "jail", "get", "-I", "--", jail, "is_container").Output()
+// useOCIExec reports whether an AppJail jail needs `appjail oci exec` (which
+// spawns multiple `buildah inspect` calls) rather than fast `appjail cmd jexec`.
+// Explicit commands (such as app CLI one-shots) and OCI jails configured with a
+// non-root user or custom OCI env overrides keep `appjail oci exec`; standard
+// interactive root shells use `cmd jexec` so opening a shell does not stall on
+// `containers/storage` ZFS layer scans or locks.
+func useOCIExec(ctx context.Context, jail string, cmdArgs []string) bool {
+	out, err := exec.CommandContext(ctx, "appjail", "jail", "get", "-I", "--", jail, "is_container", "path").Output()
 	if err != nil {
 		return false
 	}
-	return strings.TrimSpace(string(out)) == "1"
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 || fields[0] != "1" {
+		return false
+	}
+	if len(cmdArgs) > 0 || len(fields) < 2 {
+		return true
+	}
+	// jailPath is <JAILDIR>/<jail>/jail; OCI boot config is at ../conf/boot/oci.
+	ociBootDir := filepath.Join(filepath.Dir(filepath.Clean(fields[1])), "conf", "boot", "oci")
+	if rawUser, err := os.ReadFile(filepath.Join(ociBootDir, "user")); err == nil {
+		u := strings.TrimSpace(string(rawUser))
+		switch u {
+		case "", "0", "0:0", "root", "root:wheel", "root:root":
+		default:
+			return true
+		}
+	} else {
+		// No cached user file on disk: keep `appjail oci exec` in case the OCI
+		// image metadata specifies a non-root USER.
+		return true
+	}
+	if entries, err := os.ReadDir(filepath.Join(ociBootDir, "env")); err == nil && len(entries) > 0 {
+		return true
+	}
+	return false
 }
 
-// execArgs builds the appjail invocation for an interactive shell. OCI jails
-// use `appjail oci exec` so the container's image and user-defined environment
-// variables, workdir, and user are inherited; classic jails keep `cmd jexec -l`.
-func execArgs(jail string, isOCI bool, shellEnv string, cmdArgs []string) []string {
+// execArgs builds the appjail invocation for an interactive shell. OCI app
+// containers with custom image environment/workdir/user use `appjail oci exec`;
+// classic jails and root interactive jails use `cmd jexec` (omitting `-l`,
+// which in `appjail cmd jexec` disables env cleaning and leaks host SHELL).
+func execArgs(jail string, useOCI bool, shellEnv string, cmdArgs []string) []string {
 	if len(cmdArgs) == 0 {
-		cmdArgs = []string{"/bin/sh"}
+		cmdArgs = engine.LoginShellCmd()
 	}
-	if isOCI {
+	if useOCI {
 		return append([]string{"oci", "exec", "-e", "TERM=xterm-256color", "-e", shellEnv, jail}, cmdArgs...)
 	}
-	return append([]string{"cmd", "jexec", jail, "-l", "env", "TERM=xterm-256color", shellEnv}, cmdArgs...)
+	return append([]string{"cmd", "jexec", jail, "-e", "TERM=xterm-256color", "-e", shellEnv}, cmdArgs...)
 }
 
 // Exec opens an interactive shell in a jail, attached to a pty so the
@@ -833,7 +863,7 @@ func execArgs(jail string, isOCI bool, shellEnv string, cmdArgs []string) []stri
 // opts.Container (as reported by Status).
 func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.ExecSession, error) {
 	shellEnv := engine.NewShellEnv()
-	args := execArgs(opts.Container, isOCIJail(ctx, opts.Container), shellEnv, opts.Cmd)
+	args := execArgs(opts.Container, useOCIExec(ctx, opts.Container, opts.Cmd), shellEnv, opts.Cmd)
 	c := exec.Command("appjail", args...)
 	// TERM so full-screen apps (top, vi) work; APPJAIL_PREPEND_ENTRYPOINT_FORCE=0
 	// ensures `appjail oci exec` runs the requested shell directly.
