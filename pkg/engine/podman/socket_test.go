@@ -3,12 +3,14 @@ package podman
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSocketClientStripsDummyURL(t *testing.T) {
@@ -53,4 +55,39 @@ func TestUnmanagedContainersSkipsMissingSocket(t *testing.T) {
 	if len(list) != 0 {
 		t.Fatalf("expected empty list, got %d items", len(list))
 	}
+}
+
+func TestSocketClientHonorsLongerContextDeadline(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "p.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(80 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`ok`))
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+
+	c := newSocketClientFor(sock)
+	c.Client.Timeout = 20 * time.Millisecond // shorter than the 80ms response
+
+	// Without a context deadline, Client.Timeout triggers.
+	reqShort, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://d/v4.0.0/libpod/_ping", nil)
+	if _, err := c.Do(reqShort); err == nil {
+		t.Fatal("expected Client.Timeout when request context has no deadline")
+	}
+
+	// With an explicit longer context deadline, noTimeout lets it complete.
+	ctxLong, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	reqLong, _ := http.NewRequestWithContext(ctxLong, http.MethodGet, "http://d/v4.0.0/libpod/_ping", nil)
+	resp, err := c.Do(reqLong)
+	if err != nil {
+		t.Fatalf("expected longer context deadline to succeed, got: %v", err)
+	}
+	resp.Body.Close()
 }
