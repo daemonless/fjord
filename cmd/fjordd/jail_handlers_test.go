@@ -216,3 +216,16 @@ func TestResolveStackDatasetsDualRootAndAppData(t *testing.T) {
 		t.Fatalf("got primary=%q companion=%q isRoot=%v", primary, companion, isRoot)
 	}
 }
+
+func TestHandleJailBaseTagsRejectsUncatalogedRepo(t *testing.T) {
+	be := &fakePersistentBackend{
+		planTestBackend: planTestBackend{caps: engine.Capabilities{PersistentJails: true}},
+	}
+	srv := newTestJailServer(t, be)
+	req := httptest.NewRequest(http.MethodGet, "/api/jails/tags?image=169.254.169.254/internal/repo", nil)
+	rec := httptest.NewRecorder()
+	srv.handleJailBaseTags(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusNotFound, rec.Body.String())
+	}
+}

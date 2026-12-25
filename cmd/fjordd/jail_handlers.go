@@ -176,23 +176,33 @@ func (s *server) handleJailBases(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleJailBaseTags returns a clean, ranked tag list for an OS base image
-// repo, filtering out date-stamped snapshots, arch tags, and pre-releases.
+// handleJailBaseTags returns a clean, ranked tag list for a cataloged OS base
+// image repo, filtering out date-stamped snapshots, arch tags, and pre-releases.
+// Only repos present in configured base catalogs are queried so user input
+// cannot drive arbitrary outbound registry requests.
 func (s *server) handleJailBaseTags(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	image := strings.TrimSpace(r.URL.Query().Get("image"))
-	if image == "" {
+	want := strings.TrimSpace(r.URL.Query().Get("image"))
+	if want == "" {
 		http.Error(w, "image query param required", http.StatusBadRequest)
 		return
 	}
+	repo, defaultTag := s.lookupCatalogBaseRepo(want)
+	if repo == "" {
+		http.Error(w, "unknown base image", http.StatusNotFound)
+		return
+	}
 	preferred := strings.TrimSpace(r.URL.Query().Get("preferred"))
+	if preferred == "" {
+		preferred = defaultTag
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
-	raw, err := registry.CachedTags(ctx, image)
+	raw, err := registry.CachedTags(ctx, repo)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -200,6 +210,18 @@ func (s *server) handleJailBaseTags(w http.ResponseWriter, r *http.Request) {
 	tags := registry.FilterBaseTags(raw, preferred)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"tags": tags})
+}
+
+func (s *server) lookupCatalogBaseRepo(want string) (repo, defaultTag string) {
+	if s.cat == nil || want == "" {
+		return "", ""
+	}
+	for _, b := range s.cat.Bases(nil) {
+		if b.Repo == want {
+			return b.Repo, b.DefaultTag
+		}
+	}
+	return "", ""
 }
 
 type createJailRequest struct {

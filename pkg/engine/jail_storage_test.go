@@ -30,7 +30,7 @@ func TestBoundedDirSizeSkipsTopDirAndSparseFiles(t *testing.T) {
 	if err := os.MkdirAll(roBase, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	roBuf := make([]byte, 65536)
+	roBuf := make([]byte, 262144)
 	_, _ = rand.Read(roBuf)
 	if err := os.WriteFile(filepath.Join(roBase, "libc.so"), roBuf, 0o644); err != nil {
 		t.Fatal(err)
@@ -39,8 +39,12 @@ func TestBoundedDirSizeSkipsTopDirAndSparseFiles(t *testing.T) {
 	if more {
 		t.Fatalf("unexpected more=true")
 	}
-	if n < 4096 || n > 16384 {
-		t.Fatalf("BoundedDirSize = %d, want [4096..16384]", n)
+	// UFS2 allocates up to two 32 KiB indirect pointer blocks (64 KiB) for a
+	// 64 MiB truncated sparse file, while ZFS/ext4 allocate 0 blocks; either
+	// way total must stay well below the skipped 256 KiB .appjail file and
+	// nowhere near the 64 MiB logical sparse size.
+	if n < 4096 || n >= int64(len(roBuf)) {
+		t.Fatalf("BoundedDirSize = %d, want [4096..%d)", n, len(roBuf))
 	}
 }
 
