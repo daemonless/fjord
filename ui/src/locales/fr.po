@@ -87,6 +87,8 @@ msgstr "Monter dans <0/> — modifie le compose, <1>Enregistrer</1> pour appliqu
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
 #: src/SetupWizard.svelte
 #: src/SetupWizard.svelte
 #: src/StackDetail.svelte
@@ -155,6 +157,8 @@ msgstr "Parcourir…"
 
 #: src/AddMount.svelte
 #: src/RemoteFolderForm.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
@@ -2074,6 +2078,8 @@ msgstr "Passerelle IPv6"
 #: src/ServiceResources.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
 #: src/SetupWizard.svelte
 msgid "Remove"
 msgstr "Retirer"
@@ -2716,7 +2722,6 @@ msgid "Extensions"
 msgstr "Extensions"
 
 #: src/Settings.svelte
-#: src/Settings.svelte
 msgid "Catalogs"
 msgstr "Catalogues"
 
@@ -2822,6 +2827,7 @@ msgstr "Activez d'abord ce moteur"
 
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/Settings.svelte
 msgid "disabled"
 msgstr "désactivé"
 
@@ -2844,9 +2850,11 @@ msgstr "Activer ce moteur"
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/Settings.svelte
 msgid "Disable "
 msgstr "Désactiver "
 
+#: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -2884,9 +2892,8 @@ msgstr "Fonctions"
 msgid "Optional behaviours on top of the core. Homelab adds the Movies, TV, Music… presets under Storage → Folder sets and their automatic pick-up at install."
 msgstr "Comportements facultatifs au-dessus du cœur. Homelab ajoute les préréglages Films, Séries, Musique… dans Stockage → Jeux de dossiers et leur prise en compte automatique à l'installation."
 
-#: src/Settings.svelte
-msgid "Only the Refresh buttons update the store."
-msgstr "Seuls les boutons Actualiser mettent la boutique à jour."
+#~ msgid "Only the Refresh buttons update the store."
+#~ msgstr "Seuls les boutons Actualiser mettent la boutique à jour."
 
 #. 0: refreshLastError
 #: src/Settings.svelte
@@ -2916,44 +2923,44 @@ msgid "Lower priority"
 msgstr "Priorité plus basse"
 
 #: src/Settings.svelte
+#: src/Settings.svelte
 msgid "Click to rename"
 msgstr "Cliquez pour renommer"
 
 #. 0: ago(c.fetchedAt)
+#. 0: ago(c.fetchedAt)
+#: src/Settings.svelte
 #: src/Settings.svelte
 msgid "· fetched {0}"
 msgstr "· récupéré {0}"
 
-#. 0: c.apps
-#: src/Settings.svelte
-msgid "{0} apps<0/>"
-msgstr "{0} applications<0/>"
+#~ msgid "{0} apps<0/>"
+#~ msgstr "{0} applications<0/>"
+
+#~ msgid "Disable — hide its apps from the store"
+#~ msgstr "Désactiver — masquer ses applications de la boutique"
+
+#~ msgid "Enable — show its apps in the store"
+#~ msgstr "Activer — afficher ses applications dans la boutique"
 
 #: src/Settings.svelte
-msgid "Disable — hide its apps from the store"
-msgstr "Désactiver — masquer ses applications de la boutique"
-
-#: src/Settings.svelte
-msgid "Enable — show its apps in the store"
-msgstr "Activer — afficher ses applications dans la boutique"
-
 #: src/Settings.svelte
 msgid "Re-fetch this catalog"
 msgstr "Recharger ce catalogue"
 
-#: src/Settings.svelte
-msgid "No catalogs configured — the App Store is empty."
-msgstr "Aucun catalogue configuré — la boutique est vide."
+#~ msgid "No catalogs configured — the App Store is empty."
+#~ msgstr "Aucun catalogue configuré — la boutique est vide."
 
-#~ msgid "Adding…"
-#~ msgstr "Ajout…"
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Adding…"
+msgstr "Ajout…"
 
 #~ msgid "<0/> Re-add the daemonless catalog"
 #~ msgstr ""
 
-#: src/Settings.svelte
-msgid "App sources for the store. Each is a base URL publishing <0/>, icons and manifests — another fjord instance's <1/> URL also works. Apps from every catalog appear together; order sets <2>priority</2> (top wins) — the highest-priority catalog provides an app's icon and is the default repository when installing."
-msgstr "Les sources d'applications de la boutique. Chacune est une URL de base publiant <0/>, des icônes et des manifestes — l'URL <1/> d'une autre instance fjord convient aussi. Les applications de tous les catalogues apparaissent ensemble ; l'ordre fixe la <2>priorité</2> (le premier gagne) — le catalogue le plus prioritaire fournit l'icône d'une application et est le dépôt par défaut à l'installation."
+#~ msgid "App sources for the store. Each is a base URL publishing <0/>, icons and manifests — another fjord instance's <1/> URL also works. Apps from every catalog appear together; order sets <2>priority</2> (top wins) — the highest-priority catalog provides an app's icon and is the default repository when installing."
+#~ msgstr "Les sources d'applications de la boutique. Chacune est une URL de base publiant <0/>, des icônes et des manifestes — l'URL <1/> d'une autre instance fjord convient aussi. Les applications de tous les catalogues apparaissent ensemble ; l'ordre fixe la <2>priorité</2> (le premier gagne) — le catalogue le plus prioritaire fournit l'icône d'une application et est le dépôt par défaut à l'installation."
 
 #~ msgid "Everything else comes from the daemon's environment (<0/> variables — via rc.conf on FreeBSD or the container environment). Host readiness checks live on the <1>System</1> page."
 #~ msgstr ""
@@ -3217,8 +3224,12 @@ msgid "Leave it empty to use <0/>."
 msgstr "Laissez vide pour utiliser <0/>."
 
 #. 0: apps
+#. 0: added.apps
+#. 0: c.apps
 #. 0: c.apps
 #: src/Networks.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
 #: src/SetupWizard.svelte
 msgid "{0} apps"
 msgstr "{0} applications"
@@ -3810,9 +3821,8 @@ msgstr "Plateforme"
 msgid "Listen Address"
 msgstr "Adresse d'écoute"
 
-#: src/Settings.svelte
-msgid "seeded on disk — remove to stop serving it"
-msgstr "semé sur le disque — retirez-le pour cesser de le servir"
+#~ msgid "seeded on disk — remove to stop serving it"
+#~ msgstr "semé sur le disque — retirez-le pour cesser de le servir"
 
 #: src/SetupReady.svelte
 msgid "not installed yet"
@@ -7265,11 +7275,11 @@ msgstr "Sur <0/>. Chaque application a son propre jeu de données et ses points 
 msgid "Catalog added ({0} apps)"
 msgstr "Catalogue ajouté ({0} applications)"
 
-#: src/Settings.svelte
 #: src/SetupWizard.svelte
 msgid "<0/> Adding..."
 msgstr "<0/> Ajout..."
 
+#: src/Settings.svelte
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
 msgid "Available"
@@ -7283,19 +7293,15 @@ msgstr "<0/> Récupération..."
 msgid "Custom catalog URL"
 msgstr "URL de catalogue personnalisée"
 
-#: src/Settings.svelte
 #: src/SetupWizard.svelte
 msgid "<0/> Add custom URL"
 msgstr "<0/> Ajouter une URL personnalisée"
 
-#. 0: added.name; 1: added.apps
-#: src/Settings.svelte
-msgid "Catalog \"{0}\" added ({1} apps)"
-msgstr "Catalogue \"{0}\" ajouté ({1} applications)"
+#~ msgid "Catalog \"{0}\" added ({1} apps)"
+#~ msgstr "Catalogue \"{0}\" ajouté ({1} applications)"
 
-#: src/Settings.svelte
-msgid "Adding..."
-msgstr "Ajout..."
+#~ msgid "Adding..."
+#~ msgstr "Ajout..."
 
 #: src/Networks.svelte
 msgid "Host ports currently published or reserved by containers on this host."
@@ -7895,4 +7901,106 @@ msgstr ""
 #: src/Shell.svelte
 #: src/Shell.svelte
 msgid "Reconnect"
+msgstr ""
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Base image catalogs"
+msgstr ""
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "App catalogs"
+msgstr ""
+
+#. 0: added.bases
+#: src/Settings.svelte
+msgid "{0} bases"
+msgstr ""
+
+#. 0: added.name; 1: where; 2: countText
+#: src/Settings.svelte
+msgid "Added \"{0}\" to {1} ({2})"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "Only the Refresh buttons update catalogs."
+msgstr ""
+
+#. 0: c.apps; 1: c.bases
+#: src/Settings.svelte
+msgid "{0} apps, {1} bases"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "seeded on disk, remove to stop serving it"
+msgstr ""
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Inactive because Linux containers are turned off in <0>Extensions</0>."
+msgstr ""
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Turn on Allow Linux containers in Extensions first"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "Disable: hide its apps from the store"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "Enable: show its apps in the store"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "No app catalogs configured."
+msgstr ""
+
+#: src/Settings.svelte
+msgid "<0/> Add app catalog URL"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "Disable base images from this catalog"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "Enable base images from this catalog"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "Linux Bases"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "No base image catalogs configured."
+msgstr ""
+
+#: src/Settings.svelte
+msgid "<0/> Add base catalog URL"
+msgstr ""
+
+#: src/Settings.svelte
+msgid "OS base image sources offered when creating a persistent jail or container, with version tags cached from each catalog."
+msgstr ""
+
+#: src/Settings.svelte
+msgid "App sources for the store. Each is a base URL publishing <0/>, icons, and manifests (another fjord instance's <1/> URL also works). Order sets <2>priority</2>: the highest-priority catalog provides an app's icon and default repository."
+msgstr ""
+
+#: src/System.svelte
+msgid "Could not measure disk usage"
+msgstr ""
+
+#. 0: dfError
+#: src/System.svelte
+msgid "Could not check storage: {0}"
+msgstr ""
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "<0/> Adding…"
 msgstr ""

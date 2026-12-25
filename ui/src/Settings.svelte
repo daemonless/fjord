@@ -149,6 +149,7 @@
         throw new Error(msg);
       }
       await Promise.all([loadEngines(), loadLinuxContainers()]);
+      dispatch('engines-changed');
       toast(enabled ? `${name} enabled` : `${name} disabled`, { kind: 'success' });
     } catch (e: any) {
       toast(e.message || 'Could not change engine', { kind: 'error', timeout: 8000 });
@@ -361,6 +362,7 @@
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
       linuxContainers = await r.json();
       await Promise.all([loadCatalogs(), loadEngines()]);
+      dispatch('engines-changed');
       toast(enabled ? 'Linux containers enabled' : 'Linux containers disabled', { kind: 'success' });
     } catch (e: any) {
       toast(e?.message || 'Could not update Linux containers setting', { kind: 'error' });
@@ -415,6 +417,7 @@
       defaultEngine = (await res.json()).default;
       toast(`Default engine set to ${defaultEngine}`, { kind: 'success' });
       await loadEngines();
+      dispatch('engines-changed');
     } catch (e: any) {
       toast(e.message || 'Could not set default engine', { kind: 'error' });
     }
@@ -433,6 +436,7 @@
       if (restartRequired) toast(`${name} installed — restart fjordd to enable it`, { kind: 'success', timeout: 8000 });
       else toast(`${name} installed and ready`, { kind: 'success' });
       await loadEngines();
+      dispatch('engines-changed');
     } catch (e: any) {
       toast(e.message || `Could not install ${name}`, { kind: 'error' });
     } finally {
@@ -869,7 +873,11 @@
   }
 
   // ---- catalogs management ----
-  type CatalogRow = { id: string; name: string; url: string; apps: number; enabled?: boolean; icon?: string; builtin?: boolean; fetchedAt?: string };
+  type CatalogRow = { id: string; name: string; url: string; kind?: string; os?: string[]; apps: number; bases?: number; enabled?: boolean; icon?: string; builtin?: boolean; fetchedAt?: string };
+  const isBaseCatalog = (c: CatalogRow) => c.kind === 'bases' || ((c.bases ?? 0) > 0 && c.apps === 0);
+  $: isForeignLinuxCatalog = (c: { os?: string[] }) =>
+    !!linuxContainers?.supported && !!c.os?.includes('linux') && !c.os?.includes(about?.os || '');
+  $: linuxGateOff = !!linuxContainers?.supported && !linuxContainers.enabled;
   // When the catalogs were fetched and refresh next, in the date format.
   const ago = (iso?: string) => (iso ? isoDateTime(iso) : '');
   const until = ago;
@@ -921,11 +929,21 @@
   let adding = false;
   let busy = ''; // catalog id with an in-flight refresh
   let confirmDelete = '';
-  $: movableCount = catalogs.filter((c) => !c.builtin).length;
+  $: appCatalogs = catalogs.filter((c) => !isBaseCatalog(c));
+  $: baseCatalogs = catalogs
+    .filter((c) => isBaseCatalog(c))
+    .sort((a, b) => {
+      const host = about?.os || '';
+      const aNative = !host || !a.os?.length || a.os.includes(host) ? 0 : 1;
+      const bNative = !host || !b.os?.length || b.os.includes(host) ? 0 : 1;
+      return aNative - bNative;
+    });
+  $: movableCount = appCatalogs.filter((c) => !c.builtin).length;
 
   type DirectoryCatalog = {
     id: string;
     name: string;
+    kind?: string;
     description?: string;
     maintainer?: string;
     url: string;
@@ -937,7 +955,7 @@
   let defaultCatalogName = 'daemonless';
   let catalogDirectory: DirectoryCatalog[] = [];
   let brokenDirIcons: Record<string, boolean> = {};
-  let showCustomCatalog = false;
+  let customCatalogTarget: '' | 'apps' | 'bases' = '';
   let addingURL = '';
   function normCatalogURL(u: string): string {
     return (u || '').trim().replace(/\/+$/, '').replace(/\/catalog\.json$/i, '').replace(/\/+$/, '');
@@ -970,6 +988,8 @@
   $: availableCatalogs = catalogDirectory.filter(
     (d) => d.url && !configuredCatalogURLs.has(normCatalogURL(d.url)),
   );
+  $: availableAppCatalogs = availableCatalogs.filter((d) => d.kind !== 'bases');
+  $: availableBaseCatalogs = availableCatalogs.filter((d) => d.kind === 'bases');
 
   async function addCatalogSource(name: string, rawURL: string, clearInputs: boolean) {
     const cleanName = name.trim();
@@ -985,11 +1005,14 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const added = await res.json();
-      toast(`Catalog "${added.name}" added (${added.apps} apps)`, { kind: 'success' });
+      const isBasesOnly = (added.bases ?? 0) > 0 && !added.apps;
+      const where = isBasesOnly ? 'Base image catalogs' : 'App catalogs';
+      const countText = isBasesOnly ? `${added.bases} bases` : `${added.apps} apps`;
+      toast(`Added "${added.name}" to ${where} (${countText})`, { kind: 'success' });
       if (clearInputs) {
         newName = '';
         newURL = '';
-        showCustomCatalog = false;
+        customCatalogTarget = '';
       }
       await loadCatalogs();
     } catch (e: any) {
@@ -1039,7 +1062,7 @@
   // wizard's repository order/default. Only configured catalogs move; the local
   // seed stays pinned at the bottom as the fallback.
   async function moveCatalog(idx: number, dir: -1 | 1) {
-    const movable = catalogs.filter((c) => !c.builtin);
+    const movable = appCatalogs.filter((c) => !c.builtin);
     const j = idx + dir;
     if (j < 0 || j >= movable.length) return;
     [movable[idx], movable[j]] = [movable[j], movable[idx]];
@@ -1075,7 +1098,7 @@
   async function commitCatalogDrop(targetId: string) {
     const id = dragCat;
     if (!id || id === targetId) return clearCatDrag();
-    const order = catalogs.filter((c) => !c.builtin).map((c) => c.id).filter((x) => x !== id);
+    const order = appCatalogs.filter((c) => !c.builtin).map((c) => c.id).filter((x) => x !== id);
     let idx = order.indexOf(targetId);
     idx = idx < 0 ? order.length : idx + (dropCatAfter ? 1 : 0);
     order.splice(idx, 0, id);
@@ -1637,16 +1660,8 @@
 
       {#if activeTab === 'catalogs'}
       <div class="max-w-2xl">
-        <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Catalogs</h3>
-        <p class="text-xs text-fjord-fg-dim mb-3">
-          App sources for the store. Each is a base URL publishing <code>catalog.json</code>, icons and
-          manifests — another fjord instance's <code>/catalog</code> URL also works. Apps from every
-          catalog appear together; order sets <b>priority</b> (top wins) — the highest-priority catalog
-          provides an app's icon and is the default repository when installing.
-        </p>
-
         <!-- automatic refresh -->
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mb-4">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mb-5">
           <span class="text-xs font-semibold text-fjord-fg-muted">Refresh automatically</span>
           <div class="flex items-center gap-1">
             {#each refreshOptions as o}
@@ -1661,16 +1676,24 @@
             {/each}
           </div>
           <span class="text-[11px] text-fjord-fg-dim">
-            {#if refreshInterval === 'off'}Only the Refresh buttons update the store.
+            {#if refreshInterval === 'off'}Only the Refresh buttons update catalogs.
             {:else if refreshLastError}<span class="text-fjord-warning">Last automatic refresh failed: {refreshLastError}</span>
             {:else if refreshNextDue}Next {until(refreshNextDue)}{#if refreshLastRun} · last run {ago(refreshLastRun)}{/if}
             {/if}
           </span>
         </div>
 
-        {#if catalogs.length > 0}
+        <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">App catalogs</h3>
+        <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
+          App sources for the store. Each is a base URL publishing <code>catalog.json</code>, icons, and
+          manifests (another fjord instance's <code>/catalog</code> URL also works). Order sets
+          <b>priority</b>: the highest-priority catalog provides an app's icon and default repository.
+        </p>
+
+        {#if appCatalogs.length > 0}
           <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border mb-3">
-            {#each catalogs as c, i (c.id)}
+            {#each appCatalogs as c, i (c.id)}
+              {@const blockedByLinux = isForeignLinuxCatalog(c) && linuxGateOff}
               <!-- svelte-ignore a11y-no-static-element-interactions -->
               <div
                 draggable={!c.builtin && movableCount > 1}
@@ -1686,7 +1709,7 @@
                   : ''} {dropCat === c.id && dropCatAfter ? '!border-b-fjord-accent' : ''}"
               >
                 {#if !c.builtin && movableCount > 1}
-                  <div class="shrink-0 flex flex-col -my-1">
+                  <div class="shrink-0 flex flex-col -my-1 {blockedByLinux ? 'opacity-45' : ''}">
                     <button
                       on:click={() => moveCatalog(i, -1)}
                       disabled={i === 0}
@@ -1703,7 +1726,7 @@
                     >
                   </div>
                 {/if}
-                <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden text-fjord-fg-muted">
+                <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden text-fjord-fg-muted {blockedByLinux ? 'opacity-45' : ''}">
                   {#if c.icon}
                     <img src={c.icon} alt={c.name} class="w-5 h-5 object-contain" />
                   {:else}
@@ -1711,7 +1734,7 @@
                   {/if}
                 </div>
                 <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-2 flex-wrap {blockedByLinux ? 'opacity-50' : ''}">
                     {#if editingCatalog === c.id}
                       <!-- svelte-ignore a11y-autofocus -->
                       <input
@@ -1731,21 +1754,35 @@
                         class="text-sm font-medium text-fjord-fg cursor-text hover:bg-fjord-border/40 rounded px-1 -mx-1"
                       >{c.name}</span>
                     {/if}
-                    <span class="text-[11px] text-fjord-fg-dim">{c.apps} apps{#if c.fetchedAt} · fetched {ago(c.fetchedAt)}{/if}</span>
-                    {#if c.enabled === false}<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">disabled</span>{/if}
+                    {#if isForeignLinuxCatalog(c)}
+                      <LinuxulatorBadge compact />
+                    {/if}
+                    <span class="text-[11px] text-fjord-fg-dim">{#if c.apps > 0 && (c.bases ?? 0) > 0}{c.apps} apps, {c.bases} bases{:else}{c.apps} apps{/if}{#if c.fetchedAt} · fetched {ago(c.fetchedAt)}{/if}</span>
+                    {#if c.enabled === false && !blockedByLinux}<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">disabled</span>{/if}
                   </div>
-                  <div class="text-xs text-fjord-fg-dim font-mono truncate" title={c.url}>
-                    {c.url || 'seeded on disk — remove to stop serving it'}
+                  <div class="text-xs text-fjord-fg-dim font-mono truncate {blockedByLinux ? 'opacity-45' : ''}" title={c.url}>
+                    {c.url || 'seeded on disk, remove to stop serving it'}
                   </div>
+                  {#if blockedByLinux}
+                    <div class="text-xs text-fjord-fg-muted mt-1">
+                      Inactive because Linux containers are turned off in
+                      <button
+                        type="button"
+                        on:click={() => selectTab('extensions')}
+                        class="text-fjord-accent hover:underline font-medium"
+                      >Extensions</button>.
+                    </div>
+                  {/if}
                 </div>
                 {#if !c.builtin}
                   <button
-                    on:click={() => toggleCatalog(c.id, !(c.enabled ?? true))}
-                    title={(c.enabled ?? true) ? 'Disable — hide its apps from the store' : 'Enable — show its apps in the store'}
+                    on:click={() => !blockedByLinux && toggleCatalog(c.id, !(c.enabled ?? true))}
+                    disabled={blockedByLinux}
+                    title={blockedByLinux ? 'Turn on Allow Linux containers in Extensions first' : ((c.enabled ?? true) ? 'Disable: hide its apps from the store' : 'Enable: show its apps in the store')}
                     aria-label={(c.enabled ?? true) ? 'Disable ' + c.name : 'Enable ' + c.name}
-                    class="shrink-0 relative w-11 h-6 rounded-full transition-colors {(c.enabled ?? true) ? 'bg-fjord-accent' : 'bg-fjord-border'}"
+                    class="shrink-0 relative w-11 h-6 rounded-full transition-colors disabled:opacity-45 disabled:cursor-not-allowed {!blockedByLinux && (c.enabled ?? true) ? 'bg-fjord-accent' : 'bg-fjord-border'}"
                   >
-                    <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {(c.enabled ?? true) ? 'translate-x-5' : ''}"></span>
+                    <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {!blockedByLinux && (c.enabled ?? true) ? 'translate-x-5' : ''}"></span>
                   </button>
                   <button
                     on:click={() => refreshCatalog(c.id)}
@@ -1769,14 +1806,14 @@
             {/each}
           </div>
         {:else}
-          <p class="text-xs text-fjord-fg-faint italic mb-3">No catalogs configured — the App Store is empty.</p>
+          <p class="text-xs text-fjord-fg-faint italic mb-3">No app catalogs configured.</p>
         {/if}
 
-        {#if availableCatalogs.length > 0}
-          <div class="mt-4" data-available-catalogs>
+        {#if availableAppCatalogs.length > 0}
+          <div class="mt-3" data-available-catalogs>
             <div class="text-xs font-semibold text-fjord-fg-secondary uppercase tracking-wide mb-2 px-0.5">Available</div>
             <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
-              {#each availableCatalogs as d (d.url)}
+              {#each availableAppCatalogs as d (d.url)}
                 <div class="flex items-center gap-3 px-4 py-3">
                   <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden text-fjord-fg-muted">
                     {#if d.icon && !brokenDirIcons[d.url]}
@@ -1811,15 +1848,15 @@
                     on:click={() => addCatalogSource(d.name, d.url, false)}
                     disabled={adding}
                     class="shrink-0 flex items-center gap-1.5 text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors disabled:opacity-40"
-                  >{#if adding && addingURL === normCatalogURL(d.url)}<Spinner size={12} /> Adding...{:else}Add{/if}</button>
+                  >{#if adding && addingURL === normCatalogURL(d.url)}<Spinner size={12} /> Adding…{:else}Add{/if}</button>
                 </div>
               {/each}
             </div>
           </div>
         {/if}
 
-        {#if showCustomCatalog}
-          <div class="mt-4 flex flex-wrap items-center gap-2" data-custom-catalog-form>
+        {#if customCatalogTarget === 'apps'}
+          <div class="mt-3 flex flex-wrap items-center gap-2" data-custom-catalog-form>
             <input
               bind:value={newName}
               placeholder="name (e.g. homelab)"
@@ -1827,7 +1864,7 @@
             />
             <input
               bind:value={newURL}
-              placeholder={defaultCatalogURL || 'https://.../v1/<source>'}
+              placeholder={defaultCatalogURL || 'https://.../v1/apps'}
               class="flex-1 min-w-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body font-mono focus:outline-none focus:border-fjord-accent"
             />
             <button
@@ -1835,10 +1872,10 @@
               on:click={addCatalog}
               disabled={adding || !newName.trim() || !newURL.trim()}
               class="shrink-0 flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white text-sm font-medium py-2 px-4 rounded-lg disabled:opacity-50"
-            ><Icon name="plus" size={13} /> {adding && addingURL === normCatalogURL(newURL) ? 'Adding...' : 'Add'}</button>
+            ><Icon name="plus" size={13} /> {adding && addingURL === normCatalogURL(newURL) ? 'Adding…' : 'Add'}</button>
             <button
               type="button"
-              on:click={() => { showCustomCatalog = false; newName = ''; newURL = ''; }}
+              on:click={() => { customCatalogTarget = ''; newName = ''; newURL = ''; }}
               disabled={adding}
               class="shrink-0 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-2 px-2.5 rounded-lg transition-colors"
             >Cancel</button>
@@ -1848,11 +1885,207 @@
             <button
               type="button"
               data-custom-catalog-toggle
-              on:click={() => (showCustomCatalog = true)}
+              on:click={() => { customCatalogTarget = 'apps'; newName = ''; newURL = ''; }}
               class="inline-flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors"
-            ><Icon name="plus" size={13} /> Add custom URL</button>
+            ><Icon name="plus" size={13} /> Add app catalog URL</button>
           </div>
         {/if}
+
+        <div class="mt-8" data-base-catalogs>
+          <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Base image catalogs</h3>
+          <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
+            OS base image sources offered when creating a persistent jail or container, with version tags cached from each catalog.
+          </p>
+
+          {#if baseCatalogs.length > 0 || linuxGateOff}
+            <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border mb-3">
+              {#each baseCatalogs as c (c.id)}
+                {@const blockedByLinux = isForeignLinuxCatalog(c) && linuxGateOff}
+                <div class="flex items-center gap-3 px-4 py-3" data-catalog-blocked={blockedByLinux ? 'linux' : undefined}>
+                  <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden text-fjord-fg-muted {blockedByLinux ? 'opacity-45' : ''}">
+                    {#if c.icon}
+                      <img src={c.icon} alt={c.name} class="w-5 h-5 object-contain" />
+                    {:else}
+                      <Icon name="terminal" size={16} />
+                    {/if}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2 flex-wrap {blockedByLinux ? 'opacity-50' : ''}">
+                      {#if editingCatalog === c.id}
+                        <!-- svelte-ignore a11y-autofocus -->
+                        <input
+                          autofocus
+                          bind:value={catalogNameEdit}
+                          on:keydown={(e) => { if (e.key === 'Enter') commitCatalogRename(c.id); else if (e.key === 'Escape') editingCatalog = null; }}
+                          on:blur={() => (editingCatalog = null)}
+                          class="text-sm font-medium text-fjord-fg bg-fjord-inset border border-fjord-accent rounded px-1.5 py-0.5 min-w-0 focus:outline-none"
+                        />
+                      {:else}
+                        <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+                        <span
+                          on:click={() => { editingCatalog = c.id; catalogNameEdit = c.name; }}
+                          title="Click to rename"
+                          class="text-sm font-medium text-fjord-fg cursor-text hover:bg-fjord-border/40 rounded px-1 -mx-1"
+                        >{c.name}</span>
+                      {/if}
+                      {#if isForeignLinuxCatalog(c)}
+                        <LinuxulatorBadge compact />
+                      {/if}
+                      <span class="text-[11px] text-fjord-fg-dim">{c.bases ?? 0} {(c.bases ?? 0) === 1 ? 'base' : 'bases'}{#if c.fetchedAt} · fetched {ago(c.fetchedAt)}{/if}</span>
+                      {#if c.enabled === false && !blockedByLinux}<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">disabled</span>{/if}
+                    </div>
+                    <div class="text-xs text-fjord-fg-dim font-mono truncate {blockedByLinux ? 'opacity-45' : ''}" title={c.url}>
+                      {c.url}
+                    </div>
+                    {#if blockedByLinux}
+                      <div class="text-xs text-fjord-fg-muted mt-1">
+                        Inactive because Linux containers are turned off in
+                        <button
+                          type="button"
+                          on:click={() => selectTab('extensions')}
+                          class="text-fjord-accent hover:underline font-medium"
+                        >Extensions</button>.
+                      </div>
+                    {/if}
+                  </div>
+                  {#if !c.builtin}
+                    <button
+                      on:click={() => !blockedByLinux && toggleCatalog(c.id, !(c.enabled ?? true))}
+                      disabled={blockedByLinux}
+                      title={blockedByLinux ? 'Turn on Allow Linux containers in Extensions first' : ((c.enabled ?? true) ? 'Disable base images from this catalog' : 'Enable base images from this catalog')}
+                      aria-label={(c.enabled ?? true) ? 'Disable ' + c.name : 'Enable ' + c.name}
+                      class="shrink-0 relative w-11 h-6 rounded-full transition-colors disabled:opacity-45 disabled:cursor-not-allowed {!blockedByLinux && (c.enabled ?? true) ? 'bg-fjord-accent' : 'bg-fjord-border'}"
+                    >
+                      <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {!blockedByLinux && (c.enabled ?? true) ? 'translate-x-5' : ''}"></span>
+                    </button>
+                    <button
+                      on:click={() => refreshCatalog(c.id)}
+                      disabled={busy === c.id}
+                      title="Re-fetch this catalog"
+                      class="shrink-0 flex items-center justify-center w-7 h-7 rounded-md text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors disabled:opacity-50"
+                      ><Icon name="refresh" size={14} class={busy === c.id ? 'animate-spin' : ''} /></button
+                    >
+                  {/if}
+                  {#if confirmDelete === c.id}
+                    <button on:click={() => removeCatalog(c.id)} class="text-xs px-2 py-1 rounded bg-fjord-danger hover:bg-fjord-danger-hover text-white">Remove</button>
+                    <button on:click={() => (confirmDelete = '')} class="text-xs px-2 py-1 rounded text-fjord-fg-muted hover:text-fjord-fg">Cancel</button>
+                  {:else}
+                    <button
+                      on:click={() => (confirmDelete = c.id)}
+                      class="text-xs px-2 py-1 rounded text-fjord-fg-muted hover:text-fjord-danger hover:bg-fjord-border transition-colors"
+                      >Remove</button
+                    >
+                  {/if}
+                </div>
+              {/each}
+              {#if linuxGateOff && !baseCatalogs.some((c) => isForeignLinuxCatalog(c))}
+                <div class="flex items-center gap-3 px-4 py-3" data-catalog-blocked="linux">
+                  <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden text-fjord-fg-muted opacity-45">
+                    <Icon name="terminal" size={16} />
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2 flex-wrap opacity-50">
+                      <span class="text-sm font-medium text-fjord-fg">Linux Bases</span>
+                      <LinuxulatorBadge compact />
+                    </div>
+                    <div class="text-xs text-fjord-fg-muted mt-0.5">
+                      Inactive because Linux containers are turned off in
+                      <button
+                        type="button"
+                        on:click={() => selectTab('extensions')}
+                        class="text-fjord-accent hover:underline font-medium"
+                      >Extensions</button>.
+                    </div>
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {:else if availableBaseCatalogs.length === 0}
+            <p class="text-xs text-fjord-fg-faint italic mb-3">No base image catalogs configured.</p>
+          {/if}
+
+          {#if availableBaseCatalogs.length > 0}
+            <div class="mt-3" data-available-base-catalogs>
+              <div class="text-xs font-semibold text-fjord-fg-secondary uppercase tracking-wide mb-2 px-0.5">Available</div>
+              <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
+                {#each availableBaseCatalogs as d (d.url)}
+                  <div class="flex items-center gap-3 px-4 py-3">
+                    <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden text-fjord-fg-muted">
+                      {#if d.icon && !brokenDirIcons[d.url]}
+                        <img
+                          src={d.icon}
+                          alt=""
+                          class="w-5 h-5 object-contain"
+                          on:error={() => (brokenDirIcons = { ...brokenDirIcons, [d.url]: true })}
+                        />
+                      {:else}
+                        <Icon name="terminal" size={16} />
+                      {/if}
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-sm font-medium text-fjord-fg">{d.name}</span>
+                        {#each d.engines || [] as eng}
+                          <span class="text-[10px] font-medium font-mono px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">{eng}</span>
+                        {/each}
+                        {#if linuxContainers?.supported && d.os?.includes('linux') && !d.os?.includes(about?.os || '')}
+                          <LinuxulatorBadge compact />
+                        {/if}
+                      </div>
+                      {#if d.description}
+                        <div class="text-xs text-fjord-fg-dim">{d.description}</div>
+                      {:else}
+                        <div class="text-xs text-fjord-fg-dim font-mono truncate" title={d.url}>{d.url}</div>
+                      {/if}
+                    </div>
+                    <button
+                      type="button"
+                      on:click={() => addCatalogSource(d.name, d.url, false)}
+                      disabled={adding}
+                      class="shrink-0 flex items-center gap-1.5 text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors disabled:opacity-40"
+                    >{#if adding && addingURL === normCatalogURL(d.url)}<Spinner size={12} /> Adding…{:else}Add{/if}</button>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          {#if customCatalogTarget === 'bases'}
+            <div class="mt-3 flex flex-wrap items-center gap-2" data-custom-base-catalog-form>
+              <input
+                bind:value={newName}
+                placeholder="name (e.g. custom-bases)"
+                class="w-44 shrink-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
+              />
+              <input
+                bind:value={newURL}
+                placeholder="https://.../v1/bases"
+                class="flex-1 min-w-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body font-mono focus:outline-none focus:border-fjord-accent"
+              />
+              <button
+                type="button"
+                on:click={addCatalog}
+                disabled={adding || !newName.trim() || !newURL.trim()}
+                class="shrink-0 flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white text-sm font-medium py-2 px-4 rounded-lg disabled:opacity-50"
+              ><Icon name="plus" size={13} /> {adding && addingURL === normCatalogURL(newURL) ? 'Adding…' : 'Add'}</button>
+              <button
+                type="button"
+                on:click={() => { customCatalogTarget = ''; newName = ''; newURL = ''; }}
+                disabled={adding}
+                class="shrink-0 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-2 px-2.5 rounded-lg transition-colors"
+              >Cancel</button>
+            </div>
+          {:else}
+            <div class="mt-3">
+              <button
+                type="button"
+                data-custom-base-catalog-toggle
+                on:click={() => { customCatalogTarget = 'bases'; newName = ''; newURL = ''; }}
+                class="inline-flex items-center gap-1.5 text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors"
+              ><Icon name="plus" size={13} /> Add base catalog URL</button>
+            </div>
+          {/if}
+        </div>
       </div>
 
       {/if}

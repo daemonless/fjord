@@ -91,18 +91,34 @@
   let pruning = false;
   let confirmPrune = false;
   let dfLoading = false;
+  let dfError = '';
+  let dfSeq = 0;
   async function loadDf() {
+    const seq = ++dfSeq;
+    const reqEngine = pruneEngine;
     dfLoading = true;
+    dfError = '';
     try {
-      const r = await fetch('/api/maintenance/df' + (pruneEngine ? `?engine=${encodeURIComponent(pruneEngine)}` : ''));
-      if (r.ok) {
+      const r = await fetch('/api/maintenance/df' + (reqEngine ? `?engine=${encodeURIComponent(reqEngine)}` : ''), {
+        cache: 'no-store',
+      });
+      if (seq !== dfSeq) return;
+      if (!r.ok) {
+        df = [];
+        dfError = (await r.text()).trim() || `HTTP ${r.status}`;
+      } else {
         const d = await r.json();
+        if (seq !== dfSeq) return;
         df = d.rows || [];
         caps = d.capabilities || caps;
         if (!pruneEngine) pruneEngine = d.engine || '';
       }
-    } catch {}
-    dfLoading = false;
+    } catch (e: any) {
+      if (seq !== dfSeq) return;
+      df = [];
+      dfError = e?.message || 'Could not measure disk usage';
+    }
+    if (seq === dfSeq) dfLoading = false;
   }
   async function loadPruneEngines() {
     try {
@@ -115,6 +131,7 @@
     } catch {}
   }
   async function pickPruneEngine(name: string) {
+    if (pruneEngine !== name) df = [];
     pruneEngine = name;
     confirmPrune = false;
     await loadDf();
@@ -134,7 +151,7 @@
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
       const rep = await r.json();
       toast(rep.reclaimed ? `Reclaimed ${rep.reclaimed}` : 'Cleanup complete', { kind: 'success' });
-      await loadDf();
+      await Promise.all([loadDf(), loadLeftovers()]);
     } catch (e: any) {
       toast(e.message || 'Cleanup failed', { kind: 'error' });
     } finally {
@@ -484,6 +501,9 @@
         <div class="text-xs text-fjord-fg-dim mb-3">Engine: <b class="text-fjord-fg-muted">{pruneEngine}</b></div>
       {/if}
 
+      {#if dfError}
+        <p class="text-sm text-fjord-danger mb-4 max-w-2xl">Could not check storage: {dfError}</p>
+      {/if}
       {#if dfLoading && !df.length}
         <div class="flex items-center gap-2 text-fjord-fg-dim text-sm mb-4"><Spinner size={14} /> Measuring…</div>
       {:else if df.length}
