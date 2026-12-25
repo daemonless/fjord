@@ -23,8 +23,10 @@ func (s *server) maintenanceBackend(name string) (engine.Backend, string) {
 // handleDiskUsage reports reclaimable space and prune capabilities for one
 // engine (GET ?engine=<name>, default engine when omitted).
 func (s *server) handleDiskUsage(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
 	b, name := s.maintenanceBackend(r.URL.Query().Get("engine"))
-	rows, err := b.DiskUsage(r.Context())
+	rows, err := b.DiskUsage(ctx)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return

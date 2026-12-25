@@ -62,13 +62,21 @@ type httpDoer interface {
 }
 
 // socketClient wraps *http.Client to strip Go net/http's dummy "http://d/..."
-// URL prefix from Unix-socket request errors.
+// URL prefix from Unix-socket request errors. When the caller already set a
+// deadline on req.Context() (for example handleLeftovers's 60s budget while a
+// pull or image scan holds Podman's storage lock), noTimeout lets that context
+// deadline govern instead of cutting the call off at Client.Timeout (10s).
 type socketClient struct {
 	*http.Client
+	noTimeout *http.Client
 }
 
 func (c *socketClient) Do(req *http.Request) (*http.Response, error) {
-	resp, err := c.Client.Do(req)
+	hc := c.Client
+	if _, ok := req.Context().Deadline(); ok && c.noTimeout != nil {
+		hc = c.noTimeout
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, cleanSocketErr(err)
 	}
@@ -116,16 +124,17 @@ func newRawSocketClient() *http.Client {
 }
 
 func newSocketClientFor(sockPath string) *socketClient {
-	return &socketClient{Client: &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", sockPath)
-			},
-			MaxIdleConns:        8,
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     30 * time.Second,
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sockPath)
 		},
-		Timeout: 10 * time.Second,
-	}}
+		MaxIdleConns:        8,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     30 * time.Second,
+	}
+	return &socketClient{
+		Client:    &http.Client{Transport: tr, Timeout: 10 * time.Second},
+		noTimeout: &http.Client{Transport: tr},
+	}
 }

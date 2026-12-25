@@ -4,14 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/daemonless/fjord/pkg/engine"
 )
+
+type diskImageEntry struct {
+	ID         string `json:"Id"`
+	Size       int64
+	Containers int
+	Names      []string
+}
 
 // DiskUsage builds the df report from the cheap listings. `podman system df`
 // (CLI and API alike) walks every layer and container to size them and takes
@@ -22,10 +33,7 @@ import (
 // reported as counts: sizing them is the slow part.
 func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 	var (
-		imgs []struct {
-			Size       int64
-			Containers int
-		}
+		imgs     []diskImageEntry
 		ctrs     []psEntry
 		vols     []struct{ Name string }
 		dangling []struct{ Name string }
@@ -33,26 +41,46 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		wg       sync.WaitGroup
 	)
 	wg.Add(4)
-	go func() { defer wg.Done(); imgErr = listJSON(ctx, &imgs, "images", "--format", "json") }()
-	go func() { defer wg.Done(); _ = listJSON(ctx, &ctrs, "ps", "-a", "--external", "--format", "json") }()
-	go func() { defer wg.Done(); _ = listJSON(ctx, &vols, "volume", "ls", "--format", "json") }()
 	go func() {
 		defer wg.Done()
-		_ = listJSON(ctx, &dangling, "volume", "ls", "--filter", "dangling=true", "--format", "json")
+		imgErr = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/images/json", &imgs, "images", "--format", "json")
+	}()
+	go func() {
+		defer wg.Done()
+		_ = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/containers/json?all=true&external=true", &ctrs, "ps", "-a", "--external", "--format", "json")
+	}()
+	go func() {
+		defer wg.Done()
+		_ = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/volumes/json", &vols, "volume", "ls", "--format", "json")
+	}()
+	go func() {
+		defer wg.Done()
+		_ = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/volumes/json?filters=%7B%22dangling%22%3A%5B%22true%22%5D%7D", &dangling, "volume", "ls", "--filter", "dangling=true", "--format", "json")
 	}()
 	wg.Wait()
 	if imgErr != nil {
 		return nil, fmt.Errorf("podman images: %w", imgErr)
 	}
 
-	var total, unused int64
-	active := 0
+	var total, unused, danglingBytes int64
+	active, uniqueCount := 0, 0
+	seenImg := make(map[string]bool, len(imgs))
 	for _, im := range imgs {
+		if im.ID != "" {
+			if seenImg[im.ID] {
+				continue
+			}
+			seenImg[im.ID] = true
+		}
+		uniqueCount++
 		total += im.Size
 		if im.Containers > 0 {
 			active++
 		} else {
 			unused += im.Size
+			if isDanglingImage(im.Names) {
+				danglingBytes += im.Size
+			}
 		}
 	}
 	pct := ""
@@ -60,8 +88,17 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		pct = fmt.Sprintf(" (%d%%)", unused*100/total)
 	}
 	images := engine.DiskRow{
-		Type: "Images", Total: len(imgs), Active: active,
+		Type: "Images", Total: uniqueCount, Active: active,
 		Size: engine.HumanBytes(total), Reclaimable: engine.HumanBytes(unused) + pct, RawReclaimable: unused,
+	}
+	var notes []string
+	if unused > danglingBytes {
+		if danglingBytes == 0 {
+			notes = append(notes, "0B dangling; check All unused images to remove unused tagged images.")
+		} else {
+			notes = append(notes, fmt.Sprintf("%s dangling; check All unused images for the other %s of unused tagged images.",
+				engine.HumanBytes(danglingBytes), engine.HumanBytes(unused-danglingBytes)))
+		}
 	}
 	if names := externalNames(ctrs); len(names) > 0 {
 		shown := names
@@ -69,11 +106,12 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		if len(shown) > 4 {
 			shown, more = names[:4], fmt.Sprintf(" and %d more", len(names)-4)
 		}
-		images.Note = fmt.Sprintf("Held by %d external container%s, which prune leaves alone: %s%s (appjail-* are appjail jails' image sources; *-working-container are buildah builds in progress or leftovers)",
-			len(names), map[bool]string{true: "", false: "s"}[len(names) == 1], strings.Join(shown, ", "), more)
+		notes = append(notes, fmt.Sprintf("Held by %d external container%s, which prune leaves alone: %s%s (appjail-* are appjail jails' image sources; *-working-container are buildah builds in progress or leftovers)",
+			len(names), map[bool]string{true: "", false: "s"}[len(names) == 1], strings.Join(shown, ", "), more))
 	}
+	images.Note = strings.Join(notes, " ")
 
-	owned, running := 0, 0
+	owned, running, reclaimableStopped := 0, 0, 0
 	for _, c := range ctrs {
 		if strings.EqualFold(c.State, "storage") {
 			continue
@@ -81,17 +119,47 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		owned++
 		if strings.EqualFold(c.State, "running") {
 			running++
+		} else if c.Labels["io.daemonless.fjord.persistent"] != "true" {
+			reclaimableStopped++
 		}
 	}
 	containers := engine.DiskRow{
 		Type: "Containers", Total: owned, Active: running,
-		Size: "-", Reclaimable: fmt.Sprintf("%d stopped", owned-running), RawReclaimable: int64(owned - running),
+		Size: "-", Reclaimable: fmt.Sprintf("%d stopped", reclaimableStopped), RawReclaimable: int64(reclaimableStopped),
 	}
 	volumes := engine.DiskRow{
 		Type: "Local Volumes", Total: len(vols), Active: len(vols) - len(dangling),
 		Size: "-", Reclaimable: fmt.Sprintf("%d unused", len(dangling)), RawReclaimable: int64(len(dangling)),
 	}
 	return []engine.DiskRow{images, containers, volumes}, nil
+}
+
+func isDanglingImage(names []string) bool {
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n != "" && n != "<none>:<none>" && !strings.HasSuffix(n, ":<none>") {
+			return false
+		}
+	}
+	return true
+}
+
+// listViaSocketOrCLI queries the libpod Unix socket first so DiskUsage avoids
+// spawning 4 CLI processes that contend with podman.sock for containers/storage
+// locks on hosts with hundreds of ZFS image layers; falls back to the CLI when
+// no socket is listening (e.g. CLI-shimmed tests).
+func (b *Backend) listViaSocketOrCLI(ctx context.Context, sockURL string, v any, cliArgs ...string) error {
+	if b != nil && b.http != nil {
+		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, sockURL, nil); err == nil {
+			if resp, err := b.http.Do(req); err == nil {
+				defer resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return json.NewDecoder(resp.Body).Decode(v)
+				}
+			}
+		}
+	}
+	return listJSON(ctx, v, cliArgs...)
 }
 
 // listJSON runs `podman <args>` and decodes its JSON output into v.
@@ -105,15 +173,25 @@ func listJSON(ctx context.Context, v any, args ...string) error {
 
 // psEntry is the slice of `podman ps --format json` DiskUsage needs.
 type psEntry struct {
-	Names []string
-	ID    string `json:"Id"`
-	State string
+	Names  []string
+	ID     string `json:"Id"`
+	State  string
+	Labels map[string]string
+}
+
+func (c psEntry) isAppJailBacked() bool {
+	for _, n := range c.Names {
+		if strings.HasPrefix(strings.TrimPrefix(n, "/"), "appjail-") {
+			return true
+		}
+	}
+	return false
 }
 
 // externalNames names the storage containers podman doesn't own (state
 // "storage": buildah working containers, appjail's OCI jails, orphaned
 // records). Their images count as active, and none of the prune commands
-// touch them.
+// touch appjail-* jail roots.
 func externalNames(list []psEntry) []string {
 	var names []string
 	for _, c := range list {
@@ -132,6 +210,35 @@ func externalNames(list []psEntry) []string {
 	return names
 }
 
+func podmanPruneArgs(sock string, args ...string) []string {
+	if os.Getenv("CONTAINER_HOST") == "" && sock != "" {
+		if c, err := net.DialTimeout("unix", sock, 200*time.Millisecond); err == nil {
+			_ = c.Close()
+			return append([]string{"--remote", "--url", "unix://" + sock}, args...)
+		}
+	}
+	return args
+}
+
+func (b *Backend) imageTotalBytes(ctx context.Context) (int64, bool) {
+	var imgs []diskImageEntry
+	if err := b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/images/json", &imgs, "images", "--format", "json"); err != nil {
+		return 0, false
+	}
+	var sum int64
+	seen := make(map[string]bool, len(imgs))
+	for _, im := range imgs {
+		if im.ID != "" {
+			if seen[im.ID] {
+				continue
+			}
+			seen[im.ID] = true
+		}
+		sum += im.Size
+	}
+	return sum, true
+}
+
 var reclaimedRe = regexp.MustCompile(`(?i)Total reclaimed space:\s*(.+)`)
 
 // PruneCapabilities: podman can prune every category.
@@ -145,49 +252,139 @@ func (b *Backend) PruneCapabilities() engine.PruneCapabilities {
 	return engine.PruneCapabilities{Containers: true, Images: true, AllImages: true, Volumes: true, Networks: true, Build: true}
 }
 
-// Prune reclaims space with the podman CLI (one pass per selected category, so a
-// failure in one still lets the others run). The per-command output is captured
-// and the last "Total reclaimed space" line surfaced as the headline figure.
+// Prune reclaims space with the podman CLI (routed through podman.sock when
+// live so daemon and CLI storage views stay in sync without cold ZFS layer
+// scans). AppJail OCI jails ("appjail-*") share containers/storage as external
+// Buildah containers, so Build cleanup removes only non-appjail external build
+// containers instead of running `podman system prune --build` blindly.
 func (b *Backend) Prune(ctx context.Context, opts engine.PruneOptions) (engine.PruneReport, error) {
 	var out strings.Builder
-	run := func(args ...string) {
+	var errs []string
+	sock := ""
+	if b != nil {
+		sock = b.sock
+	}
+	if sock == "" {
+		sock = socketPath()
+	}
+
+	beforeBytes, haveBefore := b.imageTotalBytes(ctx)
+
+	runPodman := func(args ...string) {
 		fmt.Fprintf(&out, "$ podman %s\n", strings.Join(args, " "))
-		o, err := exec.CommandContext(ctx, "podman", args...).CombinedOutput()
+		o, err := exec.CommandContext(ctx, "podman", podmanPruneArgs(sock, args...)...).CombinedOutput()
 		out.Write(o)
 		if err != nil {
-			fmt.Fprintf(&out, "[warn] %v\n", err)
+			msg := strings.TrimSpace(string(o))
+			if msg == "" {
+				msg = err.Error()
+			}
+			errs = append(errs, fmt.Sprintf("podman %s: %s", args[0], firstNonEmptyLine(msg)))
+			fmt.Fprintf(&out, "[error] %v\n", err)
 		}
 		out.WriteString("\n")
 	}
+
 	if opts.Containers {
-		run("container", "prune", "-f")
+		runPodman("container", "prune", "-f", "--filter", "label!=io.daemonless.fjord.persistent=true")
+	}
+	if opts.Build {
+		b.pruneBuildLeftovers(ctx, sock, &out, &errs)
 	}
 	if opts.Images || opts.AllImages {
 		if opts.AllImages {
-			run("image", "prune", "-a", "-f")
+			runPodman("image", "prune", "-a", "-f")
 		} else {
-			run("image", "prune", "-f")
+			runPodman("image", "prune", "-f")
 		}
 	}
 	if opts.Networks {
-		run("network", "prune", "-f")
-	}
-	if opts.Build {
-		// The only CLI path to buildah working containers + build cache. It also
-		// removes stopped containers, dangling images and unused networks, which
-		// is why the UI ties those on when Build is picked.
-		run("system", "prune", "--build", "-f")
+		runPodman("network", "prune", "-f")
 	}
 	if opts.Volumes {
-		run("volume", "prune", "-f")
+		runPodman("volume", "prune", "-f")
 	}
 
-	// Sum is hard across passes; surface the last reported total as the headline.
+	if len(errs) > 0 {
+		return engine.PruneReport{Output: out.String()}, fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+
 	reclaimed := ""
 	for _, m := range reclaimedRe.FindAllStringSubmatch(out.String(), -1) {
 		if v := strings.TrimSpace(m[1]); v != "" && v != "0B" {
 			reclaimed = v
 		}
 	}
+	if reclaimed == "" && haveBefore {
+		if afterBytes, ok := b.imageTotalBytes(ctx); ok && beforeBytes > afterBytes {
+			reclaimed = engine.HumanBytes(beforeBytes - afterBytes)
+		}
+	}
 	return engine.PruneReport{Reclaimed: reclaimed, Output: out.String()}, nil
+}
+
+func (b *Backend) pruneBuildLeftovers(ctx context.Context, sock string, out *strings.Builder, errs *[]string) {
+	var ctrs []psEntry
+	_ = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/containers/json?all=true&external=true", &ctrs, "ps", "-a", "--external", "--format", "json")
+	hasAppJail := false
+	var buildIDs []string
+	for _, c := range ctrs {
+		if !strings.EqualFold(c.State, "storage") {
+			continue
+		}
+		if c.isAppJailBacked() {
+			hasAppJail = true
+			continue
+		}
+		if c.ID != "" {
+			buildIDs = append(buildIDs, c.ID)
+		}
+	}
+	if _, err := exec.LookPath("buildah"); err == nil {
+		if len(buildIDs) == 0 {
+			out.WriteString("no build working containers to remove (appjail-* containers belong to jails and are kept)\n\n")
+			return
+		}
+		for _, id := range buildIDs {
+			fmt.Fprintf(out, "$ buildah rm %s\n", id)
+			o, err := exec.CommandContext(ctx, "buildah", "rm", id).CombinedOutput()
+			out.Write(o)
+			if err != nil {
+				msg := strings.TrimSpace(string(o))
+				if msg == "" {
+					msg = err.Error()
+				}
+				*errs = append(*errs, "buildah rm: "+firstNonEmptyLine(msg))
+				fmt.Fprintf(out, "[error] %v\n", err)
+			}
+			out.WriteString("\n")
+		}
+		return
+	}
+	if hasAppJail {
+		out.WriteString("skipping system prune --build because appjail-* external containers are present and buildah is not in PATH\n\n")
+		return
+	}
+	args := []string{"system", "prune", "--build", "-f", "--filter", "label!=io.daemonless.fjord.persistent=true"}
+	fmt.Fprintf(out, "$ podman %s\n", strings.Join(args, " "))
+	o, err := exec.CommandContext(ctx, "podman", podmanPruneArgs(sock, args...)...).CombinedOutput()
+	out.Write(o)
+	if err != nil {
+		msg := strings.TrimSpace(string(o))
+		if msg == "" {
+			msg = err.Error()
+		}
+		*errs = append(*errs, "podman system prune --build: "+firstNonEmptyLine(msg))
+		fmt.Fprintf(out, "[error] %v\n", err)
+	}
+	out.WriteString("\n")
+}
+
+func firstNonEmptyLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return s
 }
