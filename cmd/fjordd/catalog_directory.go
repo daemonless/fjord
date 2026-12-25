@@ -25,11 +25,13 @@ const (
 type directoryCatalog struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
+	Kind        string   `json:"kind,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Maintainer  string   `json:"maintainer,omitempty"`
 	URL         string   `json:"url"`
 	Icon        string   `json:"icon,omitempty"`
 	OS          []string `json:"os,omitempty"`
+	LinuxCompat bool     `json:"linuxCompat,omitempty"`
 	Engines     []string `json:"engines,omitempty"`
 }
 
@@ -197,9 +199,14 @@ func fallbackDirectoryForOSes(oses []string) []directoryCatalog {
 				continue
 			}
 			seen[d.ID] = true
+			kind := ""
+			if strings.HasPrefix(d.ID, "bases-") {
+				kind = "bases"
+			}
 			out = append(out, directoryCatalog{
 				ID:   d.ID,
 				Name: d.Name,
+				Kind: kind,
 				URL:  d.URL,
 			})
 		}
@@ -207,14 +214,31 @@ func fallbackDirectoryForOSes(oses []string) []directoryCatalog {
 	return out
 }
 
+func (c *catalogDirCache) isDefaultSource() bool {
+	return c.url == "" && strings.TrimSpace(os.Getenv("FJORD_CATALOG_DIRECTORY")) == ""
+}
+
 func (s *server) handleCatalogDirectory(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	// Keep the directory scoped to the host's native OS even when Linuxulator
-	// is enabled: generic Linux catalogs (such as LinuxServer.io) ship images
-	// using s6-overlay that abort without PID 1 namespaces under FreeBSD jails.
+	// Keep generic Linux app catalogs (such as LinuxServer.io, whose s6-overlay
+	// images abort without PID 1 namespaces under FreeBSD jails) out of the
+	// FreeBSD directory, while offering LinuxCompat catalogs (such as Linux Bases)
+	// whenever Allow Linux containers is turned on.
+	entries := s.catalogDir.list(r.Context(), s.effectiveOS())
+	if s.linuxContainersEnabled() {
+		linuxEntries := s.catalogDir.list(r.Context(), "linux")
+		for _, e := range linuxEntries {
+			if !e.LinuxCompat {
+				continue
+			}
+			if !slices.ContainsFunc(entries, func(x directoryCatalog) bool { return x.ID == e.ID || x.URL == e.URL }) {
+				entries = append(entries, e)
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(s.catalogDir.list(r.Context(), s.effectiveOS()))
+	json.NewEncoder(w).Encode(entries)
 }

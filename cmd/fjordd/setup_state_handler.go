@@ -21,15 +21,33 @@ func defaultCatalog() (id, url string) {
 	return d.ID, d.URL
 }
 
+var (
+	freebsdBasesCatalog = catalog.Source{
+		ID:   "bases-freebsd",
+		Name: "FreeBSD Bases",
+		URL:  "https://catalog.daemonless.io/v1/bases-freebsd",
+	}
+	linuxBasesCatalog = catalog.Source{
+		ID:   "bases-linux",
+		Name: "Linux Bases",
+		URL:  "https://catalog.daemonless.io/v1/bases-linux",
+	}
+)
+
 // defaultCatalogs are every catalog a fresh install starts with, the main
 // one first. On Linux daemonless's comes too: the store shows only its
-// images built for Linux (the reverse proxy, the pkg cache).
+// images built for Linux (the reverse proxy, the pkg cache). Each OS also
+// starts with its matching base image catalog for persistent jails/containers.
 func defaultCatalogs(goos string) []catalog.Source {
 	daemonless := catalog.Source{ID: "daemonless", Name: "daemonless", URL: "https://catalog.daemonless.io/v1/daemonless"}
 	if goos == "linux" {
-		return []catalog.Source{{ID: "linuxserver", Name: "linuxserver", URL: "https://catalog.daemonless.io/v1/linuxserver"}, daemonless}
+		return []catalog.Source{
+			{ID: "linuxserver", Name: "linuxserver", URL: "https://catalog.daemonless.io/v1/linuxserver"},
+			daemonless,
+			linuxBasesCatalog,
+		}
 	}
-	return []catalog.Source{daemonless}
+	return []catalog.Source{daemonless, freebsdBasesCatalog}
 }
 
 // newDefaults adds the default catalogs this install has not been given yet

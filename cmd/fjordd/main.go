@@ -367,6 +367,9 @@ func main() {
 	}
 	srv.allowLinux.Store(settings.AllowLinuxContainers)
 	cat.RunsOn = srv.catalogRunsOn
+	if settings.AllowLinuxContainers {
+		srv.ensureLinuxBasesCatalog()
+	}
 	gate.store.onRevoke = func(ids []string) {
 		closeShellsForSessions(ids)
 		srv.events.closeSessions(ids)

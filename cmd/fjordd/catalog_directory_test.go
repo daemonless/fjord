@@ -105,8 +105,8 @@ func TestCatalogDirectoryFallbackAndDisable(t *testing.T) {
 
 	offline := catalogDirCache{url: ts.URL, client: ts.Client()}
 	got := offline.list(context.Background(), "freebsd")
-	if !slices.Equal(dirIDs(got), []string{"daemonless"}) {
-		t.Fatalf("offline freebsd fallback = %v, want [daemonless]", dirIDs(got))
+	if !slices.Equal(dirIDs(got), []string{"daemonless", "bases-freebsd"}) {
+		t.Fatalf("offline freebsd fallback = %v, want [daemonless bases-freebsd]", dirIDs(got))
 	}
 
 	disabled := catalogDirCache{url: "none"}

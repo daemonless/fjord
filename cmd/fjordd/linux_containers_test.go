@@ -49,6 +49,7 @@ func TestLinuxContainersSettingsAndDirectory(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`[
 			{"id":"daemonless","name":"daemonless","url":"https://catalog.example/v1/daemonless","os":["freebsd"],"engines":["podman","appjail"]},
+			{"id":"bases-linux","name":"Linux Bases","kind":"bases","url":"https://catalog.example/v1/bases-linux","os":["linux"],"linuxCompat":true,"engines":["podman","appjail"]},
 			{"id":"linuxserver","name":"linuxserver","url":"https://catalog.example/v1/linuxserver","os":["linux"],"engines":["podman"]}
 		]`))
 	}))
@@ -139,14 +140,37 @@ func TestLinuxContainersSettingsAndDirectory(t *testing.T) {
 		t.Fatal("catalogRunsOn should accept both freebsd and linux once enabled")
 	}
 
-	// Directory stays scoped to native OS even when Linuxulator is enabled
-	// (Linux-only catalogs like LinuxServer.io require PID 1 / s6-overlay).
+	// Directory keeps generic Linux app catalogs (such as LinuxServer.io, which
+	// require PID 1 / s6-overlay) excluded on FreeBSD, while offering LinuxCompat
+	// catalogs (bases-linux) once AllowLinuxContainers is enabled.
 	dRec2 := httptest.NewRecorder()
 	mux.ServeHTTP(dRec2, httptest.NewRequest(http.MethodGet, "/api/catalogs/directory", nil))
 	var dList2 []directoryCatalog
 	json.Unmarshal(dRec2.Body.Bytes(), &dList2)
-	if !slices.Equal(dirIDs(dList2), []string{"daemonless"}) {
-		t.Fatalf("directory after opt-in = %v, want [daemonless]", dirIDs(dList2))
+	if !slices.Equal(dirIDs(dList2), []string{"daemonless", "bases-linux"}) {
+		t.Fatalf("directory after opt-in = %v, want [daemonless bases-linux]", dirIDs(dList2))
+	}
+	// Custom directory seeded its own bases-linux URL (catalog.example), never catalog.daemonless.io.
+	srcs := cat.Sources()
+	if len(srcs) != 1 || srcs[0].ID != "bases-linux" || srcs[0].URL != "https://catalog.example/v1/bases-linux" {
+		t.Fatalf("seeded sources from custom directory = %+v, want catalog.example bases-linux", srcs)
+	}
+
+	// FJORD_CATALOG_DIRECTORY=none adds nothing at all.
+	noneRoot := t.TempDir()
+	noneCat := catalog.New(filepath.Join(noneRoot, "catalog"), nil)
+	noneSrv := &server{
+		fjordRoot:      noneRoot,
+		backends:       map[string]engine.Backend{"podman": &planTestBackend{caps: engine.Capabilities{LinuxCompat: true}}},
+		defEngine:      "podman",
+		hostOSOverride: "freebsd",
+		cat:            noneCat,
+	}
+	noneSrv.catalogDir.url = "none"
+	noneSrv.allowLinux.Store(true)
+	noneSrv.ensureLinuxBasesCatalog()
+	if got := noneCat.Sources(); len(got) != 0 {
+		t.Fatalf("directory=none seeded unexpected sources: %+v", got)
 	}
 
 	// Once Linuxulator check is OK, ready=true.

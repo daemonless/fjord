@@ -43,11 +43,13 @@ func Tags(ctx context.Context, image string) ([]string, error) {
 	}
 	u := "https://" + host + "/v2/" + repo + "/tags/list"
 	var tags []string
+	tok := ""
 	for page := 0; u != "" && page < 100; page++ {
-		body, hdr, err := getAuthed(ctx, u, repo)
+		body, hdr, nextTok, err := getAuthedWithToken(ctx, u, repo, tok)
 		if err != nil {
 			return nil, err
 		}
+		tok = nextTok
 		var out struct {
 			Tags []string `json:"tags"`
 		}
@@ -637,27 +639,33 @@ func grabNum(s string, i int) (int, int) {
 // challenge, fetches an anonymous token from the advertised realm and retries.
 // Returns the response headers too (pagination lives in Link).
 func getAuthed(ctx context.Context, u, repo string) ([]byte, http.Header, error) {
-	resp, err := do(ctx, u, "")
+	body, hdr, _, err := getAuthedWithToken(ctx, u, repo, "")
+	return body, hdr, err
+}
+
+func getAuthedWithToken(ctx context.Context, u, repo, bearer string) ([]byte, http.Header, string, error) {
+	resp, err := do(ctx, u, bearer)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, bearer, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		challenge := resp.Header.Get("WWW-Authenticate")
 		resp.Body.Close()
 		tok, err := token(ctx, challenge, repo)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
-		if resp, err = do(ctx, u, tok); err != nil {
-			return nil, nil, err
+		bearer = tok
+		if resp, err = do(ctx, u, bearer); err != nil {
+			return nil, nil, "", err
 		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, nil, fmt.Errorf("registry %s: %s", u, resp.Status)
+		return nil, nil, bearer, fmt.Errorf("registry %s: %s", u, resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	return body, resp.Header, err
+	return body, resp.Header, bearer, err
 }
 
 var challengeRe = regexp.MustCompile(`(\w+)="([^"]*)"`)
