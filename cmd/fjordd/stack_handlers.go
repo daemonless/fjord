@@ -204,6 +204,9 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 		case "exec":
 			s.stackExec(w, r, parts[0])
 			return
+		case "shells":
+			s.stackShellsGet(w, r, parts[0])
+			return
 		case "logs":
 			s.stackLogs(w, r, parts[0])
 			return
@@ -241,6 +244,14 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 2 && parts[1] == "kept" && (r.Method == http.MethodPatch || r.Method == http.MethodDelete) {
 		s.stackKeptManage(w, r, parts[0])
+		return
+	}
+	if len(parts) == 2 && parts[1] == "shells" && r.Method == http.MethodDelete {
+		s.stackShellsDelete(w, r, parts[0], "")
+		return
+	}
+	if len(parts) == 3 && parts[1] == "shells" && r.Method == http.MethodDelete {
+		s.stackShellsDelete(w, r, parts[0], parts[2])
 		return
 	}
 	if len(parts) == 2 && parts[1] == "snapshots" && (r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodDelete) {
@@ -419,6 +430,7 @@ func (s *server) removeStackNow(name string, data bool) (int, string) {
 			// Before the teardown: the version is read from the image it runs.
 			left = s.keptDataOf(ctx, st)
 		}
+		closeShellsForStack(name)
 		for _, b := range backendsToCheck {
 			if stream, err := b.Down(ctx, st); err == nil {
 				io.Copy(io.Discard, stream) // block until teardown finishes
@@ -1563,6 +1575,7 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 		be := s.backendFor(st)
 		pending := s.pendingFor(st)
 		if rec, ok := be.(engine.Recreator); ok && len(pending) > 0 {
+			closeShellsForStack(name)
 			note.action, note.services = history.Apply, pending
 			// Its stay-up check is its last step, so it can be taken over.
 			var first io.ReadCloser
@@ -1573,8 +1586,10 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 			stream, err = be.Up(ctx, st)
 		}
 	case "down":
+		closeShellsForStack(name)
 		stream, err = s.backendFor(st).Down(ctx, st)
 	case "update":
+		closeShellsForStack(name)
 		var services []string
 		if services, err = requestedServices(r, st, s.engineServices(ctx, st)); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -1583,6 +1598,7 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 		note.services = services
 		stream, err = s.updateStream(ctx, st, read, services, r.Context().Value(isRollbackKey{}) == nil)
 	case "restart":
+		closeShellsForStack(name)
 		stream, err = s.backendFor(st).Restart(ctx, st)
 	default:
 		http.NotFound(w, r)

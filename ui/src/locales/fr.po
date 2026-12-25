@@ -7865,3 +7865,34 @@ msgstr ""
 #: src/RestorePointPolicy.svelte
 msgid "Off: no dedicated App data folder mounted."
 msgstr ""
+
+#. 0: s.num
+#: src/Shell.svelte
+msgid "Switch to shell {0}"
+msgstr ""
+
+#: src/Shell.svelte
+#: src/Shell.svelte
+msgid "Open another shell"
+msgstr ""
+
+#: src/Shell.svelte
+msgid "End this shell session"
+msgstr ""
+
+#: src/Shell.svelte
+msgid "Close shell"
+msgstr ""
+
+#: src/Shell.svelte
+msgid "● ended"
+msgstr ""
+
+#: src/Shell.svelte
+msgid "New shell"
+msgstr ""
+
+#: src/Shell.svelte
+#: src/Shell.svelte
+msgid "Reconnect"
+msgstr ""
