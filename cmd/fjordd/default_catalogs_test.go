@@ -18,6 +18,7 @@ func ids(s []catalog.Source) []string {
 func TestNewDefaults(t *testing.T) {
 	linux := defaultCatalogs("linux")
 	ls := linux[:1]
+	allLinux := []string{"linuxserver", "daemonless", "bases-linux"}
 	cases := []struct {
 		name         string
 		sources      []catalog.Source
@@ -25,12 +26,12 @@ func TestNewDefaults(t *testing.T) {
 		bootstrapped bool
 		want, wantG  []string
 	}{
-		{"fresh Linux gets both", nil, nil, false, []string{"linuxserver", "daemonless"}, []string{"linuxserver", "daemonless"}},
-		// venus: bootstrapped with linuxserver before daemonless was a default
-		{"0.4.0 adds daemonless once", ls, nil, true, []string{"linuxserver", "daemonless"}, []string{"linuxserver", "daemonless"}},
-		{"removed stays removed", ls, []string{"linuxserver", "daemonless"}, true, []string{"linuxserver"}, []string{"linuxserver", "daemonless"}},
-		{"removed main default stays removed", nil, nil, true, []string{"daemonless"}, []string{"linuxserver", "daemonless"}},
-		{"added by hand is not doubled", []catalog.Source{ls[0], {ID: "mine", URL: "https://catalog.daemonless.io/v1/daemonless/"}}, nil, true, []string{"linuxserver", "mine"}, []string{"linuxserver", "daemonless"}},
+		{"fresh Linux gets all defaults", nil, nil, false, allLinux, allLinux},
+		// existing Linux install: bootstrapped with linuxserver before daemonless and bases-linux were defaults
+		{"upgrade adds new defaults once", ls, nil, true, allLinux, allLinux},
+		{"removed stays removed", ls, allLinux, true, []string{"linuxserver"}, allLinux},
+		{"removed main default stays removed", nil, nil, true, []string{"daemonless", "bases-linux"}, allLinux},
+		{"added by hand is not doubled", []catalog.Source{ls[0], {ID: "mine", URL: "https://catalog.daemonless.io/v1/daemonless/"}}, nil, true, []string{"linuxserver", "mine", "bases-linux"}, allLinux},
 	}
 	for _, c := range cases {
 		got, given := newDefaults(c.sources, c.given, c.bootstrapped, linux)
@@ -38,7 +39,7 @@ func TestNewDefaults(t *testing.T) {
 			t.Errorf("%s: got %v given %v, want %v given %v", c.name, ids(got), given, c.want, c.wantG)
 		}
 	}
-	if got, _ := newDefaults(nil, nil, false, defaultCatalogs("freebsd")); !slices.Equal(ids(got), []string{"daemonless"}) {
+	if got, _ := newDefaults(nil, nil, false, defaultCatalogs("freebsd")); !slices.Equal(ids(got), []string{"daemonless", "bases-freebsd"}) {
 		t.Errorf("FreeBSD: %v", ids(got))
 	}
 }

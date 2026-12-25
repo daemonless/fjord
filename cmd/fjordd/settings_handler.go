@@ -178,14 +178,33 @@ func updateSettings(fjordRoot string, mutate func(*savedSettings)) error {
 
 // catalogInfo is the wire format of one catalog row in Settings.
 type catalogInfo struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	Apps      int    `json:"apps"`
-	Enabled   bool   `json:"enabled"`             // false = configured but excluded from the store
-	Icon      string `json:"icon,omitempty"`      // cached branding icon, served under /catalog/
-	Builtin   bool   `json:"builtin,omitempty"`   // the local seed: no URL, nothing to refresh
-	FetchedAt string `json:"fetchedAt,omitempty"` // RFC3339, empty = never fetched
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	URL       string   `json:"url"`
+	Kind      string   `json:"kind,omitempty"`
+	OS        []string `json:"os,omitempty"`
+	Apps      int      `json:"apps"`
+	Bases     int      `json:"bases,omitempty"`
+	Enabled   bool     `json:"enabled"`             // false = configured but excluded from the store
+	Icon      string   `json:"icon,omitempty"`      // cached branding icon, served under /catalog/
+	Builtin   bool     `json:"builtin,omitempty"`   // the local seed: no URL, nothing to refresh
+	FetchedAt string   `json:"fetchedAt,omitempty"` // RFC3339, empty = never fetched
+}
+
+func catalogKind(explicitKind, id string, apps, bases int) string {
+	switch strings.ToLower(strings.TrimSpace(explicitKind)) {
+	case "bases":
+		return "bases"
+	case "apps":
+		return "apps"
+	}
+	if bases > 0 && apps == 0 {
+		return "bases"
+	}
+	if apps == 0 && bases == 0 && (id == freebsdBasesCatalog.ID || id == linuxBasesCatalog.ID) {
+		return "bases"
+	}
+	return "apps"
 }
 
 // handleCatalogs is the catalogs collection: GET lists configured sources
@@ -197,16 +216,20 @@ func (s *server) handleCatalogs(w http.ResponseWriter, r *http.Request) {
 		// the local seed as the lowest-priority fallback.
 		out := []catalogInfo{}
 		for _, src := range s.cat.Sources() {
+			apps, bases := s.cat.AppCount(src.ID), s.cat.BaseCount(src.ID)
 			out = append(out, catalogInfo{
 				ID: src.ID, Name: src.Name, URL: src.URL, Enabled: !src.Disabled,
-				Apps: s.cat.AppCount(src.ID), Icon: s.cat.CatalogIcon(src.ID),
+				Kind: catalogKind(s.cat.SourceKind(src.ID), src.ID, apps, bases), OS: s.cat.SourceOS(src.ID),
+				Apps: apps, Bases: bases, Icon: s.cat.CatalogIcon(src.ID),
 				FetchedAt: rfc3339OrEmpty(s.cat.FetchedAt(src.ID)),
 			})
 		}
 		if s.cat.LocalSeed() {
+			apps, bases := s.cat.AppCount(catalog.LocalID), s.cat.BaseCount(catalog.LocalID)
 			out = append(out, catalogInfo{
 				ID: catalog.LocalID, Name: "local seed", Builtin: true, Enabled: true,
-				Apps: s.cat.AppCount(catalog.LocalID), Icon: s.cat.CatalogIcon(catalog.LocalID),
+				Kind: catalogKind(s.cat.SourceKind(catalog.LocalID), catalog.LocalID, apps, bases), OS: s.cat.SourceOS(catalog.LocalID),
+				Apps: apps, Bases: bases, Icon: s.cat.CatalogIcon(catalog.LocalID),
 			})
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -270,10 +293,12 @@ func (s *server) handleCatalogs(w http.ResponseWriter, r *http.Request) {
 		}
 		s.cat.SetSources(sources)
 		s.catalogCfgMu.Unlock()
+		apps, bases := s.cat.AppCount(id), s.cat.BaseCount(id)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(catalogInfo{
 			ID: id, Name: req.Name, URL: req.URL, Enabled: true,
-			Apps: s.cat.AppCount(id), Icon: s.cat.CatalogIcon(id),
+			Kind: catalogKind(s.cat.SourceKind(id), id, apps, bases), OS: s.cat.SourceOS(id),
+			Apps: apps, Bases: bases, Icon: s.cat.CatalogIcon(id),
 			FetchedAt: rfc3339OrEmpty(s.cat.FetchedAt(id)),
 		})
 

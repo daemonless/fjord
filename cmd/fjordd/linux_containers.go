@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -17,6 +19,86 @@ import (
 	"github.com/daemonless/fjord/pkg/registry"
 	"github.com/daemonless/fjord/pkg/stack"
 )
+
+// ensureLinuxBasesCatalog adds the Linux Bases catalog once when Linux
+// containers are enabled on a non-Linux host. Removing or disabling it later in
+// Settings -> Catalogs is remembered via CatalogDefaults so it does not come back.
+// Air-gapped or custom-directory deployments (FJORD_CATALOG_URL set, or
+// FJORD_CATALOG_DIRECTORY=none/off/custom) never inject catalog.daemonless.io;
+// a custom directory instead seeds any linuxCompat bases catalog it advertises.
+func (s *server) ensureLinuxBasesCatalog() {
+	if s.cat == nil || s.fjordRoot == "" || !s.linuxContainersEnabled() {
+		return
+	}
+	if strings.TrimSpace(os.Getenv("FJORD_CATALOG_URL")) != "" {
+		return
+	}
+	dirURL := s.catalogDir.sourceURL()
+	if strings.EqualFold(dirURL, "none") || strings.EqualFold(dirURL, "off") {
+		return
+	}
+
+	var defaults []catalog.Source
+	if s.catalogDir.isDefaultSource() {
+		defaults = []catalog.Source{linuxBasesCatalog}
+	} else {
+		dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		entries := s.catalogDir.list(dctx, "linux")
+		cancel()
+		for _, e := range entries {
+			if e.LinuxCompat && strings.EqualFold(e.Kind, "bases") && e.ID != "" && e.URL != "" {
+				name := e.Name
+				if name == "" {
+					name = e.ID
+				}
+				defaults = append(defaults, catalog.Source{ID: e.ID, Name: name, URL: e.URL})
+			}
+		}
+	}
+	if len(defaults) == 0 {
+		return
+	}
+
+	wantIDs := make(map[string]bool, len(defaults))
+	for _, d := range defaults {
+		wantIDs[d.ID] = true
+	}
+
+	s.catalogCfgMu.Lock()
+	st := loadSettings(s.fjordRoot)
+	sources := s.cat.Sources()
+	added, given := newDefaults(sources, st.CatalogDefaults, st.CatalogBootstrapped, defaults)
+	changed := len(added) != len(sources) || !slices.Equal(given, st.CatalogDefaults)
+	if changed {
+		if err := updateSettings(s.fjordRoot, func(saved *savedSettings) {
+			saved.Catalogs = added
+			saved.CatalogDefaults = given
+			saved.CatalogBootstrapped = true
+		}); err != nil {
+			log.Printf("catalog: could not persist linux bases source: %v", err)
+			s.catalogCfgMu.Unlock()
+			return
+		}
+		s.cat.SetSources(added)
+	}
+	s.catalogCfgMu.Unlock()
+
+	if changed {
+		for _, unf := range s.cat.Unfetched() {
+			if !wantIDs[unf.ID] {
+				continue
+			}
+			src := unf
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				if err := s.cat.RefreshOne(ctx, src.ID); err != nil {
+					log.Printf("catalog %s: initial fetch from %s: %v", src.Name, src.URL, err)
+				}
+			}()
+		}
+	}
+}
 
 type linuxContainersResponse struct {
 	Enabled    bool   `json:"enabled"`
@@ -226,6 +308,9 @@ func (s *server) handleLinuxContainersSettings(w http.ResponseWriter, r *http.Re
 			return
 		}
 		s.allowLinux.Store(req.Enabled)
+		if req.Enabled {
+			s.ensureLinuxBasesCatalog()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.linuxContainersPayload(r.Context()))
 
