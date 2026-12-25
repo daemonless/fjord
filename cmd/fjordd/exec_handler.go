@@ -14,6 +14,7 @@ import (
 
 	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/stack"
 )
 
 // wsUpgrader upgrades the interactive-shell endpoint to a WebSocket. Only the
@@ -58,6 +59,10 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 		http.Error(w, "no container "+container+" in stack "+name, 403)
 		return
 	}
+	if r.URL.Query().Get("persist") == "1" {
+		s.stackExecPersistent(w, r, name, container, st)
+		return
+	}
 	conn, err := wsUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return // Upgrade already wrote the error
@@ -79,7 +84,7 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 	}
 	defer sess.Close()
 	sid := authSessionFromContext(r.Context())
-	defer trackShellSession(sess, sid, func() { _ = conn.Close() })()
+	defer trackStackShellSession(sess, name, sid, func() { _ = conn.Close() })()
 	if sid != "" && s.auth != nil && !s.auth.hasSession(sid) {
 		return
 	}
@@ -193,6 +198,178 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 			var rs struct{ Cols, Rows int }
 			if json.Unmarshal(data[1:], &rs) == nil {
 				sess.Resize(rs.Cols, rs.Rows)
+			}
+		}
+	}
+}
+
+// stackShellsGet lists active daemon-held persistent shells for a stack
+// (optionally filtered by ?container=<c>).
+func (s *server) stackShellsGet(w http.ResponseWriter, r *http.Request, name string) {
+	if _, err := s.manager.Get(name); err != nil {
+		http.Error(w, "Stack not found", http.StatusNotFound)
+		return
+	}
+	container := strings.TrimSpace(r.URL.Query().Get("container"))
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"shells": pShells.list(name, container),
+	})
+}
+
+// stackShellsDelete closes and reaps one daemon-held persistent shell.
+func (s *server) stackShellsDelete(w http.ResponseWriter, r *http.Request, name, id string) {
+	if _, err := s.manager.Get(name); err != nil {
+		http.Error(w, "Stack not found", http.StatusNotFound)
+		return
+	}
+	if id == "" {
+		id = strings.TrimSpace(r.URL.Query().Get("id"))
+	}
+	if id == "" {
+		http.Error(w, "shell id required", http.StatusBadRequest)
+		return
+	}
+	if !pShells.closeByID(name, id) {
+		http.Error(w, "shell not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, name, container string, st *stack.Stack) {
+	conn, err := wsUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	sid := authSessionFromContext(r.Context())
+	if sid != "" && s.auth != nil && !s.auth.hasSession(sid) {
+		return
+	}
+
+	q := r.URL.Query()
+	wantID := strings.TrimSpace(q.Get("id"))
+	forceNew := q.Get("new") == "1"
+
+	ps, reattached, err := pShells.acquire(name, container, wantID, forceNew, sid, func() (engine.ExecSession, error) {
+		return s.backendFor(st).Exec(context.Background(), engine.ExecOptions{Container: container})
+	})
+	if err != nil {
+		conn.WriteMessage(websocket.TextMessage, []byte("exec failed: "+err.Error()+"\r\n"))
+		if detail := staleService(r.Context(), err); detail != "" {
+			s.triggerConditions()
+			conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeStaleService, trimReason(detail)))
+			return
+		}
+		conn.WriteMessage(websocket.TextMessage, []byte(execHint(r.Context(), err)))
+		return
+	}
+
+	replay, sub, ok := ps.subscribe(sid, func() { _ = conn.Close() })
+	if !ok {
+		conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeShellExited, "shell exited"))
+		return
+	}
+	var clientDisconnected atomic.Bool
+	defer func() {
+		clientDisconnected.Store(true)
+		ps.unsubscribe(sub)
+	}()
+
+	done := make(chan struct{})
+	defer close(done)
+	if sid != "" && s.auth != nil {
+		go func() {
+			t := time.NewTicker(15 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-t.C:
+					if !s.auth.hasSession(sid) {
+						_ = conn.Close()
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	go func() {
+		defer conn.Close()
+		meta, _ := json.Marshal(struct {
+			Type       string `json:"type"`
+			ID         string `json:"id"`
+			Num        int    `json:"num"`
+			Reattached bool   `json:"reattached"`
+		}{
+			Type:       "session",
+			ID:         ps.id,
+			Num:        ps.num,
+			Reattached: reattached,
+		})
+		conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		if err := conn.WriteMessage(websocket.TextMessage, meta); err != nil {
+			return
+		}
+		if len(replay) > 0 {
+			conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			if err := conn.WriteMessage(websocket.BinaryMessage, replay); err != nil {
+				return
+			}
+		}
+		for chunk := range sub.ch {
+			conn.SetWriteDeadline(time.Now().Add(60 * time.Second))
+			if err := conn.WriteMessage(websocket.BinaryMessage, chunk); err != nil {
+				return
+			}
+			if len(sub.ch) == 0 {
+				if d := sub.dropped.Swap(0); d > 0 {
+					notice := fmt.Sprintf("\r\n\x1b[33m[fjord: output too fast to stream -- %.1f MB skipped]\x1b[0m\r\n", float64(d)/1048576)
+					conn.SetWriteDeadline(time.Now().Add(60 * time.Second))
+					if err := conn.WriteMessage(websocket.BinaryMessage, []byte(notice)); err != nil {
+						return
+					}
+				}
+			}
+		}
+		if clientDisconnected.Load() {
+			return
+		}
+		explicit, noShell := ps.exitStatus()
+		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		switch {
+		case noShell:
+			conn.WriteMessage(websocket.TextMessage, []byte("\r\nThis image has no shell, so there is nothing to open here.\r\n"))
+			conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeNoShell, "no shell"))
+		case explicit:
+			conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeShellClosed, "shell closed"))
+		default:
+			conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeShellExited, "shell exited"))
+		}
+	}()
+
+	firstResize := reattached
+	conn.SetReadLimit(64 << 10)
+	for {
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		if len(data) == 0 {
+			continue
+		}
+		switch data[0] {
+		case '0':
+			_ = ps.writeInput(data[1:])
+		case '1':
+			var rs struct{ Cols, Rows int }
+			if json.Unmarshal(data[1:], &rs) == nil {
+				ps.resize(rs.Cols, rs.Rows, firstResize)
+				firstResize = false
 			}
 		}
 	}

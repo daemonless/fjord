@@ -220,6 +220,7 @@ func (s *server) stackRestorePoints(w http.ResponseWriter, r *http.Request, name
 // stopStackForZFS stops the stack and verifies no containers remain running
 // before any ZFS rollback or rename runs underneath its data directory.
 func stopStackForZFS(ctx context.Context, be engine.Backend, st *stack.Stack) error {
+	closeShellsForStack(st.Name)
 	stream, err := be.Down(ctx, st)
 	if err != nil {
 		return fmt.Errorf("could not stop %s before restore: %w", st.Name, err)

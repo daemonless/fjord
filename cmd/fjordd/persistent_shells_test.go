@@ -1,0 +1,315 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/history"
+	"github.com/daemonless/fjord/pkg/stack"
+)
+
+type pipeExecSession struct {
+	outR      *io.PipeReader
+	outW      *io.PipeWriter
+	inCh      chan []byte
+	resizes   chan [2]int
+	closed    atomic.Bool
+	closeOnce sync.Once
+}
+
+func newPipeExecSession() *pipeExecSession {
+	pr, pw := io.Pipe()
+	return &pipeExecSession{
+		outR:    pr,
+		outW:    pw,
+		inCh:    make(chan []byte, 32),
+		resizes: make(chan [2]int, 32),
+	}
+}
+
+func (p *pipeExecSession) Read(b []byte) (int, error) { return p.outR.Read(b) }
+
+func (p *pipeExecSession) Write(b []byte) (int, error) {
+	cp := append([]byte(nil), b...)
+	select {
+	case p.inCh <- cp:
+	default:
+	}
+	return len(b), nil
+}
+
+func (p *pipeExecSession) Resize(cols, rows int) error {
+	select {
+	case p.resizes <- [2]int{cols, rows}:
+	default:
+	}
+	return nil
+}
+
+func (p *pipeExecSession) Close() error {
+	p.closed.Store(true)
+	p.closeOnce.Do(func() {
+		_ = p.outW.Close()
+		_ = p.outR.Close()
+	})
+	return nil
+}
+
+type pipeExecBackend struct {
+	engine.Backend
+	mu       sync.Mutex
+	sessions []*pipeExecSession
+}
+
+func (b *pipeExecBackend) Status(context.Context, *stack.Stack) (engine.StackStatus, error) {
+	return engine.StackStatus{
+		State: "running",
+		Containers: []engine.ContainerStatus{
+			{Name: "box", Service: "box", State: "running"},
+		},
+	}, nil
+}
+
+func (b *pipeExecBackend) Exec(context.Context, engine.ExecOptions) (engine.ExecSession, error) {
+	s := newPipeExecSession()
+	b.mu.Lock()
+	b.sessions = append(b.sessions, s)
+	b.mu.Unlock()
+	return s, nil
+}
+
+func TestShellRingTrimsAtUTF8RuneBoundaries(t *testing.T) {
+	r := newShellRing(10)
+	// "a" (1B) + "🚀" (4B) + "🚀" (4B) + "🚀" (4B) = 13B -> trimming 3B lands
+	// mid-first-emoji; trimUTF8Lead must advance to the next valid rune.
+	r.Write([]byte("a🚀🚀🚀"))
+	got := r.Bytes()
+	if !utf8.Valid(got) {
+		t.Fatalf("ring buffer returned invalid UTF-8: %x", got)
+	}
+	if string(got) != "🚀🚀" {
+		t.Fatalf("ring buffer = %q, want %q", string(got), "🚀🚀")
+	}
+
+	// Verify DSR/DA/OSC terminal inquiry sequences are stripped from stored
+	// scrollback so reconnecting never causes xterm.js to echo `;157R` into stdin.
+	r2 := newShellRing(256)
+	r2.Write([]byte("root@runtime:~ # \x1b[6n\x1b[?6n\x1b[c\x1b[>0c\x1b]11;?\x07ls\r\n"))
+	if string(r2.Bytes()) != "root@runtime:~ # ls\r\n" {
+		t.Fatalf("terminal queries were not stripped from scrollback: %q", string(r2.Bytes()))
+	}
+}
+
+func TestPersistentShellSurvivesDisconnectReplaysScrollbackAndClosesCleanly(t *testing.T) {
+	t.Cleanup(func() { closeShellsForStack("box") })
+
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	if err := mgr.Save(&stack.Stack{
+		Name:    "box",
+		Compose: "services:\n  box:\n    image: busybox:latest\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("box", &stack.State{SchemaVersion: 1, Engine: "podman", DesiredState: "running"}); err != nil {
+		t.Fatal(err)
+	}
+
+	execBe := &pipeExecBackend{Backend: engine.Unavailable("podman")}
+	srv := &server{
+		manager:   mgr,
+		fjordRoot: root,
+		hist:      history.New(root),
+		defEngine: "podman",
+		backends:  map[string]engine.Backend{"podman": execBe},
+		events:    newEventHub(),
+		live:      newLiveStatus(),
+	}
+	mux := http.NewServeMux()
+	srv.routes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	dial := func(query string) *websocket.Conn {
+		t.Helper()
+		wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/stacks/box/exec?" + query
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {ts.URL}})
+		if err != nil {
+			t.Fatalf("WS dial %s: %v", query, err)
+		}
+		return conn
+	}
+
+	// 1. First browser connection creates persistent shell #1.
+	ws1 := dial("container=box&persist=1")
+	mt, rawMeta, err := ws1.ReadMessage()
+	if err != nil || mt != websocket.TextMessage {
+		t.Fatalf("read meta1: mt=%d err=%v", mt, err)
+	}
+	var meta1 struct {
+		Type       string `json:"type"`
+		ID         string `json:"id"`
+		Num        int    `json:"num"`
+		Reattached bool   `json:"reattached"`
+	}
+	if err := json.Unmarshal(rawMeta, &meta1); err != nil || meta1.Type != "session" || meta1.ID == "" || meta1.Num != 1 || meta1.Reattached {
+		t.Fatalf("unexpected meta1: %s (err=%v)", rawMeta, err)
+	}
+
+	execBe.mu.Lock()
+	if len(execBe.sessions) != 1 {
+		execBe.mu.Unlock()
+		t.Fatalf("exec sessions = %d, want 1", len(execBe.sessions))
+	}
+	ps1 := execBe.sessions[0]
+	execBe.mu.Unlock()
+
+	_, _ = ps1.outW.Write([]byte("root@box:~# hello\r\n"))
+	_, msg1, err := ws1.ReadMessage()
+	if err != nil || string(msg1) != "root@box:~# hello\r\n" {
+		t.Fatalf("msg1 = %q, err=%v", msg1, err)
+	}
+
+	// 2. Simulate page refresh / tab switch: close ws1; ps1 MUST stay open and
+	// capture output produced while detached!
+	_ = ws1.Close()
+	time.Sleep(40 * time.Millisecond)
+	if ps1.closed.Load() {
+		t.Fatal("persistent shell closed when WebSocket disconnected")
+	}
+	_, _ = ps1.outW.Write([]byte("while-detached\r\n"))
+	time.Sleep(20 * time.Millisecond)
+
+	// 3. Reconnect without specifying id (e.g. fresh tab or another device):
+	// must reattach to shell #1 and replay both lines!
+	ws2 := dial("container=box&persist=1")
+	defer ws2.Close()
+	_, rawMeta2, err := ws2.ReadMessage()
+	if err != nil {
+		t.Fatalf("read meta2: %v", err)
+	}
+	var meta2 struct {
+		ID         string `json:"id"`
+		Num        int    `json:"num"`
+		Reattached bool   `json:"reattached"`
+	}
+	if err := json.Unmarshal(rawMeta2, &meta2); err != nil || meta2.ID != meta1.ID || !meta2.Reattached {
+		t.Fatalf("expected reattach to %s, got %s", meta1.ID, rawMeta2)
+	}
+	_, replay, err := ws2.ReadMessage()
+	if err != nil || string(replay) != "root@box:~# hello\r\nwhile-detached\r\n" {
+		t.Fatalf("replay = %q, err=%v", replay, err)
+	}
+	execBe.mu.Lock()
+	countAfterReattach := len(execBe.sessions)
+	execBe.mu.Unlock()
+	if countAfterReattach != 1 {
+		t.Fatalf("expected 1 backend ExecSession after reattach, got %d", countAfterReattach)
+	}
+
+	// 4. Spawn a second parallel shell (new=1), verify /shells lists 2, then
+	// DELETE shell #2 via REST API and verify ws3 gets close code 4004 while #1 stays up.
+	ws3 := dial("container=box&persist=1&new=1")
+	defer ws3.Close()
+	_, rawMeta3, err := ws3.ReadMessage()
+	if err != nil {
+		t.Fatalf("read meta3: %v", err)
+	}
+	var meta3 struct {
+		ID  string `json:"id"`
+		Num int    `json:"num"`
+	}
+	_ = json.Unmarshal(rawMeta3, &meta3)
+	if meta3.Num != 2 || meta3.ID == meta1.ID {
+		t.Fatalf("expected second shell num=2, got %s", rawMeta3)
+	}
+
+	listResp, err := http.Get(ts.URL + "/api/stacks/box/shells?container=box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listPayload struct {
+		Shells []persistentShellInfo `json:"shells"`
+	}
+	_ = json.NewDecoder(listResp.Body).Decode(&listPayload)
+	listResp.Body.Close()
+	if len(listPayload.Shells) != 2 {
+		t.Fatalf("listed shells = %+v, want 2", listPayload.Shells)
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/stacks/box/shells/"+meta3.ID, nil)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil || delResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE shell #2: status=%v err=%v", delResp, err)
+	}
+	delResp.Body.Close()
+
+	_, _, err = ws3.ReadMessage()
+	ce, ok := err.(*websocket.CloseError)
+	if !ok || ce.Code != closeShellClosed {
+		t.Fatalf("ws3 close err = %v (type %T), want CloseError %d", err, err, closeShellClosed)
+	}
+	if ps1.closed.Load() {
+		t.Fatal("closing shell #2 must not close shell #1")
+	}
+
+	// 5. Simulate user typing ^D / exit in shell #1 (EOF from container): ws2
+	// must receive closeShellExited (4003), not loop reconnecting.
+	_ = ps1.outW.Close()
+	_, _, err = ws2.ReadMessage()
+	ce2, ok := err.(*websocket.CloseError)
+	if !ok || ce2.Code != closeShellExited {
+		t.Fatalf("ws2 close err = %v, want CloseError %d", err, closeShellExited)
+	}
+}
+
+func TestIdleDetachedPersistentShellReaperAndStackTeardown(t *testing.T) {
+	t.Cleanup(func() { closeShellsForStack("idlebox") })
+
+	s1 := newPipeExecSession()
+	ps, reattached, err := pShells.acquire("idlebox", "idlebox", "", false, "", func() (engine.ExecSession, error) {
+		return s1, nil
+	})
+	if err != nil || reattached {
+		t.Fatalf("acquire: err=%v reattached=%v", err, reattached)
+	}
+
+	// Fresh detached shell should NOT be reaped before TTL.
+	pShells.reapExpired(time.Now().Add(time.Minute), detachedShellTTL)
+	if s1.closed.Load() {
+		t.Fatal("detached shell reaped before TTL")
+	}
+
+	// Past TTL while detached: must be reaped.
+	pShells.reapExpired(time.Now().Add(detachedShellTTL+time.Minute), detachedShellTTL)
+	if !s1.closed.Load() || len(pShells.list("idlebox", "")) != 0 {
+		t.Fatalf("expired detached shell was not reaped (closed=%v)", s1.closed.Load())
+	}
+	_ = ps
+
+	// Stack teardown closes active persistent shells immediately.
+	s2 := newPipeExecSession()
+	_, _, err = pShells.acquire("idlebox", "idlebox", "", false, "", func() (engine.ExecSession, error) {
+		return s2, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeShellsForStack("idlebox")
+	if !s2.closed.Load() {
+		t.Fatal("closeShellsForStack did not close persistent shell")
+	}
+}
