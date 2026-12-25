@@ -319,3 +319,29 @@ func TestSnapshotManualResolvesSameSecondTimestampCollision(t *testing.T) {
 		t.Fatalf("%q did not match IsManualSnap", got)
 	}
 }
+
+func TestListKeptForLiveScopesToParentAndLiveByTagSkipsUnmatchedGet(t *testing.T) {
+	ctx := context.Background()
+	f := &fake{answers: map[string]string{
+		"list -H -o name,fjord:stack,fjord:kept-kind -t filesystem": "zroot/var/db/containers/abc123\t-\t-\n",
+		"list -H -p -o name,mountpoint,used,fjord:stack,fjord:kept-kind,fjord:kept-at,fjord:kept-until,fjord:kept-version,fjord:kept-image -t filesystem -d 1 zroot/containers": "zroot/containers/app.kept-2026-11-27-053000\t/containers/app.kept-2026-11-27-053000\t2048\tapp\trollback\t2026-11-27T05:30:00Z\t-\t1.0\t-\n",
+	}}
+	f.install(t)
+
+	if ds, ok := LiveByTag(ctx, "rcd"); ok || ds != "" {
+		t.Fatalf("LiveByTag(rcd) = (%q, %v), want empty", ds, ok)
+	}
+	for _, c := range f.ran {
+		if strings.HasPrefix(c, "get ") {
+			t.Fatalf("LiveByTag with zero matching rows should not run zfs get: %v", f.ran)
+		}
+	}
+
+	copies, err := ListKeptForLive(ctx, "app", "zroot/containers/app")
+	if err != nil {
+		t.Fatalf("ListKeptForLive: %v", err)
+	}
+	if len(copies) != 1 || copies[0].Dataset != "zroot/containers/app.kept-2026-11-27-053000" {
+		t.Fatalf("copies = %+v", copies)
+	}
+}

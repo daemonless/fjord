@@ -96,10 +96,14 @@ func isLocalTagSource(src string) bool {
 }
 
 // localTagSources maps dataset name -> property source for fjord:stack across
-// all filesystems when zfs get is available, so LiveByTag and ListLive ignore
-// user-created child datasets that merely inherited fjord:stack.
-func localTagSources(ctx context.Context) map[string]string {
-	out, err := run(ctx, "get", "-H", "-t", "filesystem", "-o", "name,value,source", Tag)
+// the given filesystems (or all filesystems when names is empty), so LiveByTag
+// and ListLive ignore user-created child datasets that merely inherited
+// fjord:stack without scanning thousands of unrelated container layers.
+func localTagSources(ctx context.Context, names ...string) map[string]string {
+	args := make([]string, 0, 7+len(names))
+	args = append(args, "get", "-H", "-t", "filesystem", "-o", "name,value,source", Tag)
+	args = append(args, names...)
+	out, err := run(ctx, args...)
 	if err != nil || len(bytes.TrimSpace(out)) == 0 {
 		return nil
 	}
@@ -129,18 +133,22 @@ func LiveByTag(ctx context.Context, stack string) (name string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	sources := localTagSources(ctx)
+	var cands []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 3 {
+		if len(f) == 3 && f[1] == stack && (f[2] == "-" || f[2] == "") && f[0] != "" {
+			cands = append(cands, f[0])
+		}
+	}
+	if len(cands) == 0 {
+		return "", false
+	}
+	sources := localTagSources(ctx, cands...)
+	for _, c := range cands {
+		if sources != nil && !isLocalTagSource(sources[c]) {
 			continue
 		}
-		if sources != nil && !isLocalTagSource(sources[f[0]]) {
-			continue
-		}
-		if f[1] == stack && (f[2] == "-" || f[2] == "") {
-			return f[0], true
-		}
+		return c, true
 	}
 	return "", false
 }
