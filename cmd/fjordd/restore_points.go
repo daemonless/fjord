@@ -207,7 +207,7 @@ func (s *server) stackRestorePoints(w http.ResponseWriter, r *http.Request, name
 				})
 			}
 		}
-		if kept, err := dataset.ListKept(ctx, st.Name); err == nil {
+		if kept, err := dataset.ListKeptForLive(ctx, st.Name, resp.Dataset); err == nil {
 			sort.Slice(kept, func(i, j int) bool { return kept[i].CreatedAt.After(kept[j].CreatedAt) })
 			resp.KeptCopies = kept
 		}

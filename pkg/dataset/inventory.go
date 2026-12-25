@@ -100,7 +100,11 @@ func WithInventory(ctx context.Context) context.Context {
 		}
 	}
 	if len(tagged) > 0 {
-		sources := localTagSources(ctx)
+		names := make([]string, len(tagged))
+		for i, c := range tagged {
+			names[i] = c.name
+		}
+		sources := localTagSources(ctx, names...)
 		for _, c := range tagged {
 			if sources != nil && !isLocalTagSource(sources[c.name]) {
 				continue

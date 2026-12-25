@@ -368,11 +368,32 @@ func RestoreKept(ctx context.Context, liveName, keptName, stack, prevVersion, pr
 // ListKept returns all kept-copy datasets belonging to stack. When stack is
 // "", returns kept-copy datasets for all stacks (used by the expiry sweep).
 func ListKept(ctx context.Context, stack string) ([]KeptCopy, error) {
+	return listKept(ctx, stack, "")
+}
+
+// ListKeptForLive returns kept-copy datasets for stack scoped to liveName's
+// parent dataset (-d 1) so per-stack restore-point views do not scan unrelated
+// container layer datasets on the pool.
+func ListKeptForLive(ctx context.Context, stack, liveName string) ([]KeptCopy, error) {
+	parent := ""
+	if idx := strings.LastIndex(liveName, "/"); idx > 0 {
+		if cand := liveName[:idx]; validDatasetName(cand) {
+			parent = cand
+		}
+	}
+	return listKept(ctx, stack, parent)
+}
+
+func listKept(ctx context.Context, stack, parent string) ([]KeptCopy, error) {
 	props := strings.Join([]string{
 		"name", "mountpoint", "used", Tag,
 		PropKeptKind, PropKeptAt, PropKeptUntil, PropKeptVersion, PropKeptImage,
 	}, ",")
-	out, err := run(ctx, "list", "-H", "-p", "-o", props, "-t", "filesystem")
+	args := []string{"list", "-H", "-p", "-o", props, "-t", "filesystem"}
+	if parent != "" {
+		args = append(args, "-d", "1", parent)
+	}
+	out, err := run(ctx, args...)
 	if err != nil {
 		return nil, err
 	}

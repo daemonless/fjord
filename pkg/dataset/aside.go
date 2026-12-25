@@ -28,18 +28,27 @@ func ListLive(ctx context.Context) ([]LiveDataset, error) {
 	if err != nil {
 		return nil, err
 	}
-	sources := localTagSources(ctx)
-	var res []LiveDataset
+	var cands [][]string
+	var names []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 5 || f[3] == "" || f[3] == "-" {
-			continue
-		}
-		if sources != nil && !isLocalTagSource(sources[f[0]]) {
+		if len(f) != 5 || f[0] == "" || f[3] == "" || f[3] == "-" {
 			continue
 		}
 		if f[4] != "" && f[4] != "-" {
 			continue // a kept copy
+		}
+		cands = append(cands, f)
+		names = append(names, f[0])
+	}
+	if len(cands) == 0 {
+		return nil, nil
+	}
+	sources := localTagSources(ctx, names...)
+	var res []LiveDataset
+	for _, f := range cands {
+		if sources != nil && !isLocalTagSource(sources[f[0]]) {
+			continue
 		}
 		mp := f[1]
 		if mp == "none" || mp == "legacy" || mp == "-" {
