@@ -102,6 +102,10 @@ func (s *server) recordRollback(ctx context.Context, st *stack.Stack, services [
 // It does not undo what the new version did to its data. An app that
 // migrated its database on startup is now older code on a newer schema.
 func (s *server) stackRollback(w http.ResponseWriter, r *http.Request, name string) {
+	if st, err := s.manager.Get(name); err == nil && st.State != nil && st.State.PersistentJail {
+		http.Error(w, "persistent jails use ZFS restore points instead of image digest rollbacks", http.StatusBadRequest)
+		return
+	}
 	var req struct {
 		Services []string `json:"services"`
 	}

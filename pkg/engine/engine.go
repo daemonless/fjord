@@ -505,6 +505,11 @@ type Descriptor struct {
 	// DirectorBundles indicates the engine runs AppJail director bundles
 	// rather than compose services directly.
 	DirectorBundles bool
+	// PersistentJails indicates the engine can create persistent OS jails/containers.
+	PersistentJails bool
+	// NativeReleases indicates the engine also provisions native OS release jails
+	// (such as FreeBSD base.txz thin/thick jails) in addition to OCI images.
+	NativeReleases bool
 	// Available reports whether the engine can run here: ok, a reason when it
 	// can't, and a non-fatal warning when it can but with caveats (e.g. an old
 	// version). ok=false with reason means unavailable; ok=true with warning
@@ -630,6 +635,12 @@ type Capabilities struct {
 	// LinuxCompat indicates the engine can run linux/<arch> OCI images on a
 	// non-Linux host (e.g. podman + ocijail via FreeBSD Linuxulator) when enabled.
 	LinuxCompat bool `json:"linuxCompat,omitempty"`
+	// PersistentJails indicates the engine can create persistent OS jails/containers
+	// whose root filesystem survives Stop/Start and supports in-place package/service management.
+	PersistentJails bool `json:"persistentJails,omitempty"`
+	// NativeReleases indicates the engine also provisions native OS release jails
+	// (such as FreeBSD base.txz thin/thick jails) in addition to OCI images.
+	NativeReleases bool `json:"nativeReleases,omitempty"`
 }
 
 // SupportedPlatforms returns the OCI "os/arch" platforms an engine with caps
@@ -801,6 +812,66 @@ type SpecMountEditor interface {
 	AttachSpecBindMount(specYML, service, hostPath, dest string, opts []string) (string, error)
 	RemoveSpecMount(specYML, service, dest string) (string, error)
 	SetSpecMountOptions(specYML, service, dest string, opts []string) (string, error)
+}
+
+// JailRelease is a native OS release available for non-OCI jails (e.g. AppJail
+// FreeBSD releases, either already fetched locally or downloadable on create).
+type JailRelease struct {
+	Version string `json:"version"`
+	Arch    string `json:"arch,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Fetched bool   `json:"fetched,omitempty"`
+}
+
+// PersistentJailSpec configures a new persistent OS jail or container.
+type PersistentJailSpec struct {
+	Name      string   `json:"name"`
+	Release   string   `json:"release"`
+	Type      string   `json:"type"` // "thin" | "thick"
+	Platform  string   `json:"platform,omitempty"`
+	KeepAlive bool     `json:"keepAlive,omitempty"`
+	Network   string   `json:"network,omitempty"`
+	IP        string   `json:"ip,omitempty"`
+	Allow     []string `json:"allow,omitempty"`
+	Mounts    []string `json:"mounts,omitempty"` // "hostPath:jailPath"
+	Packages  []string `json:"packages,omitempty"`
+	WebPort   int      `json:"webPort,omitempty"`
+}
+
+// JailPackage is one installed package inside a persistent jail/container.
+type JailPackage struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// JailService is one rc.d / rcd service inside a persistent jail/container.
+type JailService struct {
+	Name    string `json:"name"`
+	Running bool   `json:"running"`
+	Enabled bool   `json:"enabled"`
+}
+
+// PersistentJailer is implemented by engines that create and manage persistent
+// OS jails/containers directly.
+type PersistentJailer interface {
+	Releases(ctx context.Context) ([]JailRelease, error)
+	CreateJail(ctx context.Context, spec PersistentJailSpec, out io.Writer) error
+	DestroyJail(ctx context.Context, name string, out io.Writer) error
+	ListPackages(ctx context.Context, name string) ([]JailPackage, error)
+	InstallPackages(ctx context.Context, name string, pkgs []string, out io.Writer) error
+	RemovePackage(ctx context.Context, name, pkg string, out io.Writer) error
+	ListServices(ctx context.Context, name string) ([]JailService, error)
+	ControlService(ctx context.Context, name, service, action string, out io.Writer) error
+	SetServiceEnabled(ctx context.Context, name, service string, enabled bool) error
+	ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Writer) error
+	JailStorage(ctx context.Context, name string) (*JailStorage, error)
+}
+
+// JailStorageUnmounter is optionally implemented by persistent-jail backends
+// whose ZFS container layers use mountpoint=legacy (such as podman or buildah)
+// and must be unmounted before `zfs rollback` can run while stopped.
+type JailStorageUnmounter interface {
+	UnmountJailStorage(ctx context.Context, name string) error
 }
 
 // RunningImage is the image one service's container was created from.

@@ -51,6 +51,8 @@ var Descriptor = engine.Descriptor{
 	Package:         "appjail sysutils/py-director", // appjail + appjail-director (py-director)
 	OS:              "freebsd",
 	DirectorBundles: true,
+	PersistentJails: true,
+	NativeReleases:  true,
 	Available:       available,
 	New:             func() engine.Backend { return NewBackend() },
 }
@@ -152,17 +154,27 @@ func errNoDirector(s *stack.Stack) error {
 	return fmt.Errorf("stack %s has no appjail-director.yml -- an appjail stack is an appjail-director project (reinstall it, or add the spec)", s.Name)
 }
 
+func isPersistentJail(s *stack.Stack) bool {
+	return s != nil && s.State != nil && s.State.PersistentJail
+}
+
 // Up brings the director project up: each jail is built from its Makejail,
 // gets its oci: config, and starts in dependency order. Idempotent.
 func (b *Backend) Up(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		return persistentStart(ctx, s.Name), nil
+	}
 	if directorFile(s) == "" {
 		return nil, errNoDirector(s)
 	}
 	return directorUp(ctx, s)
 }
 
-// Down tears the project down and destroys its jails.
+// Down tears the project down and destroys its jails (or stops in place for persistent jails).
 func (b *Backend) Down(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		return persistentStop(ctx, s.Name), nil
+	}
 	if directorFile(s) == "" {
 		return nil, errNoDirector(s)
 	}
@@ -171,6 +183,9 @@ func (b *Backend) Down(ctx context.Context, s *stack.Stack) (io.ReadCloser, erro
 
 // Restart stops and starts the jails in place (no rebuild, no re-pull).
 func (b *Backend) Restart(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		return persistentRestart(ctx, s.Name), nil
+	}
 	if directorFile(s) == "" {
 		return nil, errNoDirector(s)
 	}
@@ -181,6 +196,9 @@ func (b *Backend) Restart(ctx context.Context, s *stack.Stack) (io.ReadCloser, e
 // project, or only the named services (as appjail-director.yml names them)
 // while the rest keep running.
 func (b *Backend) Update(ctx context.Context, s *stack.Stack, services []string) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		return persistentUpgrade(ctx, s.Name), nil
+	}
 	if directorFile(s) == "" {
 		return nil, errNoDirector(s)
 	}
@@ -208,6 +226,16 @@ func (b *Backend) Update(ctx context.Context, s *stack.Stack, services []string)
 // configuration changed) without pulling images, then checks that they stay up.
 // Implements engine.Recreator.
 func (b *Backend) Recreate(ctx context.Context, s *stack.Stack, services []string) (io.ReadCloser, error) {
+	if isPersistentJail(s) {
+		pr, pw := io.Pipe()
+		go func() {
+			defer pw.Close()
+			if err := b.ApplyJailConfig(ctx, s, pw); err != nil {
+				fmt.Fprintf(pw, "[error] %v\n", err)
+			}
+		}()
+		return pr, nil
+	}
 	if directorFile(s) == "" {
 		return nil, errNoDirector(s)
 	}
@@ -313,6 +341,9 @@ func jailRunning(ctx context.Context, name string, running map[string]string, ha
 // Status reports each service jail's state. Ports come from the compose (appjail
 // doesn't report publishings), attached only to running jails.
 func (b *Backend) Status(ctx context.Context, s *stack.Stack) (engine.StackStatus, error) {
+	if isPersistentJail(s) {
+		return persistentStatus(ctx, s.Name), nil
+	}
 	svcs := b.serviceJails(s)
 	attached, _ := composepkg.AttachedNetwork(s.Compose)
 	// Each jail's address on each of its networks, as podman reports them: a
@@ -517,13 +548,21 @@ func (b *Backend) Logs(ctx context.Context, s *stack.Stack, tail int, follow boo
 		want[c] = true
 	}
 	var files []string
-	for _, sj := range b.serviceJails(s) {
-		name := sj.jail
-		if len(want) > 0 && !want[name] {
-			continue
+	if isPersistentJail(s) {
+		if len(want) == 0 || want[s.Name] {
+			if f := latestLog(s.Name); f != "" {
+				files = append(files, f)
+			}
 		}
-		if f := latestLog(name); f != "" {
-			files = append(files, f)
+	} else {
+		for _, sj := range b.serviceJails(s) {
+			name := sj.jail
+			if len(want) > 0 && !want[name] {
+				continue
+			}
+			if f := latestLog(name); f != "" {
+				files = append(files, f)
+			}
 		}
 	}
 	if len(files) == 0 {
@@ -877,10 +916,11 @@ func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.Exe
 
 // ptySession bridges a pty-attached jexec process to engine.ExecSession.
 type ptySession struct {
-	cmd      *exec.Cmd
-	pty      *os.File
-	jail     string
-	shellEnv string
+	cmd       *exec.Cmd
+	pty       *os.File
+	jail      string
+	shellEnv  string
+	closeOnce sync.Once
 }
 
 func (s *ptySession) Read(p []byte) (int, error)  { return s.pty.Read(p) }
@@ -892,12 +932,14 @@ func (s *ptySession) Resize(cols, rows int) error {
 
 // Close kills the shell and any background children it left in the jail.
 func (s *ptySession) Close() error {
-	s.pty.Close()
-	if s.cmd.Process != nil {
-		s.cmd.Process.Kill()
-	}
-	_ = s.cmd.Wait()
-	engine.ReapShellByEnv(s.shellEnv, s.jail)
+	s.closeOnce.Do(func() {
+		s.pty.Close()
+		if s.cmd.Process != nil {
+			s.cmd.Process.Kill()
+		}
+		_ = s.cmd.Wait()
+		engine.ReapShellByEnv(s.shellEnv, s.jail)
+	})
 	return nil
 }
 

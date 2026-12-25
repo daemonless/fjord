@@ -1,0 +1,218 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/history"
+	"github.com/daemonless/fjord/pkg/stack"
+)
+
+type fakePersistentBackend struct {
+	planTestBackend
+	createFn    func(ctx context.Context, spec engine.PersistentJailSpec, out io.Writer) error
+	destroyHits int
+	rootStorage *engine.JailStorage
+}
+
+func (f *fakePersistentBackend) Releases(context.Context) ([]engine.JailRelease, error) {
+	return nil, nil
+}
+
+func (f *fakePersistentBackend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec, out io.Writer) error {
+	if f.createFn != nil {
+		return f.createFn(ctx, spec, out)
+	}
+	return nil
+}
+
+func (f *fakePersistentBackend) DestroyJail(context.Context, string, io.Writer) error {
+	f.destroyHits++
+	return nil
+}
+
+func (f *fakePersistentBackend) ListPackages(context.Context, string) ([]engine.JailPackage, error) {
+	return nil, nil
+}
+
+func (f *fakePersistentBackend) InstallPackages(context.Context, string, []string, io.Writer) error {
+	return nil
+}
+
+func (f *fakePersistentBackend) RemovePackage(context.Context, string, string, io.Writer) error {
+	return nil
+}
+
+func (f *fakePersistentBackend) ListServices(context.Context, string) ([]engine.JailService, error) {
+	return nil, nil
+}
+
+func (f *fakePersistentBackend) ControlService(context.Context, string, string, string, io.Writer) error {
+	return nil
+}
+
+func (f *fakePersistentBackend) SetServiceEnabled(context.Context, string, string, bool) error {
+	return nil
+}
+
+func (f *fakePersistentBackend) ApplyJailConfig(context.Context, *stack.Stack, io.Writer) error {
+	return nil
+}
+
+func (f *fakePersistentBackend) JailStorage(context.Context, string) (*engine.JailStorage, error) {
+	return f.rootStorage, nil
+}
+
+func newTestJailServer(t *testing.T, be *fakePersistentBackend) *server {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "fjord")
+	stacksDir := filepath.Join(root, "stacks")
+	mgr := stack.NewManager(stacksDir)
+	srv := &server{
+		manager:   mgr,
+		backends:  map[string]engine.Backend{"podman": be},
+		defEngine: "podman",
+		fjordRoot: root,
+		stacksDir: stacksDir,
+		hist:      history.New(root),
+		events:    newEventHub(),
+		live:      newLiveStatus(),
+		health:    newHealthMonitor(),
+	}
+	return srv
+}
+
+func TestHandleJailCreateSecurityValidationAndComposeTruth(t *testing.T) {
+	var gotSpec engine.PersistentJailSpec
+	be := &fakePersistentBackend{
+		planTestBackend: planTestBackend{caps: engine.Capabilities{LinuxCompat: true, PersistentJails: true}},
+		createFn: func(_ context.Context, spec engine.PersistentJailSpec, out io.Writer) error {
+			gotSpec = spec
+			_, _ = io.WriteString(out, "[fjord] created\n")
+			return nil
+		},
+	}
+	srv := newTestJailServer(t, be)
+	srv.hostOSOverride = "freebsd"
+	srv.platformsFn = func(_ context.Context, _, _ string) ([]string, error) {
+		return nil, errors.New("offline")
+	}
+
+	cases := []struct {
+		name string
+		body string
+		code int
+	}{
+		{"reserved reorder", `{"name":"reorder","release":"alpine:3.21"}`, http.StatusBadRequest},
+		{"local dir transport", `{"name":"dev","release":"dir:/var/db/fjord"}`, http.StatusBadRequest},
+		{"oci-archive transport", `{"name":"dev","release":"oci-archive:/etc/passwd"}`, http.StatusBadRequest},
+		{"ipv6 zone id", `{"name":"dev","release":"alpine:3.21","ip":"fe80::1%epair0b"}`, http.StatusBadRequest},
+		{"fjordRoot mount", `{"name":"dev","release":"alpine:3.21","mounts":["` + srv.fjordRoot + `:/mnt"]}`, http.StatusBadRequest},
+		{"colon U mount option", `{"name":"dev","release":"alpine:3.21","mounts":["/mnt/data:/data:U"]}`, http.StatusBadRequest},
+		{"apt remove pkg suffix", `{"name":"dev","release":"alpine:3.21","packages":["bash-"]}`, http.StatusBadRequest},
+		{"freebsd release on non-native engine", `{"name":"dev","release":"15.2-RELEASE"}`, http.StatusBadRequest},
+		{"linux disabled", `{"name":"dev","release":"ubuntu:24.04","platform":"linux"}`, http.StatusConflict},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(tc.body))
+		rec := httptest.NewRecorder()
+		srv.handleJailCreate(rec, req)
+		if rec.Code != tc.code {
+			t.Fatalf("%s: status = %d, want %d (body=%q)", tc.name, rec.Code, tc.code, rec.Body.String())
+		}
+	}
+
+	// Custom Linux-only OCI image on FreeBSD with AllowLinuxContainers=true auto-detects linux/<arch>.
+	srv.allowLinux.Store(true)
+	srv.platformsFn = func(_ context.Context, _, _ string) ([]string, error) {
+		return []string{"linux/" + runtime.GOARCH}, nil
+	}
+	mntSrc := filepath.Join(t.TempDir(), "shared")
+	validBody := `{"name":"devbox","release":"docker.io/library/ubuntu:24.04","keepAlive":true,"webPort":8080,"allow":["allow.mlock"],"mounts":["` + mntSrc + `:/data:ro"],"packages":["tmux"]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(validBody))
+	rec := httptest.NewRecorder()
+	srv.handleJailCreate(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid create status = %d: %s", rec.Code, rec.Body.String())
+	}
+	wantPlat := "linux/" + runtime.GOARCH
+	if gotSpec.Platform != wantPlat {
+		t.Fatalf("auto-detected platform = %q, want %s", gotSpec.Platform, wantPlat)
+	}
+	if len(gotSpec.Mounts) != 1 || gotSpec.Mounts[0] != mntSrc+":/data:ro" {
+		t.Fatalf("mounts = %+v", gotSpec.Mounts)
+	}
+	st, err := srv.manager.Get("devbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State == nil || !st.State.PersistentJail || st.State.UpdatePolicy != "off" {
+		t.Fatalf("unexpected state: %+v", st.State)
+	}
+	for _, want := range []string{"web_port: 8080", "org.freebsd.jail.allow.mlock: \"true\"", `platform: "` + wantPlat + `"`, `:/data:ro"`} {
+		if !strings.Contains(st.Compose, want) {
+			t.Fatalf("compose missing %q:\n%s", want, st.Compose)
+		}
+	}
+}
+
+func TestHandleJailCreatePreExistingHostContainerNeverDestroyed(t *testing.T) {
+	be := &fakePersistentBackend{
+		planTestBackend: planTestBackend{caps: engine.Capabilities{PersistentJails: true}},
+		createFn: func(_ context.Context, _ engine.PersistentJailSpec, _ io.Writer) error {
+			return errors.New(`a podman container named "unmanaged" already exists on this host`)
+		},
+	}
+	srv := newTestJailServer(t, be)
+	srv.hostOSOverride = "linux"
+
+	req := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(`{"name":"unmanaged","release":"alpine:3.21"}`))
+	rec := httptest.NewRecorder()
+	srv.handleJailCreate(rec, req)
+	if be.destroyHits != 0 {
+		t.Fatalf("DestroyJail called %d times on pre-existing unmanaged container, want 0", be.destroyHits)
+	}
+	if !strings.Contains(rec.Body.String(), "[error]") {
+		t.Fatalf("expected [error] in stream output, got %q", rec.Body.String())
+	}
+}
+
+func TestSwallowClosedPipeDoesNotAbortWriter(t *testing.T) {
+	pr, pw := io.Pipe()
+	_ = pr.Close()
+	var kept bytes.Buffer
+	mw := io.MultiWriter(swallowClosedPipe{pw: pw}, &kept)
+	n, err := mw.Write([]byte("hello after browser tab closed\n"))
+	if err != nil || n == 0 || kept.String() != "hello after browser tab closed\n" {
+		t.Fatalf("Write after reader close failed: n=%d err=%v kept=%q", n, err, kept.String())
+	}
+}
+
+func TestResolveStackDatasetsDualRootAndAppData(t *testing.T) {
+	be := &fakePersistentBackend{
+		planTestBackend: planTestBackend{caps: engine.Capabilities{PersistentJails: true}},
+		rootStorage:     &engine.JailStorage{Driver: "zfs", Dataset: "zroot/var/db/containers/layer123"},
+	}
+	srv := newTestJailServer(t, be)
+	st := &stack.Stack{
+		Name: "devbox",
+		State: &stack.State{
+			Engine:         "podman",
+			PersistentJail: true,
+			Dataset:        "zroot/containers/devbox",
+		},
+	}
+	primary, companion, isRoot := srv.resolveStackDatasets(context.Background(), st)
+	if primary != "zroot/var/db/containers/layer123" || companion != "zroot/containers/devbox" || !isRoot {
+		t.Fatalf("got primary=%q companion=%q isRoot=%v", primary, companion, isRoot)
+	}
+}

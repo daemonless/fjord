@@ -34,6 +34,7 @@ type restorePointView struct {
 
 type restorePointsResponse struct {
 	Dataset            string             `json:"dataset,omitempty"`
+	InPlaceOnly        bool               `json:"inPlaceOnly,omitempty"`
 	HasZFS             bool               `json:"hasZfs"`
 	Pinned             bool               `json:"pinned"`
 	PinnedServices     []string           `json:"pinnedServices,omitempty"`
@@ -65,16 +66,19 @@ func isHostSystemMount(p string) bool {
 }
 
 // notCoveredPaths returns sorted unique user-data paths and named volumes on st
-// that live outside dsMount (and therefore are not rolled back when restoring
-// the stack's dataset). Host system files/sockets like /etc/localtime are
+// that live outside dsMounts (and therefore are not rolled back when restoring
+// the stack's datasets). Host system files/sockets like /etc/localtime are
 // omitted.
-func notCoveredPaths(st *stack.Stack, dsMount string) []string {
+func notCoveredPaths(st *stack.Stack, dsMounts ...string) []string {
 	out := []string{}
 	if st == nil {
 		return out
 	}
-	if dsMount != "" {
-		dsMount = filepath.Clean(dsMount)
+	var cleanMounts []string
+	for _, m := range dsMounts {
+		if m = strings.TrimSpace(m); m != "" {
+			cleanMounts = append(cleanMounts, filepath.Clean(m))
+		}
 	}
 	seen := map[string]bool{}
 	for _, m := range stackMounts(st) {
@@ -92,7 +96,14 @@ func notCoveredPaths(st *stack.Stack, dsMount string) []string {
 		if isHostSystemMount(src) {
 			continue
 		}
-		if dsMount != "" && (src == dsMount || strings.HasPrefix(src, dsMount+string(filepath.Separator))) {
+		covered := false
+		for _, dm := range cleanMounts {
+			if src == dm || strings.HasPrefix(src, dm+string(filepath.Separator)) {
+				covered = true
+				break
+			}
+		}
+		if covered {
 			continue
 		}
 		if !seen[src] {
@@ -129,7 +140,8 @@ func (s *server) stackRestorePoints(w http.ResponseWriter, r *http.Request, name
 	if st.State != nil {
 		resp.CurrentVersion = st.State.AppVersion
 	}
-	resp.Dataset = resolveStackDataset(ctx, st.Name, st.State)
+	var companionDS string
+	resp.Dataset, companionDS, resp.InPlaceOnly = s.resolveStackDatasets(ctx, st)
 
 	if list, err := composepkg.ServiceImageList(st.Compose); err == nil {
 		var vers []string
@@ -150,11 +162,24 @@ func (s *server) stackRestorePoints(w http.ResponseWriter, r *http.Request, name
 		}
 	}
 
-	var dsMount string
-	if resp.Dataset != "" {
+	var dsMount, compMount string
+	if resp.Dataset != "" && !resp.InPlaceOnly {
 		if mp := dataset.Mountpoint(ctx, resp.Dataset); mp != "" {
 			dsMount = filepath.Clean(mp)
 		}
+	}
+	if companionDS != "" {
+		if mp := dataset.Mountpoint(ctx, companionDS); mp != "" {
+			compMount = filepath.Clean(mp)
+		}
+	}
+	isCoveredMount := func(src string) bool {
+		for _, dm := range []string{dsMount, compMount} {
+			if dm != "" && (src == dm || strings.HasPrefix(src, dm+string(filepath.Separator))) {
+				return true
+			}
+		}
+		return false
 	}
 	seenRestored := map[string]bool{}
 	seenOther := map[string]bool{}
@@ -171,19 +196,22 @@ func (s *server) stackRestorePoints(w http.ResponseWriter, r *http.Request, name
 			continue
 		}
 		src := filepath.Clean(m.Source)
-		if dsMount != "" && (src == dsMount || strings.HasPrefix(src, dsMount+string(filepath.Separator))) {
+		if isCoveredMount(src) {
 			if !seenRestored[src] {
 				seenRestored[src] = true
 				resp.RestoredFolders = append(resp.RestoredFolders, src)
 			}
-		} else if !seenOther[src] {
+		} else if !seenOther[src] && !isHostSystemMount(src) {
 			seenOther[src] = true
 			resp.NotRestoredFolders = append(resp.NotRestoredFolders, src+" (external bind)")
 		}
 	}
 	sort.Strings(resp.RestoredFolders)
+	if resp.InPlaceOnly {
+		resp.RestoredFolders = append([]string{"/ (root filesystem)"}, resp.RestoredFolders...)
+	}
 	sort.Strings(resp.NotRestoredFolders)
-	resp.NotCovered = notCoveredPaths(st, dsMount)
+	resp.NotCovered = notCoveredPaths(st, dsMount, compMount)
 
 	if resp.Dataset != "" {
 		if snaps, err := dataset.ListSnapshots(ctx, resp.Dataset, false); err == nil {
@@ -207,9 +235,11 @@ func (s *server) stackRestorePoints(w http.ResponseWriter, r *http.Request, name
 				})
 			}
 		}
-		if kept, err := dataset.ListKeptForLive(ctx, st.Name, resp.Dataset); err == nil {
-			sort.Slice(kept, func(i, j int) bool { return kept[i].CreatedAt.After(kept[j].CreatedAt) })
-			resp.KeptCopies = kept
+		if !resp.InPlaceOnly {
+			if kept, err := dataset.ListKeptForLive(ctx, st.Name, resp.Dataset); err == nil {
+				sort.Slice(kept, func(i, j int) bool { return kept[i].CreatedAt.After(kept[j].CreatedAt) })
+				resp.KeptCopies = kept
+			}
 		}
 	}
 
@@ -236,12 +266,19 @@ func stopStackForZFS(ctx context.Context, be engine.Backend, st *stack.Stack) er
 	}
 	var alive []string
 	for _, c := range status.Containers {
-		if c.State != "stopped" && c.State != "" {
-			alive = append(alive, c.Name+" ("+c.State+")")
+		switch strings.ToLower(strings.TrimSpace(c.State)) {
+		case "", "stopped", "exited", "created", "configured":
+			continue
 		}
+		alive = append(alive, c.Name+" ("+c.State+")")
 	}
 	if len(alive) > 0 {
 		return fmt.Errorf("%s is still running (%s); stop it before restoring data", st.Name, strings.Join(alive, ", "))
+	}
+	if st.State != nil && st.State.PersistentJail {
+		if um, ok := be.(engine.JailStorageUnmounter); ok {
+			_ = um.UnmountJailStorage(ctx, st.Name)
+		}
 	}
 	return nil
 }
@@ -303,6 +340,10 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 	}
 
 	if req.Mode == "app" {
+		if st.State != nil && st.State.PersistentJail {
+			http.Error(w, "persistent jail restore points roll back the root filesystem in place", http.StatusBadRequest)
+			return
+		}
 		if req.Snapshot != "" {
 			dsName := resolveStackDataset(r.Context(), name, st.State)
 			var kind string
@@ -343,10 +384,13 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 	defer cancel()
 
-	dsName := resolveStackDataset(ctx, name, st.State)
+	dsName, companionDS, isJailRoot := s.resolveStackDatasets(ctx, st)
 	if dsName == "" {
 		http.Error(w, name+" does not have its own ZFS dataset", http.StatusBadRequest)
 		return
+	}
+	if isJailRoot {
+		keepCopy = false
 	}
 	snap := req.Snapshot
 	if snap == "" && st.State != nil {
@@ -420,6 +464,16 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 		})
 	} else {
 		err = dataset.Rollback(ctx, dsName, snap)
+		if err == nil && companionDS != "" {
+			if _, shortSnap, hasAt := strings.Cut(snap, "@"); hasAt && shortSnap != "" {
+				compSnap := companionDS + "@" + shortSnap
+				if dataset.SnapshotExists(ctx, compSnap) {
+					if cerr := dataset.Rollback(ctx, companionDS, compSnap); cerr != nil {
+						err = fmt.Errorf("rolled back root filesystem, but app-data dataset %s failed: %w", companionDS, cerr)
+					}
+				}
+			}
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(&opLog, "Restore failed: %v\n", err)
@@ -441,17 +495,19 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 	// Pin the exact image(s) that wrote this snapshot. Only fall back to
 	// State.Rollback for legacy pre-update snapshots that predated fjord:images
 	// (never for manual snapshots, which were saved under the current version).
-	if targetSnap != nil && targetSnap.Images != "" {
-		s.pinImagesFromJSON(name, be, st, targetSnap.Images)
-	} else if (targetSnap == nil || targetSnap.Kind == "update") && st.State != nil && len(st.State.Rollback) > 0 && be.Capabilities().PinServices {
-		_, _ = s.manager.Update(name, func(cur *stack.Stack) error {
-			for svc, rb := range st.State.Rollback {
-				if rb.Ref != "" && rb.Digest != "" {
-					_ = setServiceImage(cur, svc, withoutDigest(rb.Ref)+"@"+rb.Digest)
+	if !isJailRoot {
+		if targetSnap != nil && targetSnap.Images != "" {
+			s.pinImagesFromJSON(name, be, st, targetSnap.Images)
+		} else if (targetSnap == nil || targetSnap.Kind == "update") && st.State != nil && len(st.State.Rollback) > 0 && be.Capabilities().PinServices {
+			_, _ = s.manager.Update(name, func(cur *stack.Stack) error {
+				for svc, rb := range st.State.Rollback {
+					if rb.Ref != "" && rb.Digest != "" {
+						_ = setServiceImage(cur, svc, withoutDigest(rb.Ref)+"@"+rb.Digest)
+					}
 				}
-			}
-			return nil
-		})
+				return nil
+			})
+		}
 	}
 
 	if fresh, gerr := s.manager.Get(name); gerr == nil {
@@ -641,7 +697,7 @@ func (s *server) stackSnapshots(w http.ResponseWriter, r *http.Request, name str
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 
-	dsName := resolveStackDataset(ctx, name, st.State)
+	dsName, companionDS, isJailRoot := s.resolveStackDatasets(ctx, st)
 	if dsName == "" {
 		http.Error(w, name+" does not have its own ZFS dataset", http.StatusBadRequest)
 		return
@@ -656,11 +712,17 @@ func (s *server) stackSnapshots(w http.ResponseWriter, r *http.Request, name str
 			_ = json.NewDecoder(r.Body).Decode(&req)
 		}
 		_, imagesJSON := currentStackVersionImage(ctx, s, st)
-		snap, err := dataset.SnapshotManual(ctx, dsName, name, req.Note, time.Now().UTC(), imagesJSON)
+		var snap string
+		if isJailRoot {
+			snap, err = dataset.SnapshotManualUnowned(ctx, dsName, req.Note, time.Now().UTC(), imagesJSON)
+		} else {
+			snap, err = dataset.SnapshotManual(ctx, dsName, name, req.Note, time.Now().UTC(), imagesJSON)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
+		mirrorCompanionSnapshot(ctx, companionDS, snap, req.Note, imagesJSON)
 		msg := strings.TrimSpace(req.Note)
 		n := newNote(history.Snapshot, triggerOf(r))
 		n.detail = msg
@@ -681,9 +743,23 @@ func (s *server) stackSnapshots(w http.ResponseWriter, r *http.Request, name str
 			http.Error(w, "not a fjord restore point for "+name, http.StatusBadRequest)
 			return
 		}
-		if err := setSnapshotKeepFn(ctx, dsName, req.Snapshot, name, req.Forever); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		var kerr error
+		if isJailRoot {
+			kerr = dataset.SetSnapshotKeepUnowned(ctx, dsName, req.Snapshot, req.Forever)
+		} else {
+			kerr = setSnapshotKeepFn(ctx, dsName, req.Snapshot, name, req.Forever)
+		}
+		if kerr != nil {
+			http.Error(w, kerr.Error(), http.StatusInternalServerError)
 			return
+		}
+		if companionDS != "" {
+			if _, shortSnap, hasAt := strings.Cut(req.Snapshot, "@"); hasAt && shortSnap != "" {
+				compSnap := companionDS + "@" + shortSnap
+				if dataset.SnapshotExists(ctx, compSnap) {
+					_ = setSnapshotKeepFn(ctx, companionDS, compSnap, name, req.Forever)
+				}
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodDelete:
@@ -692,9 +768,23 @@ func (s *server) stackSnapshots(w http.ResponseWriter, r *http.Request, name str
 			http.Error(w, "snapshot query param required", http.StatusBadRequest)
 			return
 		}
-		if _, err := dataset.DestroySnapshot(ctx, dsName, snap, name); err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
+		var derr error
+		if isJailRoot {
+			_, derr = dataset.DestroySnapshotUnowned(ctx, dsName, snap)
+		} else {
+			_, derr = dataset.DestroySnapshot(ctx, dsName, snap, name)
+		}
+		if derr != nil {
+			http.Error(w, derr.Error(), http.StatusConflict)
 			return
+		}
+		if companionDS != "" {
+			if _, shortSnap, hasAt := strings.Cut(snap, "@"); hasAt && shortSnap != "" {
+				compSnap := companionDS + "@" + shortSnap
+				if dataset.SnapshotExists(ctx, compSnap) {
+					_, _ = dataset.DestroySnapshot(ctx, companionDS, compSnap, name)
+				}
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -836,7 +926,9 @@ func runKeptCopySweep(srv *server) {
 				if srv.shouldSkipSnapshotPrune(st.Name, state) {
 					continue
 				}
-				ds := resolveStackDataset(ctx, st.Name, state)
+				stCopy := *st
+				stCopy.State = state
+				ds, _ := srv.resolveEffectiveDataset(ctx, &stCopy)
 				if ds == "" {
 					continue
 				}

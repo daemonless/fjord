@@ -228,6 +228,12 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 		case "login":
 			s.stackLogin(w, r, parts[0])
 			return
+		case "packages":
+			s.stackJailPackagesGet(w, r, parts[0])
+			return
+		case "services":
+			s.stackJailServicesGet(w, r, parts[0])
+			return
 		}
 	}
 	if len(parts) == 3 && parts[1] == "restore-points" && parts[2] == "policy" && r.Method == http.MethodPost {
@@ -289,6 +295,10 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 		s.stackRecovery(w, r, name)
 	case "rollback":
 		s.stackRollback(w, r, name)
+	case "packages":
+		s.stackJailPackagesPost(w, r, name)
+	case "services":
+		s.stackJailServicesPost(w, r, name)
 	case "restore":
 		s.stackRestore(w, r, name)
 	case "migrate-dataset":
@@ -325,6 +335,7 @@ func (s *server) stackDetail(w http.ResponseWriter, r *http.Request, name string
 	}
 	svcs := stackServices(st, status)
 	s.markSELinux(svcs)
+	attachJailStorage(r.Context(), s.backendFor(st), st, svcs)
 	net, ip, mac := "", "", ""
 	own := false
 	if len(atts) > 0 {
@@ -432,6 +443,19 @@ func (s *server) removeStackNow(name string, data bool) (int, string) {
 		}
 		closeShellsForStack(name)
 		for _, b := range backendsToCheck {
+			if st.State != nil && st.State.PersistentJail {
+				if pj, ok := b.(engine.PersistentJailer); ok {
+					var buf strings.Builder
+					if err := pj.DestroyJail(ctx, st.Name, &buf); err != nil {
+						low := strings.ToLower(buf.String() + " " + err.Error())
+						if !strings.Contains(low, "no such") && !strings.Contains(low, "not found") && !strings.Contains(low, "cannot be found") {
+							keep()
+							return http.StatusConflict, "not deleted: failed to destroy jail (" + err.Error() + ")."
+						}
+					}
+					continue
+				}
+			}
 			if stream, err := b.Down(ctx, st); err == nil {
 				io.Copy(io.Discard, stream) // block until teardown finishes
 				stream.Close()
@@ -1574,7 +1598,41 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 		// and exits 0 when the teardown is refused. Then the rest comes up.
 		be := s.backendFor(st)
 		pending := s.pendingFor(st)
-		if rec, ok := be.(engine.Recreator); ok && len(pending) > 0 {
+		if st.State != nil && st.State.PersistentJail && len(pending) > 0 {
+			closeShellsForStack(name)
+			if pj, ok := be.(engine.PersistentJailer); ok {
+				note.action, note.services = history.Apply, pending
+				oldDS, companionDS, oldIsRoot := s.resolveStackDatasets(ctx, st)
+				hadRootSnaps := false
+				if oldIsRoot && oldDS != "" {
+					if snaps, serr := dataset.ListSnapshots(ctx, oldDS, false); serr == nil && len(snaps) > 0 {
+						hadRootSnaps = true
+					}
+				}
+				pr, pw := io.Pipe()
+				go func() {
+					defer pw.Close()
+					if err := pj.ApplyJailConfig(ctx, st, pw); err != nil {
+						fmt.Fprintf(pw, "[error] %v\n", err)
+						return
+					}
+					if hadRootSnaps {
+						engine.InvalidateJailStorage(name)
+						newDS, _, newIsRoot := s.resolveStackDatasets(ctx, st)
+						if newIsRoot && newDS != "" && newDS != oldDS {
+							const applySnapNote = "After applying container changes"
+							if snap, serr := dataset.SnapshotManualUnowned(ctx, newDS, applySnapNote, time.Now().UTC()); serr == nil {
+								mirrorCompanionSnapshot(ctx, companionDS, snap, applySnapNote, "")
+								fmt.Fprintf(pw, "[fjord] saved a fresh restore point on the new container layer: %s\n", snap)
+							}
+						}
+					}
+				}()
+				stream = s.clearPendingAfter(name, pending, read, pr)
+			} else {
+				stream, err = be.Up(ctx, st)
+			}
+		} else if rec, ok := be.(engine.Recreator); ok && len(pending) > 0 {
 			closeShellsForStack(name)
 			note.action, note.services = history.Apply, pending
 			// Its stay-up check is its last step, so it can be taken over.
@@ -1589,7 +1647,9 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 		closeShellsForStack(name)
 		stream, err = s.backendFor(st).Down(ctx, st)
 	case "update":
-		closeShellsForStack(name)
+		if st.State == nil || !st.State.PersistentJail {
+			closeShellsForStack(name)
+		}
 		var services []string
 		if services, err = requestedServices(r, st, s.engineServices(ctx, st)); err != nil {
 			http.Error(w, err.Error(), 400)

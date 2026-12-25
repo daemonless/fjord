@@ -114,6 +114,8 @@ type persistentShell struct {
 	sess         engine.ExecSession
 	done         chan struct{}
 	closeOnce    sync.Once
+	resizeMu     sync.Mutex
+	pending      bool
 
 	mu          sync.Mutex
 	ring        shellRing
@@ -128,10 +130,11 @@ type persistentShell struct {
 }
 
 type persistentShellHub struct {
-	mu       sync.Mutex
-	byID     map[string]*persistentShell
-	stopOnce sync.Once
-	stopCh   chan struct{}
+	mu        sync.Mutex
+	byID      map[string]*persistentShell
+	startOnce sync.Once
+	stopOnce  sync.Once
+	stopCh    chan struct{}
 }
 
 var pShells = &persistentShellHub{
@@ -139,8 +142,10 @@ var pShells = &persistentShellHub{
 	stopCh: make(chan struct{}),
 }
 
-func init() {
-	go pShells.reapLoop()
+func startPersistentShellReaper() {
+	pShells.startOnce.Do(func() {
+		go pShells.reapLoop()
+	})
 }
 
 func newShellID() string {
@@ -166,6 +171,9 @@ func (h *persistentShellHub) reapExpired(now time.Time, ttl time.Duration) {
 	var expired []*persistentShell
 	h.mu.Lock()
 	for id, ps := range h.byID {
+		if ps.pending {
+			continue
+		}
 		ps.mu.Lock()
 		idle := len(ps.subs) == 0 && !ps.detachedAt.IsZero() && now.Sub(ps.detachedAt) > ttl
 		ps.mu.Unlock()
@@ -185,7 +193,7 @@ func (h *persistentShellHub) list(stackName, container string) []persistentShell
 	h.mu.Lock()
 	var list []*persistentShell
 	for _, ps := range h.byID {
-		if ps.stack == stackName && (container == "" || ps.container == container) {
+		if !ps.pending && ps.stack == stackName && (container == "" || ps.container == container) {
 			list = append(list, ps)
 		}
 	}
@@ -219,7 +227,7 @@ func (h *persistentShellHub) list(stackName, container string) []persistentShell
 func (h *persistentShellHub) acquire(stackName, container, wantID string, forceNew bool, ownerSession string, openFn func() (engine.ExecSession, error)) (*persistentShell, bool, error) {
 	h.mu.Lock()
 	if wantID != "" {
-		if ps, ok := h.byID[wantID]; ok && ps.stack == stackName && ps.container == container {
+		if ps, ok := h.byID[wantID]; ok && !ps.pending && ps.stack == stackName && ps.container == container {
 			ps.mu.Lock()
 			alive := !ps.exited
 			ps.mu.Unlock()
@@ -232,7 +240,7 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 	if !forceNew {
 		var best *persistentShell
 		for _, ps := range h.byID {
-			if ps.stack != stackName || ps.container != container {
+			if ps.pending || ps.stack != stackName || ps.container != container {
 				continue
 			}
 			ps.mu.Lock()
@@ -248,7 +256,7 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 		}
 	}
 
-	// Enforce per-container and global limits before spawning.
+	// Enforce per-container and global limits and reserve the slot before spawning.
 	perCtr := 0
 	usedNums := map[int]bool{}
 	for _, ps := range h.byID {
@@ -269,16 +277,31 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 	for usedNums[num] {
 		num++
 	}
+	id := newShellID()
+	placeholder := &persistentShell{
+		id:           id,
+		num:          num,
+		stack:        stackName,
+		container:    container,
+		ownerSession: ownerSession,
+		pending:      true,
+	}
+	h.byID[id] = placeholder
 	h.mu.Unlock()
 
 	sess, err := openFn()
 	if err != nil {
+		h.mu.Lock()
+		if h.byID[id] == placeholder {
+			delete(h.byID, id)
+		}
+		h.mu.Unlock()
 		return nil, false, err
 	}
 
 	now := time.Now()
 	ps := &persistentShell{
-		id:           newShellID(),
+		id:           id,
 		num:          num,
 		stack:        stackName,
 		container:    container,
@@ -293,18 +316,11 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 	}
 
 	h.mu.Lock()
-	// Re- pick smallest unused tab number in case two tabs raced.
-	usedNums = map[int]bool{}
-	for _, other := range h.byID {
-		if other.stack == stackName && other.container == container {
-			usedNums[other.num] = true
-		}
+	if h.byID[id] != placeholder {
+		h.mu.Unlock()
+		_ = sess.Close()
+		return nil, false, fmt.Errorf("shell session cancelled before attach")
 	}
-	num = 1
-	for usedNums[num] {
-		num++
-	}
-	ps.num = num
 	h.byID[ps.id] = ps
 	h.mu.Unlock()
 
@@ -320,8 +336,11 @@ func (h *persistentShellHub) closeByID(stackName, id string) bool {
 		return false
 	}
 	delete(h.byID, id)
+	pending := ps.pending
 	h.mu.Unlock()
-	ps.terminate(true)
+	if !pending {
+		ps.terminate(true)
+	}
 	return true
 }
 
@@ -334,7 +353,9 @@ func (h *persistentShellHub) closeForStack(stackName string) {
 	for id, ps := range h.byID {
 		if ps.stack == stackName {
 			delete(h.byID, id)
-			targets = append(targets, ps)
+			if !ps.pending {
+				targets = append(targets, ps)
+			}
 		}
 	}
 	h.mu.Unlock()
@@ -365,8 +386,10 @@ func (h *persistentShellHub) closeForSessions(sessionIDs []string) {
 	for id, ps := range h.byID {
 		if ps.ownerSession != "" && revoked[ps.ownerSession] {
 			delete(h.byID, id)
-			killShells = append(killShells, ps)
-		} else {
+			if !ps.pending {
+				killShells = append(killShells, ps)
+			}
+		} else if !ps.pending {
 			inspectShells = append(inspectShells, ps)
 		}
 	}
@@ -385,7 +408,9 @@ func (h *persistentShellHub) closeAll() []*persistentShell {
 	all := make([]*persistentShell, 0, len(h.byID))
 	for id, ps := range h.byID {
 		delete(h.byID, id)
-		all = append(all, ps)
+		if !ps.pending {
+			all = append(all, ps)
+		}
 	}
 	h.mu.Unlock()
 	return all
@@ -503,6 +528,8 @@ func (ps *persistentShell) resize(cols, rows int, nudge bool) {
 	if cols <= 0 || rows <= 0 {
 		return
 	}
+	ps.resizeMu.Lock()
+	defer ps.resizeMu.Unlock()
 	ps.mu.Lock()
 	same := ps.cols == cols && ps.rows == rows
 	ps.cols = cols

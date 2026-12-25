@@ -272,6 +272,10 @@ func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, nam
 		conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeShellExited, "shell exited"))
 		return
 	}
+	if sid != "" && s.auth != nil && !s.auth.hasSession(sid) {
+		ps.unsubscribe(sub)
+		return
+	}
 	var clientDisconnected atomic.Bool
 	defer func() {
 		clientDisconnected.Store(true)

@@ -42,6 +42,8 @@ type engineInfo struct {
 	KeepsUpToDate   bool     `json:"keepsUpToDate,omitempty"`
 	DirectorBundles bool     `json:"directorBundles,omitempty"`
 	LinuxCompat     bool     `json:"linuxCompat,omitempty"`
+	PersistentJails bool     `json:"persistentJails,omitempty"`
+	NativeReleases  bool     `json:"nativeReleases,omitempty"`
 	Platforms       []string `json:"platforms,omitempty"`
 }
 
@@ -86,6 +88,8 @@ func (s *server) handleEngine(w http.ResponseWriter, r *http.Request) {
 				Reason:          reason,
 				CanInstall:      !ok && host && d.Package != "",
 				DirectorBundles: d.DirectorBundles,
+				PersistentJails: d.PersistentJails,
+				NativeReleases:  d.NativeReleases,
 			}
 			if ok {
 				info.Warning = warning
@@ -96,6 +100,8 @@ func (s *server) handleEngine(w http.ResponseWriter, r *http.Request) {
 				info.KeepsUpToDate = c.UpdateServices
 				info.DirectorBundles = info.DirectorBundles || c.DirectorBundles
 				info.LinuxCompat = c.LinuxCompat
+				info.PersistentJails = info.PersistentJails || c.PersistentJails
+				info.NativeReleases = info.NativeReleases || c.NativeReleases
 				info.Platforms = engine.SupportedPlatformsFor(s.effectiveOS(), s.effectiveArch(), c, s.linuxContainersEnabled())
 			}
 			engines = append(engines, info)
@@ -119,6 +125,8 @@ func (s *server) handleEngine(w http.ResponseWriter, r *http.Request) {
 				KeepsUpToDate:   c.UpdateServices,
 				DirectorBundles: c.DirectorBundles,
 				LinuxCompat:     c.LinuxCompat,
+				PersistentJails: c.PersistentJails,
+				NativeReleases:  c.NativeReleases,
 				Platforms:       engine.SupportedPlatformsFor(s.effectiveOS(), s.effectiveArch(), c, s.linuxContainersEnabled()),
 			})
 		}

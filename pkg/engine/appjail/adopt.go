@@ -49,6 +49,9 @@ type mountEntry struct{ Device, Mountpoint, Type, Options string }
 // adopt handler can leave fjord's own jails out of the candidates even when
 // director's project state is missing.
 func (b *Backend) StackJails(s *stack.Stack) []string {
+	if isPersistentJail(s) {
+		return []string{s.Name}
+	}
 	var out []string
 	for _, sj := range b.serviceJails(s) {
 		out = append(out, sj.jail)

@@ -415,6 +415,7 @@ func main() {
 	go runAutoUpdateScheduler(srv)
 	go runKeptCopySweep(srv)
 	go runDailyRestorePoints(srv)
+	startPersistentShellReaper()
 
 	// Default binds all interfaces so container port publishing reaches it; a
 	// host daemon can narrow it to loopback via FJORD_LISTEN.

@@ -357,11 +357,15 @@ func (s *server) planMigrateDataset(ctx context.Context, st *stack.Stack) migrat
 		p.Reason = st.Name + " already uses its own dataset"
 		return p
 	}
+	dirs := s.ownDataDirs(st)
+	if len(dirs) == 0 && st.State != nil && st.State.PersistentJail {
+		p.Reason = st.Name + " keeps its files inside its jail filesystem; mount an App data folder on a ZFS dataset under Services to use restore points"
+		return p
+	}
 	if ds, ok := dataset.LiveByTag(ctx, st.Name); ok && ds != "" {
 		p.Reason = st.Name + " already uses its own dataset (" + ds + ")"
 		return p
 	}
-	dirs := s.ownDataDirs(st)
 	if len(dirs) == 0 {
 		p.Reason = "No dedicated app data folder found for " + st.Name
 		return p

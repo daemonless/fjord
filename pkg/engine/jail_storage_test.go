@@ -1,0 +1,94 @@
+package engine
+
+import (
+	"crypto/rand"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestBoundedDirSizeSkipsTopDirAndSparseFiles(t *testing.T) {
+	root := t.TempDir()
+	buf := make([]byte, 4096)
+	_, _ = rand.Read(buf)
+	if err := os.WriteFile(filepath.Join(root, "pkg.db"), buf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 64 MiB sparse file with 0 allocated blocks must not inflate BoundedDirSize.
+	sf, err := os.Create(filepath.Join(root, "lastlog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sf.Truncate(64 << 20); err != nil {
+		sf.Close()
+		t.Fatal(err)
+	}
+	sf.Close()
+
+	roBase := filepath.Join(root, ".appjail")
+	if err := os.MkdirAll(roBase, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	roBuf := make([]byte, 65536)
+	_, _ = rand.Read(roBuf)
+	if err := os.WriteFile(filepath.Join(roBase, "libc.so"), roBuf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, more := BoundedDirSize(root, time.Second, ".appjail")
+	if more {
+		t.Fatalf("unexpected more=true")
+	}
+	if n < 4096 || n > 16384 {
+		t.Fatalf("BoundedDirSize = %d, want [4096..16384]", n)
+	}
+}
+
+func TestParseZFSUsageLine(t *testing.T) {
+	ds, used, refer, mp, ok := ParseZFSUsageLine("zroot/ROOT/default/8b5e8b9d\t172032\t75296768\tlegacy\n")
+	if !ok {
+		t.Fatal("expected ok=true")
+	}
+	if ds != "zroot/ROOT/default/8b5e8b9d" || used != 172032 || refer != 75296768 || mp != "legacy" {
+		t.Fatalf("got (%q, %d, %d, %q)", ds, used, refer, mp)
+	}
+}
+
+func TestValidateJailIPRejectsZoneIDAndAcceptsCIDR(t *testing.T) {
+	if _, _, err := ValidateJailIP("fe80::1%epair0b;id"); err == nil {
+		t.Fatal("expected IPv6 zone ID to be rejected")
+	}
+	if _, _, err := ValidateJailIP("::1%lo0"); err == nil {
+		t.Fatal("expected IPv6 %lo0 zone to be rejected")
+	}
+	addr, bits, err := ValidateJailIP("192.168.10.25/24")
+	if err != nil || addr.String() != "192.168.10.25" || bits != 24 {
+		t.Fatalf("got (%v, %d, %v)", addr, bits, err)
+	}
+	addr6, bits6, err := ValidateJailIP("fd00:1234::10")
+	if err != nil || !addr6.Is6() || bits6 != 0 {
+		t.Fatalf("got (%v, %d, %v)", addr6, bits6, err)
+	}
+}
+
+func TestValidateJailMountProtectsFjordRootAndOptions(t *testing.T) {
+	src, dst, ro, err := ValidateJailMount("/mnt/media:/media:ro", "/var/db/fjord")
+	if err != nil || src != "/mnt/media" || dst != "/media" || !ro {
+		t.Fatalf("valid ro mount failed: (%q, %q, %v, %v)", src, dst, ro, err)
+	}
+	for _, bad := range []string{
+		"/:/mnt",
+		"/mnt:/",
+		"/var/db/fjord:/fjord",
+		"/var/db/fjord/stacks:/stacks",
+		"/var/db:/hostdb",
+		"/etc:/mnt:U",
+		"/mnt/../var/db/fjord:/mnt",
+		"relative:/mnt",
+		"/mnt/with space:/mnt",
+	} {
+		if _, _, _, err := ValidateJailMount(bad, "/var/db/fjord"); err == nil {
+			t.Fatalf("expected ValidateJailMount(%q) to fail", bad)
+		}
+	}
+}
