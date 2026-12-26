@@ -302,15 +302,14 @@ func hasUnsafeURI(val string) bool {
 	c := compactLower(val)
 	return strings.HasPrefix(c, "javascript:") ||
 		strings.HasPrefix(c, "vbscript:") ||
-		strings.HasPrefix(c, "data:text/html") ||
-		strings.HasPrefix(c, "data:image/svg+xml")
+		strings.HasPrefix(c, "data:")
 }
 
 func hasUnsafeStyle(val string) bool {
 	c := compactLower(val)
 	return strings.Contains(c, "javascript:") ||
 		strings.Contains(c, "vbscript:") ||
-		strings.Contains(c, "data:text/html") ||
+		strings.Contains(c, "data:") ||
 		strings.Contains(c, "expression(") ||
 		strings.Contains(c, "@import")
 }
