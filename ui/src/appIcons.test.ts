@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { iconsByImage, serviceIcon } from './appIcons';
+import { iconFor, iconsByImage, serviceIcon } from './appIcons';
 
 // crafting-apps' ten services each showed the same placeholder: every one is
 // an app in the catalog, found by its image.
@@ -21,5 +21,25 @@ describe('service icons', () => {
     expect(serviceIcon(byImage, 'ghcr.io/daemonless/mariadb:11.4')).toBe('');
     expect(serviceIcon(byImage, 'ghcr.io/daemonless/noicon:latest')).toBe('');
     expect(serviceIcon(byImage, undefined)).toBe('');
+  });
+});
+
+describe('iconFor cache-busting', () => {
+  const catalog = { radarr: '/catalog/main/icons/radarr.svg' };
+
+  it('uses iconRev when present so replacing icon.svg reloads immediately', () => {
+    expect(iconFor(catalog, { name: 'radarr', icon: 'icon.svg', iconRev: '1234-56' })).toBe(
+      '/api/stacks/radarr/icon?v=1234-56',
+    );
+  });
+
+  it('falls back to icon filename when iconRev is absent', () => {
+    expect(iconFor(catalog, { name: 'radarr', icon: 'icon.png' })).toBe('/api/stacks/radarr/icon?v=icon.png');
+  });
+
+  it('falls back to catalog icon when no stack icon exists', () => {
+    expect(iconFor(catalog, { name: 'my-radarr', state: { origin: { app_id: 'radarr' } } })).toBe(
+      '/catalog/main/icons/radarr.svg',
+    );
   });
 });

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -144,6 +145,9 @@ func TestHandleJailCreateSecurityValidationAndComposeTruth(t *testing.T) {
 		return []string{"linux/" + runtime.GOARCH}, nil
 	}
 	mntSrc := filepath.Join(t.TempDir(), "shared")
+	if err := os.MkdirAll(mntSrc, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", mntSrc, err)
+	}
 	validBody := `{"name":"devbox","release":"docker.io/library/ubuntu:24.04","keepAlive":true,"webPort":8080,"allow":["allow.mlock"],"mounts":["` + mntSrc + `:/data:ro"],"packages":["tmux"]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(validBody))
 	rec := httptest.NewRecorder()

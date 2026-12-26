@@ -17,6 +17,7 @@ type publishedPortRow struct {
 	Stack         string `json:"stack,omitempty"`
 	AppID         string `json:"appId,omitempty"`
 	Icon          string `json:"icon,omitempty"`
+	IconRev       string `json:"iconRev,omitempty"`
 	DisplayName   string `json:"displayName,omitempty"`
 	Container     string `json:"container"`
 	Service       string `json:"service,omitempty"`
@@ -86,6 +87,7 @@ func (s *server) handlePorts(w http.ResponseWriter, r *http.Request) {
 			appID = st.State.Origin.AppID
 		}
 		icon := st.Icon
+		iconRev := st.IconRev
 		engName := st.EngineName()
 		if engName == "" {
 			engName = s.defaultEngine()
@@ -122,6 +124,7 @@ func (s *server) handlePorts(w http.ResponseWriter, r *http.Request) {
 						Stack:         st.Name,
 						AppID:         appID,
 						Icon:          icon,
+						IconRev:       iconRev,
 						DisplayName:   display,
 						Container:     c.Name,
 						Service:       c.Service,
@@ -158,6 +161,7 @@ func (s *server) handlePorts(w http.ResponseWriter, r *http.Request) {
 				Stack:         st.Name,
 				AppID:         appID,
 				Icon:          icon,
+				IconRev:       iconRev,
 				DisplayName:   display,
 				Container:     cname,
 				Service:       hp.service,
@@ -191,6 +195,7 @@ func (s *server) handlePorts(w http.ResponseWriter, r *http.Request) {
 						Stack:         st.Name,
 						AppID:         appID,
 						Icon:          icon,
+						IconRev:       iconRev,
 						DisplayName:   display,
 						Container:     svc.Name,
 						Service:       svc.Name,

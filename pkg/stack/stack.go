@@ -336,17 +336,63 @@ type Stack struct {
 	// Icon is the file name of the app icon kept in the stack dir ("icon.svg"),
 	// copied from the catalog at install so it survives the app leaving the
 	// catalog or the catalog being removed. Empty when the stack has none.
-	Icon  string `json:"icon,omitempty"`
-	State *State `json:"state,omitempty"`
+	Icon string `json:"icon,omitempty"`
+	// IconRev changes whenever the icon file on disk changes (mtime/size), so
+	// browsers reload updated icons immediately without a page refresh.
+	IconRev string `json:"iconRev,omitempty"`
+	State   *State `json:"state,omitempty"`
+}
+
+var iconExtOrder = []string{".svg", ".png", ".webp", ".jpg", ".jpeg"}
+
+// IsIconExt reports whether ext (with leading dot) is a recognized stack icon extension.
+func IsIconExt(ext string) bool {
+	lower := strings.ToLower(ext)
+	for _, e := range iconExtOrder {
+		if lower == e {
+			return true
+		}
+	}
+	return false
+}
+
+// IconInfo returns the stack dir's icon file name ("icon.svg") and a revision
+// token derived from its mtime and size, or ("", "") when none exists.
+func IconInfo(dir string) (string, string) {
+	matches, _ := filepath.Glob(filepath.Join(dir, "icon.*"))
+	found := map[string]struct {
+		name string
+		rev  string
+	}{}
+	for _, m := range matches {
+		ext := strings.ToLower(filepath.Ext(m))
+		if !IsIconExt(ext) {
+			continue
+		}
+		fi, err := os.Stat(m)
+		if err != nil || fi.IsDir() {
+			continue
+		}
+		found[ext] = struct {
+			name string
+			rev  string
+		}{
+			name: filepath.Base(m),
+			rev:  fmt.Sprintf("%x-%x", fi.ModTime().UnixNano(), fi.Size()),
+		}
+	}
+	for _, ext := range iconExtOrder {
+		if hit, ok := found[ext]; ok {
+			return hit.name, hit.rev
+		}
+	}
+	return "", ""
 }
 
 // IconFile returns the stack dir's icon file name ("icon.svg"), or "".
 func IconFile(dir string) string {
-	matches, _ := filepath.Glob(filepath.Join(dir, "icon.*"))
-	if len(matches) == 0 {
-		return ""
-	}
-	return filepath.Base(matches[0])
+	file, _ := IconInfo(dir)
+	return file
 }
 
 // EngineName is the runtime this stack runs on, as recorded in state.json.
@@ -432,11 +478,13 @@ func (m *Manager) List() ([]*Stack, error) {
 		if composeErr == nil || directorErr == nil {
 			st, _ := m.LoadState(name) // absent/unreadable state.json -> nil
 			dir := filepath.Join(m.StacksDir, name)
+			iconFile, iconRev := IconInfo(dir)
 			stacks = append(stacks, &Stack{
 				Name:        name,
 				DisplayName: displayName(name, st),
 				Dir:         dir,
-				Icon:        IconFile(dir),
+				Icon:        iconFile,
+				IconRev:     iconRev,
 				State:       st,
 			})
 		}
@@ -468,6 +516,7 @@ func (m *Manager) Get(name string) (*Stack, error) {
 	envBytes, _ := os.ReadFile(envPath)
 
 	st, _ := m.LoadState(name) // absent/unreadable state.json -> nil
+	iconFile, iconRev := IconInfo(dir)
 
 	return &Stack{
 		Name:        name,
@@ -477,7 +526,8 @@ func (m *Manager) Get(name string) (*Stack, error) {
 		Env:         string(envBytes),
 		Director:    string(directorBytes),
 		Makejail:    string(makejailBytes),
-		Icon:        IconFile(dir),
+		Icon:        iconFile,
+		IconRev:     iconRev,
 		State:       st,
 	}, nil
 }

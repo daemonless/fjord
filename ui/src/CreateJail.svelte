@@ -3,9 +3,11 @@
   import DirPicker from './DirPicker.svelte';
   import DistroMark from './DistroMark.svelte';
   import Icon from './Icon.svelte';
+  import IconPickerModal from './IconPickerModal.svelte';
   import Spinner from './Spinner.svelte';
   import { hasErrorLine } from './actions';
   import { detectJailDistro } from './jailDistro';
+  import type { PendingIconSelection } from './iconPicker';
   import { invalidateJailBases, peekJailBases, preloadJailBases } from './jailBases';
   import { offeredMountOptions } from './mountOptions';
   import { remoteKind } from './remote';
@@ -331,6 +333,8 @@
   let userPickedNet = false;
 
   let name = '';
+  let pendingIcon: PendingIconSelection | null = null;
+  let showIconPicker = false;
   let jailType: 'thin' | 'thick' = 'thin';
   let network = 'bridge';
   let staticIP = '';
@@ -753,6 +757,20 @@
       if (hasErrorLine(output)) {
         errorMsg = `${isFreeBSD ? 'Jail' : 'Container'} creation failed. Check the output below.`;
       } else {
+        if (pendingIcon) {
+          try {
+            const ir = await fetch(`/api/stacks/${encodeURIComponent(cleanName)}/icon`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(pendingIcon.request),
+            });
+            if (!ir.ok) {
+              toast('Created, but could not save the chosen icon.', { kind: 'error' });
+            }
+          } catch {
+            toast('Created, but could not save the chosen icon.', { kind: 'error' });
+          }
+        }
         dispatch('created', cleanName);
       }
     } catch (e) {
@@ -802,13 +820,34 @@
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
           <div class="sm:col-span-4">
             <label for="cj-name" class="block text-sm font-medium text-fjord-fg-strong mb-1">Name</label>
-            <input
-              id="cj-name"
-              type="text"
-              bind:value={name}
-              placeholder="e.g. devbox"
-              class="w-full bg-fjord-inset border rounded-lg px-3 py-2 text-sm text-fjord-fg focus:outline-none focus:border-fjord-accent {name.trim() && (!cleanName || cleanName === 'reorder') ? 'border-fjord-danger/60' : 'border-fjord-border'}"
-            />
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                on:click={() => (showIconPicker = true)}
+                title={pendingIcon ? `Icon: ${pendingIcon.label} (click to change)` : 'Choose icon'}
+                aria-label="Choose icon"
+                class="w-9 h-9 rounded-lg border border-fjord-border bg-fjord-inset hover:border-fjord-accent flex items-center justify-center shrink-0 overflow-hidden transition-colors cursor-pointer"
+              >
+                {#if pendingIcon}
+                  <img src={pendingIcon.previewUrl} alt="" class="w-6 h-6 object-contain" />
+                {:else if isNativeRelease}
+                  <DistroMark distro={detectJailDistro(selectedReleaseVer || '15.0-RELEASE')} size={20} tile={false} />
+                {:else if selectedBase}
+                  <DistroMark distro={detectJailDistro(selectedBase.repo, { hostOS, linuxCompat: isLinuxOnlyBase(selectedBase) })} size={20} tile={false} />
+                {:else if customImage.trim()}
+                  <DistroMark distro={detectJailDistro(customImage.trim(), { hostOS })} size={20} tile={false} />
+                {:else}
+                  <Icon name="image" size={16} class="text-fjord-fg-muted" />
+                {/if}
+              </button>
+              <input
+                id="cj-name"
+                type="text"
+                bind:value={name}
+                placeholder="e.g. devbox"
+                class="flex-1 min-w-0 bg-fjord-inset border rounded-lg px-3 py-2 text-sm text-fjord-fg focus:outline-none focus:border-fjord-accent {name.trim() && (!cleanName || cleanName === 'reorder') ? 'border-fjord-danger/60' : 'border-fjord-border'}"
+              />
+            </div>
             {#if name.trim() && (!cleanName || cleanName === 'reorder')}
               <p class="mt-1 text-xs text-fjord-danger">Use letters, digits, dashes, or underscores.</p>
             {/if}
@@ -1343,5 +1382,18 @@
       pickRowIdx = null;
     }}
     on:close={() => (pickRowIdx = null)}
+  />
+{/if}
+
+{#if showIconPicker}
+  <IconPickerModal
+    deferSave={true}
+    hasCustomIcon={!!pendingIcon}
+    stackDisplayName={name.trim() || (isFreeBSD ? 'new jail' : 'new container')}
+    on:picked={(e) => {
+      pendingIcon = e.detail;
+      showIconPicker = false;
+    }}
+    on:close={() => (showIconPicker = false)}
   />
 {/if}

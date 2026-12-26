@@ -86,3 +86,17 @@ select:focus-visible,
 textarea:focus-visible {
   outline: none;
 }
+
+/* Subtle dual-theme contrast plate so dark and light monochrome SVGs stay readable. */
+.icon-plate {
+  background: rgba(255, 255, 255, 0.08);
+}
+.icon-plate img {
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.35));
+}
+:root[data-theme='light'] .icon-plate {
+  background: rgba(0, 0, 0, 0.05);
+}
+:root[data-theme='light'] .icon-plate img {
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.3));
+}

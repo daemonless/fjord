@@ -52,7 +52,7 @@ export type StackState = {
   desired_state?: string;
   engine?: string;
   order?: number;
-  origin?: { type?: string; app_id?: string };
+  origin?: { type?: string; app_id?: string; catalog?: string };
   choices?: Record<string, string>;
   pending_services?: string[];
   last_failure?: { action: string; at: string; message: string };
@@ -65,6 +65,7 @@ export type Stack = {
   name: string;
   displayName?: string;
   icon?: string;
+  iconRev?: string;
   dir: string;
   compose: string;
   env: string;
@@ -423,6 +424,9 @@ export function mergeStackList(
     stacks: freshStacks,
     selectedStack: {
       ...selectedStack,
+      displayName: found.displayName ?? selectedStack.displayName,
+      icon: found.icon,
+      iconRev: found.iconRev,
       status: found.status,
       state: found.state,
       services: mergedServices,

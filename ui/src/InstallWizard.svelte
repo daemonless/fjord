@@ -8,7 +8,9 @@
   import { variantChoices, flatChoices } from './variants';
   import * as yaml from 'js-yaml';
   import Icon from './Icon.svelte';
+  import IconPickerModal from './IconPickerModal.svelte';
   import Switch from './Switch.svelte';
+  import type { PendingIconSelection } from './iconPicker';
   import { names, nameLabel, freeName, nameOwner } from './names';
   import { defaultPath } from './pathDefaults';
   import Spinner from './Spinner.svelte';
@@ -56,6 +58,7 @@
   }[] = [];
   export let appName: string;
   export let appId = ''; // for host-path placeholder suggestions (/containers/<id>/...)
+  export let appIcon = '';
   export let appClass = ''; // "stack" = multi-image compose (no global tag rewrite)
   // Set while the daemon is deciding, and to its reason when it says no. The
   // wizard stays up for both: a refusal that arrives after the form is gone
@@ -244,6 +247,8 @@
   // would give a second copy (zensical-2): two stacks both called zensical,
   // with the folder and the name saying -2, read as a mistake.
   let stackName = initialName || folderOf(appId, appId || 'app');
+  let pendingIcon: PendingIconSelection | null = null;
+  let showIconPicker = false;
   // A name (radarr.apps.lan): on by default once something installed gives
   // names, for an app with a page to open. The label follows the install
   // name until it is edited.
@@ -1243,6 +1248,7 @@
       keepUpToDate: canKeepUpToDate ? keepUpToDate : undefined,
       freshData: keptData && freshData ? true : undefined,
       start: startAfterInstall ? undefined : false,
+      pendingIcon: pendingIcon || undefined,
     });
   }
 
@@ -1261,6 +1267,21 @@
   <div class="bg-fjord-bg border border-fjord-border rounded-xl shadow-2xl w-full {notesOpen ? 'max-w-5xl' : 'max-w-2xl'} flex flex-col overflow-hidden max-h-full transition-[max-width] duration-200">
     <div class="p-6 border-b border-fjord-border flex justify-between items-center gap-3 bg-fjord-card">
       <div class="flex items-center gap-2.5 min-w-0">
+        <button
+          type="button"
+          on:click={() => (showIconPicker = true)}
+          title={pendingIcon ? `Icon: ${pendingIcon.label} (click to change)` : 'Choose icon'}
+          aria-label="Choose icon"
+          class="icon-plate w-10 h-10 rounded-lg border border-fjord-border hover:border-fjord-accent flex items-center justify-center shrink-0 overflow-hidden transition-colors cursor-pointer"
+        >
+          {#if pendingIcon}
+            <img src={pendingIcon.previewUrl} alt="" class="w-7 h-7 object-contain" />
+          {:else if appIcon}
+            <img src={appIcon} alt="" class="w-7 h-7 object-contain" />
+          {:else}
+            <span class="text-sm font-bold text-fjord-fg-muted">{appName[0]?.toUpperCase() || '?'}</span>
+          {/if}
+        </button>
         <h3 class="text-2xl font-bold text-fjord-fg truncate">Install {appName}</h3>
         {#if linuxCompatNeeded}
           <LinuxulatorBadge />
@@ -2164,5 +2185,20 @@
       picking = null;
     }}
     on:close={() => (picking = null)}
+  />
+{/if}
+
+{#if showIconPicker}
+  <IconPickerModal
+    deferSave={true}
+    hasCustomIcon={!!pendingIcon}
+    catalogAppId={appId}
+    catalogOrigin={activeSource?.catalog || ''}
+    stackDisplayName={appName}
+    on:picked={(e) => {
+      pendingIcon = e.detail;
+      showIconPicker = false;
+    }}
+    on:close={() => (showIconPicker = false)}
   />
 {/if}

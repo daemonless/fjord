@@ -8,6 +8,7 @@
   import Editor from './Editor.svelte';
   import BottomDrawer from './BottomDrawer.svelte';
   import ChangeVersionModal from './ChangeVersionModal.svelte';
+  import IconPickerModal from './IconPickerModal.svelte';
   import RestartPolicy from './RestartPolicy.svelte';
   import RecoveryPolicy from './RecoveryPolicy.svelte';
   import KeepUpToDate from './KeepUpToDate.svelte';
@@ -28,7 +29,7 @@
   import JailPackages from './JailPackages.svelte';
   import JailDaemons from './JailDaemons.svelte';
   import LinuxulatorBadge from './LinuxulatorBadge.svelte';
-  import { imageIcons, serviceIcon } from './appIcons';
+  import { appIcons, iconFor, imageIcons, initial, serviceIcon, tile } from './appIcons';
   import { toast } from './toast';
   import { directHostStore, openHow, noWebUI } from './appUrl';
   import { busyStep } from './busyStep';
@@ -185,6 +186,49 @@
   // service set: that service alone (the Services tab); unset: the whole
   // single-image stack (the ⋮ menu).
   let changeVersion: { name: string; image: string; suggest?: string; service?: string } | null = null;
+  let iconPickerOpen = false;
+  let resettingIcon = false;
+  let iconLoadFailed = false;
+  let lastIconUrl = '';
+  $: stackIconUrl = stack ? iconFor($appIcons, stack) : '';
+  $: if (stackIconUrl !== lastIconUrl) {
+    lastIconUrl = stackIconUrl;
+    iconLoadFailed = false;
+  }
+
+  async function handleIconSaved(e: CustomEvent<{ icon: string; iconRev: string }>) {
+    iconPickerOpen = false;
+    if (!stack) return;
+    stack = {
+      ...stack,
+      icon: e.detail.icon || undefined,
+      iconRev: e.detail.iconRev || undefined,
+    };
+    await onLoadStacks();
+  }
+
+  async function resetStackIcon() {
+    if (!stack || resettingIcon) return;
+    resettingIcon = true;
+    try {
+      const r = await fetch(`/api/stacks/${encodeURIComponent(stack.name)}/icon`, { method: 'DELETE' });
+      if (!r.ok) {
+        const msg = (await r.text()).trim();
+        throw new Error(msg || `HTTP ${r.status}`);
+      }
+      const d = await r.json();
+      stack = {
+        ...stack,
+        icon: d.icon || undefined,
+        iconRev: d.iconRev || undefined,
+      };
+      await onLoadStacks();
+    } catch (e: any) {
+      toast(e?.message || 'Could not reset icon', { kind: 'error' });
+    } finally {
+      resettingIcon = false;
+    }
+  }
 
   $: visibleNotices = activeNotices(stack?.state?.failure_notices);
   let selectedNoticeId: string | null = null;
@@ -192,6 +236,7 @@
   $: if (stack?.name !== lastNoticeStack) {
     lastNoticeStack = stack?.name || '';
     selectedNoticeId = null;
+    iconPickerOpen = false;
   }
 
   $: showSaveConflict = !!stack && saveConflict === stack.name;
@@ -908,6 +953,36 @@
   <!-- Header -->
   <header class="flex justify-between items-center mb-4 shrink-0 flex-wrap gap-y-2">
     <div class="flex items-center gap-3 min-w-0 flex-wrap gap-y-1">
+      {#if !isDraft}
+        <button
+          type="button"
+          on:click={() => (iconPickerOpen = true)}
+          title="Click to change icon"
+          aria-label="Change icon"
+          class="relative group shrink-0 w-8 h-8 rounded-lg overflow-hidden border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors flex items-center justify-center {stackIconUrl && !iconLoadFailed ? 'icon-plate' : ''}"
+        >
+          {#if stackIconUrl && !iconLoadFailed}
+            <img
+              src={stackIconUrl}
+              alt=""
+              draggable="false"
+              on:error={() => (iconLoadFailed = true)}
+              class="w-6 h-6 object-contain"
+            />
+          {:else}
+            <span
+              class="w-full h-full flex items-center justify-center text-sm font-bold text-white"
+              style="background:{tile(label(stack))}"
+            >{initial(label(stack))}</span>
+          {/if}
+          <span
+            class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 flex items-center justify-center text-white transition-opacity"
+            aria-hidden="true"
+          >
+            <Icon name="pencil" size={12} />
+          </span>
+        </button>
+      {/if}
       {#if editingName}
         <!-- svelte-ignore a11y-autofocus -->
         <input
@@ -2033,6 +2108,38 @@
                 {#each existingGroups as g}<option value={g}></option>{/each}
               </datalist>
             </div>
+            <span class="text-fjord-fg-muted">Icon</span>
+            <div class="flex items-center gap-3">
+              <div class="w-8 h-8 rounded-lg overflow-hidden border border-fjord-border flex items-center justify-center shrink-0 {stackIconUrl && !iconLoadFailed ? 'icon-plate' : ''}">
+                {#if stackIconUrl && !iconLoadFailed}
+                  <img
+                    src={stackIconUrl}
+                    alt=""
+                    draggable="false"
+                    on:error={() => (iconLoadFailed = true)}
+                    class="w-6 h-6 object-contain"
+                  />
+                {:else}
+                  <span
+                    class="w-full h-full flex items-center justify-center text-sm font-bold text-white"
+                    style="background:{tile(label(stack))}"
+                  >{initial(label(stack))}</span>
+                {/if}
+              </div>
+              <button
+                type="button"
+                on:click={() => (iconPickerOpen = true)}
+                class="px-3 py-1 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white transition-colors"
+              >Change…</button>
+              {#if stack.icon}
+                <button
+                  type="button"
+                  on:click={resetStackIcon}
+                  disabled={resettingIcon}
+                  class="px-2.5 py-1 rounded-lg text-sm text-fjord-fg-muted hover:text-fjord-fg transition-colors disabled:opacity-40"
+                >Reset</button>
+              {/if}
+            </div>
           </div>
           {/key}
         </div>
@@ -2172,6 +2279,18 @@
       changeVersion = null;
     }}
     on:close={() => (changeVersion = null)}
+  />
+{/if}
+
+{#if iconPickerOpen && !isDraft}
+  <IconPickerModal
+    stackName={stack.name}
+    stackDisplayName={label(stack)}
+    hasCustomIcon={!!stack.icon}
+    catalogAppId={stack.state?.origin?.app_id ?? ''}
+    catalogOrigin={stack.state?.origin?.catalog ?? ''}
+    on:saved={handleIconSaved}
+    on:close={() => (iconPickerOpen = false)}
   />
 {/if}
 

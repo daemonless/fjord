@@ -650,16 +650,154 @@ func writeAtomic(path string, data []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// AppIconPath returns the on-disk path of an app's cached icon from the first
-// source that has it, or "" -- for copying into a stack at install.
-func (c *Cache) AppIconPath(appID string) string {
-	for _, s := range c.Sources() {
-		matches, _ := filepath.Glob(filepath.Join(c.dir, s.ID, "icons", safeID(appID)+".*"))
-		if len(matches) > 0 {
-			return matches[0]
+var iconExtOrder = []string{".svg", ".png", ".webp", ".jpg", ".jpeg"}
+
+// findIconInDir returns the cached icon file for appID inside dir without
+// glob metacharacter traps, skipping directories and non-image files.
+func findIconInDir(dir, appID string) string {
+	safeApp := safeID(appID)
+	if safeApp == "" || safeApp == "." || safeApp == ".." {
+		return ""
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	found := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		ext := strings.ToLower(path.Ext(name))
+		stem := strings.TrimSuffix(name, path.Ext(name))
+		if stem != safeApp {
+			continue
+		}
+		full := filepath.Join(dir, name)
+		if fileExists(full) {
+			found[ext] = full
+		}
+	}
+	for _, ext := range iconExtOrder {
+		if p, ok := found[ext]; ok {
+			return p
 		}
 	}
 	return ""
+}
+
+// AppIconPath returns the on-disk path of an app's cached icon from the first
+// source that has it, or "" -- for copying into a stack at install.
+func (c *Cache) AppIconPath(appID string) string {
+	if c == nil || appID == "" {
+		return ""
+	}
+	for _, s := range c.Sources() {
+		if p := findIconInDir(filepath.Join(c.dir, safeID(s.ID), "icons"), appID); p != "" {
+			return p
+		}
+	}
+	if c.LocalSeed() {
+		return findIconInDir(filepath.Join(c.dir, "icons"), appID)
+	}
+	return ""
+}
+
+func (c *Cache) hasSource(id string) bool {
+	if id == LocalID {
+		return c.LocalSeed()
+	}
+	if _, ok := c.source(id); ok {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(c.dir, safeID(id), "catalog.json"))
+	return err == nil
+}
+
+// AppIconPathFor returns the cached icon path for appID scoped to catalogID
+// when that origin catalog still exists, preventing cross-catalog collisions
+// when two catalogs share an app id. Falls back across all sources only when
+// catalogID is empty or the origin catalog is gone.
+func (c *Cache) AppIconPathFor(catalogID, appID string) string {
+	if c == nil || appID == "" {
+		return ""
+	}
+	if catalogID == LocalID {
+		if p := findIconInDir(filepath.Join(c.dir, "icons"), appID); p != "" {
+			return p
+		}
+		if c.LocalSeed() {
+			return ""
+		}
+	} else if catalogID != "" {
+		safeCat := safeID(catalogID)
+		if safeCat != "" && safeCat != "." && safeCat != ".." {
+			if p := findIconInDir(filepath.Join(c.dir, safeCat, "icons"), appID); p != "" {
+				return p
+			}
+			if c.hasSource(catalogID) {
+				return ""
+			}
+		}
+	}
+	return c.AppIconPath(appID)
+}
+
+// ResolveLocalIconPath resolves a /catalog/... icon URL to an on-disk file
+// strictly inside the local cache directory without making network requests.
+func (c *Cache) ResolveLocalIconPath(rawURL string) string {
+	if c == nil {
+		return ""
+	}
+	trimmed := strings.TrimSpace(rawURL)
+	trimmed = strings.TrimPrefix(trimmed, ".")
+	if !strings.HasPrefix(trimmed, "/catalog/") {
+		return ""
+	}
+	if strings.ContainsAny(trimmed, `\?#`) {
+		return ""
+	}
+	rel := strings.TrimPrefix(trimmed, "/catalog/")
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == ".." || seg == "." {
+			return ""
+		}
+	}
+	parts := strings.Split(rel, "/")
+	var candidate string
+	switch {
+	case len(parts) == 2 && parts[0] == "icons":
+		file := safeID(parts[1])
+		if file == "" || file == "." || file == ".." {
+			return ""
+		}
+		candidate = c.LegacyIconPath(file)
+	case len(parts) == 3 && parts[1] == "icons":
+		src := safeID(parts[0])
+		file := safeID(parts[2])
+		if src == "" || src == "." || src == ".." || file == "" || file == "." || file == ".." {
+			return ""
+		}
+		candidate = filepath.Join(c.dir, src, "icons", file)
+	default:
+		return ""
+	}
+	if candidate == "" || !fileExists(candidate) {
+		return ""
+	}
+	realBase, err := filepath.EvalSymlinks(c.dir)
+	if err != nil {
+		return ""
+	}
+	realTarget, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return ""
+	}
+	if !strings.HasPrefix(realTarget, realBase+string(filepath.Separator)) || !fileExists(realTarget) {
+		return ""
+	}
+	return realTarget
 }
 
 // FilePath returns the on-disk path for a cached file (merged-doc siblings:
