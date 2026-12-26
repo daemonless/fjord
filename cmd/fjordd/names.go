@@ -1237,7 +1237,7 @@ func (s *server) runSyncTargetsPass(
 				return nil
 			}
 		}
-		err = s.syncTargetsNow(ctx, st, status)
+		err = s.syncTargetsAttempt(ctx, st, status, try == len(syncTargetRetryDelays))
 		if err == nil || !strings.Contains(err.Error(), "cannot reach") {
 			break
 		}
@@ -1260,6 +1260,10 @@ func (s *server) providerUnpinned(st *stack.Stack) bool {
 }
 
 func (s *server) syncTargetsNow(ctx context.Context, st *stack.Stack, status engine.StackStatus) error {
+	return s.syncTargetsAttempt(ctx, st, status, true)
+}
+
+func (s *server) syncTargetsAttempt(ctx context.Context, st *stack.Stack, status engine.StackStatus, finalTry bool) error {
 	p, err := s.findProvider(ctx)
 	if err != nil || p == nil {
 		return err
@@ -1271,12 +1275,16 @@ func (s *server) syncTargetsNow(ctx context.Context, st *stack.Stack, status eng
 		}
 		return err
 	}
-	return p.syncStack(ctx, st, status)
+	return p.syncStackAttempt(ctx, st, status, finalTry)
 }
 
 // syncStack re-points every name of one stack that no longer matches
 // where the app is.
 func (p *provider) syncStack(ctx context.Context, st *stack.Stack, status engine.StackStatus) error {
+	return p.syncStackAttempt(ctx, st, status, true)
+}
+
+func (p *provider) syncStackAttempt(ctx context.Context, st *stack.Stack, status engine.StackStatus, finalTry bool) error {
 	if p.pin == nil {
 		ps, _, err := p.status(ctx)
 		if err != nil || !ps.Setup.Complete {
@@ -1351,6 +1359,19 @@ func (p *provider) syncStack(ctx context.Context, st *stack.Stack, status engine
 						https, untrusted = pr.HTTPS, pr.UntrustedCert
 					}
 				}
+			}
+		} else if addr != h.Target.Address || port != h.Target.Port {
+			_, pr, tried, code, err := p.probeTarget(ctx, []targetCandidate{{Address: addr, Port: port}})
+			switch {
+			case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
+			case err != nil:
+				return fmt.Errorf("%s is at %s:%d now, but probing failed: %v", key, addr, port, err)
+			case !pr.Reachable:
+				if !finalTry {
+					return fmt.Errorf("%s cannot reach %s", p.Stack, strings.Join(tried, " or "))
+				}
+			default:
+				https, untrusted = pr.HTTPS, pr.UntrustedCert
 			}
 		}
 		if addr == h.Target.Address && port == h.Target.Port && https == h.Target.HTTPS && untrusted == h.Target.AcceptUntrusted {
