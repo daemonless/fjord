@@ -11,6 +11,7 @@ import {
   isDraftEdited,
   isMultiImage,
   listSnapshot,
+  mergeServiceRuntime,
   mergeStackList,
   newStackDraft,
   orderStacks,
@@ -203,5 +204,59 @@ describe('stacks helpers', () => {
     const compose = `services:\n  server:\n    image: a\n  redis:\n    image: b\n`;
     const containers = [{ name: 'immich_redis_1' }, { name: 'immich_server_1' }];
     expect(primaryContainer(compose, containers)).toBe('immich_server_1');
+  });
+
+  it('preserves rootStorage on selectedStack services across list refreshes', () => {
+    const selected: Stack = {
+      name: 'devbox',
+      dir: '/stacks/devbox',
+      compose: 'services:\n  devbox:\n    image: alpine:3.21\n',
+      env: '',
+      state: { persistent_jail: true },
+      services: [{ name: 'devbox', rootStorage: { driver: 'zfs', writableBytes: 4096 } }],
+    };
+    const freshList: Stack[] = [
+      {
+        ...selected,
+        services: [{ name: 'devbox' }],
+      },
+    ];
+    const merged = mergeStackList(selected, freshList);
+    expect(merged.selectedStack?.services?.[0]?.rootStorage).toEqual({
+      driver: 'zfs',
+      writableBytes: 4096,
+    });
+  });
+
+  it('preserves rootStorage, live DHCP IPs, and container state across compose mount edits', () => {
+    const prev = [
+      {
+        name: 'devbox',
+        container: 'devbox',
+        state: 'running',
+        live: { lan: '192.168.86.105' },
+        rootStorage: { driver: 'zfs', path: '/var/db/containers/storage/zfs/graph/abc', writableBytes: 8192 },
+        volumes: [{ source: '/mnt', dest: '/movies/mnt', kind: 'bind', options: ['ro'] }],
+      },
+    ];
+    const edited = [
+      {
+        name: 'devbox',
+        image: 'ghcr.io/daemonless/base-core:15',
+        volumes: [{ source: '/mnt', dest: '/movies/mnt', kind: 'bind', options: [] }],
+      },
+    ];
+    const out = mergeServiceRuntime(prev, edited);
+    expect(out?.[0]).toEqual({
+      name: 'devbox',
+      image: 'ghcr.io/daemonless/base-core:15',
+      container: 'devbox',
+      state: 'running',
+      detail: undefined,
+      address: undefined,
+      live: { lan: '192.168.86.105' },
+      rootStorage: { driver: 'zfs', path: '/var/db/containers/storage/zfs/graph/abc', writableBytes: 8192 },
+      volumes: [{ source: '/mnt', dest: '/movies/mnt', kind: 'bind', options: [] }],
+    });
   });
 });

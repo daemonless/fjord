@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -42,11 +43,21 @@ func (s *server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	appData := ""
-	if locs := s.appDataLocations(); len(locs) > 0 {
-		appData = locs[0]
+	if !customEngines {
+		appData = s.configuredDoctorAppData()
 	}
 	// ?tz= is the browser's zone, for the timezone check to offer.
 	report := doctor.Run(ctx, doctor.Config{Engines: engines, FjordRoot: s.fjordRoot, AppData: appData, TimeZone: r.URL.Query().Get("tz")})
+	if !customEngines && !s.linuxContainersEnabled() && !s.anyStackLinuxCompat() {
+		for i := range report.Checks {
+			if report.Checks[i].ID == "linuxulator" && report.Checks[i].Status != doctor.OK {
+				report.Checks[i].Status = doctor.OK
+				report.Checks[i].Detail = "off in Settings -> Extensions; no stack uses Linux containers"
+				report.Checks[i].Installable = false
+				report.Checks[i].Fix = ""
+			}
+		}
+	}
 	complete := ctx.Err() == nil
 	if complete {
 		for _, c := range report.Checks {
@@ -166,6 +177,22 @@ func (f flushWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// configuredDoctorAppData returns the primary App data folder for app-data-zfs
+// doctor checks only once Setup has completed, App data was explicitly set, or
+// data already lives in the default folder. Before first-run Setup reaches the
+// Storage step, probing the unconfigured fallback folder raises premature
+// warnings about a folder Setup is about to replace with /containers.
+func (s *server) configuredDoctorAppData() string {
+	st := loadSettings(s.fjordRoot)
+	if !st.SetupDone && len(st.AppData) == 0 && os.Getenv("FJORD_STORAGE_BASE") == "" && s.defaultAppDataUnused() {
+		return ""
+	}
+	if locs := s.appDataLocations(); len(locs) > 0 {
+		return locs[0]
+	}
+	return ""
 }
 
 // validCheckID restricts doctor check IDs to safe ASCII tokens so untrusted

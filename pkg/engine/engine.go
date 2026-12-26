@@ -874,6 +874,12 @@ type JailStorageUnmounter interface {
 	UnmountJailStorage(ctx context.Context, name string) error
 }
 
+// JailInterfaceNamer is optionally implemented by persistent-jail backends
+// whose guest network interfaces are not numbered eth0, eth1, ...
+type JailInterfaceNamer interface {
+	JailInterfaceNames(jailName string, isLinux bool, networks []string) []string
+}
+
 // RunningImage is the image one service's container was created from.
 type RunningImage struct {
 	Service string

@@ -250,6 +250,32 @@ func TestPersistentShellSurvivesDisconnectReplaysScrollbackAndClosesCleanly(t *t
 		t.Fatalf("listed shells = %+v, want 2", listPayload.Shells)
 	}
 
+	// Rename shell #1 and verify GET /shells returns the custom name, and empty clears it.
+	patchReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/stacks/box/shells/"+meta1.ID, strings.NewReader(`{"name":"  build-logs  "}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchResp, err := http.DefaultClient.Do(patchReq)
+	if err != nil || patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH shell #1 name: status=%v err=%v", patchResp, err)
+	}
+	var renamed persistentShellInfo
+	_ = json.NewDecoder(patchResp.Body).Decode(&renamed)
+	patchResp.Body.Close()
+	if renamed.Name != "build-logs" {
+		t.Fatalf("renamed.Name = %q, want %q", renamed.Name, "build-logs")
+	}
+	clearReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/stacks/box/shells/"+meta1.ID, strings.NewReader(`{"name":"   "}`))
+	clearReq.Header.Set("Content-Type", "application/json")
+	clearResp, err := http.DefaultClient.Do(clearReq)
+	if err != nil || clearResp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH clear shell #1 name: status=%v err=%v", clearResp, err)
+	}
+	var cleared persistentShellInfo
+	_ = json.NewDecoder(clearResp.Body).Decode(&cleared)
+	clearResp.Body.Close()
+	if cleared.Name != "" {
+		t.Fatalf("cleared.Name = %q, want empty", cleared.Name)
+	}
+
 	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/stacks/box/shells/"+meta3.ID, nil)
 	delResp, err := http.DefaultClient.Do(delReq)
 	if err != nil || delResp.StatusCode != http.StatusNoContent {
@@ -274,13 +300,48 @@ func TestPersistentShellSurvivesDisconnectReplaysScrollbackAndClosesCleanly(t *t
 	if !ok || ce2.Code != closeShellExited {
 		t.Fatalf("ws2 close err = %v, want CloseError %d", err, closeShellExited)
 	}
+
+	// 6. Respawning with new=1&name=work preserves the renamed tab label (and
+	// enforces maxShellNameRunes), while omitting new=1 does not overwrite name.
+	longName := strings.Repeat("w", maxShellNameRunes+10)
+	ws4 := dial("container=box&persist=1&new=1&name=" + longName)
+	defer ws4.Close()
+	_, rawMeta4, err := ws4.ReadMessage()
+	if err != nil {
+		t.Fatalf("read meta4: %v", err)
+	}
+	var meta4 struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(rawMeta4, &meta4); err != nil {
+		t.Fatalf("decode meta4: %v", err)
+	}
+	wantTrunc := strings.Repeat("w", maxShellNameRunes)
+	if meta4.Name != wantTrunc {
+		t.Fatalf("meta4.Name = %q (len=%d), want %q (len=%d)", meta4.Name, len(meta4.Name), wantTrunc, len(wantTrunc))
+	}
+	// Existing shell reattach without new=1 keeps its existing name even if ?name= is supplied.
+	ws5 := dial("container=box&persist=1&id=" + meta4.ID + "&name=ignored")
+	defer ws5.Close()
+	_, rawMeta5, err := ws5.ReadMessage()
+	if err != nil {
+		t.Fatalf("read meta5: %v", err)
+	}
+	var meta5 struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(rawMeta5, &meta5); err != nil || meta5.ID != meta4.ID || meta5.Name != wantTrunc {
+		t.Fatalf("reattach meta5 = %+v, want id=%s name=%q", meta5, meta4.ID, wantTrunc)
+	}
 }
 
 func TestIdleDetachedPersistentShellReaperAndStackTeardown(t *testing.T) {
 	t.Cleanup(func() { closeShellsForStack("idlebox") })
 
 	s1 := newPipeExecSession()
-	ps, reattached, err := pShells.acquire("idlebox", "idlebox", "", false, "", func() (engine.ExecSession, error) {
+	ps, reattached, err := pShells.acquire("idlebox", "idlebox", "", false, "", "", func() (engine.ExecSession, error) {
 		return s1, nil
 	})
 	if err != nil || reattached {
@@ -302,7 +363,7 @@ func TestIdleDetachedPersistentShellReaperAndStackTeardown(t *testing.T) {
 
 	// Stack teardown closes active persistent shells immediately.
 	s2 := newPipeExecSession()
-	_, _, err = pShells.acquire("idlebox", "idlebox", "", false, "", func() (engine.ExecSession, error) {
+	_, _, err = pShells.acquire("idlebox", "idlebox", "", false, "", "", func() (engine.ExecSession, error) {
 		return s2, nil
 	})
 	if err != nil {

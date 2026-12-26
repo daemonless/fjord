@@ -55,8 +55,28 @@ func platform(cfg Config) platformInfo {
 		storageDriverCheck(),
 		{
 			ID: "socket", Name: "podman API socket", Engine: "podman",
-			Probe:    socketProbe,
-			Install:  enableService("podman_service", "podman_service_enable"),
+			Probe: socketProbe,
+			Install: func(ctx context.Context, w io.Writer) error {
+				// On a fresh UFS install, `pkg install podman` creates
+				// storage.conf with driver = "zfs" after the initial probe.
+				// Switch to vfs before starting podman_service so Setup
+				// succeeds in one pass.
+				if st, _ := storageDriverStatus(podmanStorageConf, fsTypeOf); st == Fail {
+					root := "/var/db/containers/storage"
+					if b, err := os.ReadFile(podmanStorageConf); err == nil {
+						if r := parseGraphRoot(string(b)); r != "" {
+							root = r
+						}
+					}
+					if err := useVFS(podmanStorageConf, w); err != nil {
+						return err
+					}
+					if err := moveFailedStore(root, fsTypeOf, w); err != nil {
+						return err
+					}
+				}
+				return enableService("podman_service", "podman_service_enable")(ctx, w)
+			},
 			Commands: serviceCommands("podman_service", "podman_service_enable"),
 			Action:   "Start podman's API service",
 			Why:      "fjord talks to podman over its API socket for status, logs and shells. Without it the podman engine is blind, even with podman installed.",
@@ -1439,7 +1459,6 @@ func linuxulatorCheck() Check {
 	return Check{
 		ID:       "linuxulator",
 		Name:     "Linux binary compatibility (Linuxulator)",
-		Engine:   "podman",
 		HostOnly: true,
 		Group:    "extras",
 		Optional: true,

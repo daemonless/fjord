@@ -40,8 +40,7 @@
 <div class="mt-2 p-3 rounded-lg bg-fjord-inset/40 border border-fjord-border">
   <div class="flex items-center justify-between mb-2">
     <div class="text-xs text-fjord-fg-muted">
-      Mount into <span class="font-mono text-fjord-fg-body">{service}</span> — edits the compose,
-      <b>Save</b> to apply.
+      Mount into <span class="font-mono text-fjord-fg-body">{service}</span> (then <b>Save &amp; Apply</b> to make it live).
     </div>
     <button
       on:click={() => dispatch('cancel')}

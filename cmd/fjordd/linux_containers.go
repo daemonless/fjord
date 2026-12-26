@@ -100,6 +100,63 @@ func (s *server) ensureLinuxBasesCatalog() {
 	}
 }
 
+// setForeignLinuxCatalogsDisabled disables foreign Linux-only catalogs (such as
+// bases-linux on FreeBSD) whenever Allow Linux containers is turned off, and
+// re-enables bases-linux when Allow Linux containers is turned back on.
+func (s *server) setForeignLinuxCatalogsDisabled(disabled bool) {
+	if s.cat == nil || s.fjordRoot == "" || s.effectiveOS() == "linux" {
+		return
+	}
+	hostOS := s.effectiveOS()
+	s.catalogCfgMu.Lock()
+	sources := slices.Clone(s.cat.Sources())
+	changed := false
+	var reenabled []catalog.Source
+	for i := range sources {
+		src := &sources[i]
+		isLinuxBases := src.ID == linuxBasesCatalog.ID || strings.TrimRight(src.URL, "/") == linuxBasesCatalog.URL
+		osList := s.cat.SourceOS(src.ID)
+		isForeignLinux := isLinuxBases || (len(osList) > 0 && slices.Contains(osList, "linux") && !slices.Contains(osList, hostOS))
+		if disabled {
+			if isForeignLinux && !src.Disabled {
+				src.Disabled = true
+				changed = true
+			}
+		} else {
+			if isLinuxBases && src.Disabled {
+				src.Disabled = false
+				changed = true
+				reenabled = append(reenabled, *src)
+			}
+		}
+	}
+	if changed {
+		if err := updateSettings(s.fjordRoot, func(saved *savedSettings) {
+			saved.Catalogs = sources
+		}); err != nil {
+			log.Printf("catalog: could not persist linux catalog disabled=%v: %v", disabled, err)
+			s.catalogCfgMu.Unlock()
+			return
+		}
+		s.cat.SetSources(sources)
+	}
+	s.catalogCfgMu.Unlock()
+
+	for _, src := range reenabled {
+		if !s.cat.FetchedAt(src.ID).IsZero() {
+			continue
+		}
+		target := src
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if err := s.cat.RefreshOne(ctx, target.ID); err != nil {
+				log.Printf("catalog %s: fetch after re-enable: %v", target.Name, err)
+			}
+		}()
+	}
+}
+
 type linuxContainersResponse struct {
 	Enabled    bool   `json:"enabled"`
 	Supported  bool   `json:"supported"`
@@ -221,6 +278,22 @@ func (s *server) isStackLinuxCompat(st *stack.Stack) bool {
 	return hasLinuxPlatform(st.Compose, st.EnvMap())
 }
 
+func (s *server) anyStackLinuxCompat() bool {
+	if s.effectiveOS() == "linux" || s.manager == nil {
+		return false
+	}
+	stacks, err := s.manager.List()
+	if err != nil {
+		return false
+	}
+	for _, st := range stacks {
+		if s.isStackLinuxCompat(st) {
+			return true
+		}
+	}
+	return false
+}
+
 // ensureLinuxPlatforms injects `platform: linux/<arch>` onto services whose
 // registry image only provides linux/<arch> (and not the native host platform).
 func (s *server) ensureLinuxPlatforms(ctx context.Context, composeYAML string, env map[string]string, eng string) string {
@@ -310,6 +383,9 @@ func (s *server) handleLinuxContainersSettings(w http.ResponseWriter, r *http.Re
 		s.allowLinux.Store(req.Enabled)
 		if req.Enabled {
 			s.ensureLinuxBasesCatalog()
+			s.setForeignLinuxCatalogsDisabled(false)
+		} else {
+			s.setForeignLinuxCatalogsDisabled(true)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.linuxContainersPayload(r.Context()))

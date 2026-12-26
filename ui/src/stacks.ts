@@ -57,6 +57,8 @@ export type StackState = {
   pending_services?: string[];
   last_failure?: { action: string; at: string; message: string };
   failure_notices?: FailureNotice[];
+  dataset?: string;
+  persistent_jail?: boolean;
 };
 
 export type Stack = {
@@ -366,6 +368,32 @@ export function listSnapshot(target: Stack, stacks: Stack[]): Stack | null {
   return { ...src, compose: src.compose ?? '', env: src.env ?? '', listOnly: true };
 }
 
+// /api/compose/mounts and /api/compose/pass-env transform unsaved compose or
+// director text and return static service views without live container state,
+// DHCP addresses, or persistent-jail rootStorage. Carry runtime fields forward
+// from the open stack so editing a mount never blanks them.
+export function mergeServiceRuntime(prev?: any[], next?: any[]): any[] | undefined {
+  if (!Array.isArray(next)) return prev;
+  if (!Array.isArray(prev) || prev.length === 0) return next;
+  const byName = new Map<string, any>();
+  for (const p of prev) {
+    if (p?.name) byName.set(p.name, p);
+  }
+  return next.map((s) => {
+    const old = s?.name ? byName.get(s.name) : undefined;
+    if (!old) return s;
+    return {
+      ...s,
+      container: s.container ?? old.container,
+      state: s.state ?? old.state,
+      detail: s.detail ?? old.detail,
+      address: s.address ?? old.address,
+      live: s.live ?? old.live,
+      rootStorage: s.rootStorage ?? old.rootStorage,
+    };
+  });
+}
+
 // Refresh live status/state only -- never overwrite the editor's
 // compose/env with the list's empty values. services goes with them:
 // it is what each service is running right now, not something the
@@ -377,13 +405,27 @@ export function mergeStackList(
   if (!selectedStack) return { stacks: freshStacks, selectedStack: null };
   const found = freshStacks.find((s) => s.name === selectedStack.name);
   if (!found) return { stacks: freshStacks, selectedStack };
+  let mergedServices = found.services ?? selectedStack.services;
+  if (Array.isArray(found.services) && Array.isArray(selectedStack.services)) {
+    const prevStorage = new Map<string, any>();
+    for (const prev of selectedStack.services) {
+      if (prev?.name && prev.rootStorage) prevStorage.set(prev.name, prev.rootStorage);
+    }
+    if (prevStorage.size > 0) {
+      mergedServices = found.services.map((svc) =>
+        svc?.rootStorage || !prevStorage.has(svc?.name)
+          ? svc
+          : { ...svc, rootStorage: prevStorage.get(svc.name) },
+      );
+    }
+  }
   return {
     stacks: freshStacks,
     selectedStack: {
       ...selectedStack,
       status: found.status,
       state: found.state,
-      services: found.services ?? selectedStack.services,
+      services: mergedServices,
     },
   };
 }

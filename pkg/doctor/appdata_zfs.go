@@ -24,6 +24,9 @@ func appDataZFSFix(ctx context.Context, loc string, plan dataset.LocationPlan) s
 		pool = "zroot"
 	}
 	if plan.Creatable && plan.Dataset != "" {
+		if plan.KeepExistingDir {
+			return fmt.Sprintf("zfs create -o canmount=off -o mountpoint=%s %s", clean, plan.Dataset)
+		}
 		return fmt.Sprintf("zfs create -o mountpoint=%s %s", clean, plan.Dataset)
 	}
 	topLevel := strings.Count(clean, "/") == 1 && clean != "/"
@@ -74,7 +77,7 @@ func appDataZFSCheck(ctx context.Context, loc string) (Check, bool) {
 	}
 	if plan.Creatable {
 		chk.Action = "Create ZFS dataset"
-		chk.Commands = []string{fmt.Sprintf("zfs create -o mountpoint=%s %s", filepath.Clean(loc), plan.Dataset)}
+		chk.Commands = []string{appDataZFSFix(ctx, loc, plan)}
 		chk.Install = func(ictx context.Context, w io.Writer) error {
 			ds, err := appDataCreateLoc(ictx, loc)
 			if err != nil {

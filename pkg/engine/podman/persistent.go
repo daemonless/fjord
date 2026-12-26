@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/engine/guest"
+	"github.com/daemonless/fjord/pkg/hostnet"
 	"github.com/daemonless/fjord/pkg/stack"
 )
 
@@ -197,6 +199,10 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 			fmt.Fprintf(out, "[error] %v\n", err)
 			return err
 		}
+		if perr := b.checkAttachmentPlugins(ctx, []compose.Attachment{{Network: netName}}); perr != nil {
+			fmt.Fprintf(out, "[error] %v\n", perr)
+			return perr
+		}
 		args = append(args, "--network", netName)
 		if rawIP := strings.TrimSpace(spec.IP); rawIP != "" {
 			addr, _, ipErr := engine.ValidateJailIP(rawIP)
@@ -247,7 +253,7 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 	}
 
 	fmt.Fprintf(out, "$ podman %s\n", strings.Join(args, " "))
-	cmd := exec.CommandContext(ctx, "podman", args...)
+	cmd := localPodmanCmd(ctx, args...)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Run(); err != nil {
@@ -420,6 +426,52 @@ func validateAttachment(a compose.Attachment) (target, ip4, ip6, mac string, err
 	return target, ip4, ip6, mac, nil
 }
 
+func (b *Backend) checkAttachmentPlugins(ctx context.Context, atts []compose.Attachment) error {
+	if runtime.GOOS != "freebsd" || b.networkBackend(ctx) != backendCNI || pluginInstalled() {
+		return nil
+	}
+	for _, a := range atts {
+		target := strings.TrimSpace(a.Network)
+		if target == "" || target == compose.Bridge || target == "podman" {
+			continue
+		}
+		if d, ok := hostnet.Get(target); ok && d.Type == epairPlugin {
+			return fmt.Errorf("network %s needs the cni-epair plugin (/usr/local/libexec/cni/epair); click Install on System -> Checks (LAN networks)", target)
+		}
+	}
+	return nil
+}
+
+func cleanPodmanErr(stderr string, fallback error) error {
+	var best string
+	for _, raw := range strings.Split(stderr, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "Error:") {
+			msg := strings.TrimSpace(strings.TrimPrefix(line, "Error:"))
+			if msg != "" {
+				return fmt.Errorf("%s", msg)
+			}
+		}
+		if strings.Contains(line, "level=warning") {
+			if idx := strings.Index(line, `msg="`); idx >= 0 {
+				msg := strings.TrimSuffix(line[idx+5:], `"`)
+				if best == "" && msg != "" {
+					best = msg
+				}
+			}
+			continue
+		}
+		best = line
+	}
+	if best != "" {
+		return fmt.Errorf("%s", best)
+	}
+	return fallback
+}
+
 // ApplyJailConfig applies compose.yaml network (including multiple interfaces,
 // static IPs, and MACs), published port, restart policy, and storage mount
 // changes to a persistent Podman container without losing its writable
@@ -462,6 +514,9 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 			if _, _, _, _, aerr := validateAttachment(a); aerr != nil {
 				return aerr
 			}
+		}
+		if perr := b.checkAttachmentPlugins(ctx, atts); perr != nil {
+			return perr
 		}
 	}
 
@@ -586,6 +641,8 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 
 	modeNeedsRecreate := mode == compose.Host || mode == compose.None || curMode == "host" || curMode == "none"
 
+	shouldStart := wasRunning || !s.LeftStopped()
+
 	if wasRunning {
 		fmt.Fprintf(out, "$ podman stop -t 10 %s\n", name)
 		stopCmd := exec.CommandContext(ctx, "podman", podmanFastArgs("stop", "-t", "10", name)...)
@@ -613,10 +670,14 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		}
 		cArgs = append(cArgs, "--", target, name)
 		fmt.Fprintf(out, "$ podman %s\n", strings.Join(cArgs, " "))
-		cc := exec.CommandContext(ctx, "podman", cArgs...)
+		var errBuf bytes.Buffer
+		cc := localPodmanCmd(ctx, cArgs...)
 		cc.Stdout = out
-		cc.Stderr = out
-		return cc.Run()
+		cc.Stderr = io.MultiWriter(out, &errBuf)
+		if err := cc.Run(); err != nil {
+			return cleanPodmanErr(errBuf.String(), err)
+		}
+		return nil
 	}
 
 	if !mountsChanged && !portsChanged && !modeNeedsRecreate {
@@ -629,7 +690,7 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		sort.Strings(prevNames)
 		for _, old := range prevNames {
 			fmt.Fprintf(out, "$ podman network disconnect -- %s %s\n", old, name)
-			dc := exec.CommandContext(ctx, "podman", "network", "disconnect", "--", old, name)
+			dc := localPodmanCmd(ctx, "network", "disconnect", "--", old, name)
 			dc.Stdout = out
 			dc.Stderr = out
 			if err := dc.Run(); err != nil {
@@ -644,13 +705,13 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		for _, a := range desiredAtts {
 			if err := connectAtt(a); err != nil {
 				for _, cn := range connected {
-					_ = exec.CommandContext(context.Background(), "podman", "network", "disconnect", "--", cn, name).Run()
+					_ = localPodmanCmd(context.Background(), "network", "disconnect", "--", cn, name).Run()
 				}
 				for _, old := range prevNames {
-					_ = exec.CommandContext(context.Background(), "podman", "network", "connect", "--", old, name).Run()
+					_ = localPodmanCmd(context.Background(), "network", "connect", "--", old, name).Run()
 				}
-				if wasRunning {
-					_ = exec.CommandContext(context.Background(), "podman", podmanFastArgs("start", name)...).Run()
+				if shouldStart {
+					_ = startPodmanContainer(context.Background(), name, io.Discard)
 				}
 				return fmt.Errorf("connect network %s: %w", a.Network, err)
 			}
@@ -658,15 +719,11 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 			connected = append(connected, t)
 		}
 		if restartChanged {
-			_ = exec.CommandContext(ctx, "podman", "update", "--restart", wantRestart, name).Run()
+			_ = localPodmanCmd(ctx, "update", "--restart", wantRestart, name).Run()
 		}
-		if wasRunning {
-			fmt.Fprintf(out, "$ podman start %s\n", name)
-			sc := exec.CommandContext(ctx, "podman", podmanFastArgs("start", name)...)
-			sc.Stdout = out
-			sc.Stderr = out
-			if err := sc.Run(); err != nil {
-				return fmt.Errorf("start container: %w", err)
+		if shouldStart {
+			if err := startPodmanContainer(ctx, name, out); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -681,32 +738,32 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 
 	tmpImg := fmt.Sprintf("localhost/fjord-jail-save-%s:tmp", strings.ToLower(name))
 	fmt.Fprintf(out, "$ podman commit %s %s\n", name, tmpImg)
-	cm := exec.CommandContext(ctx, "podman", "commit", name, tmpImg)
+	cm := localPodmanCmd(ctx, "commit", name, tmpImg)
 	cm.Stdout = out
 	cm.Stderr = out
 	if err := cm.Run(); err != nil {
 		if wasRunning {
-			_ = exec.CommandContext(context.Background(), "podman", podmanFastArgs("start", name)...).Run()
+			_ = startPodmanContainer(context.Background(), name, io.Discard)
 		}
 		return fmt.Errorf("commit container state: %w", err)
 	}
 
 	prevName := name + "-fjord-prev"
-	_ = exec.CommandContext(ctx, "podman", "rm", "-f", prevName).Run()
-	if err := exec.CommandContext(ctx, "podman", "rename", name, prevName).Run(); err != nil {
-		_ = exec.CommandContext(context.Background(), "podman", "rmi", tmpImg).Run()
+	_ = localPodmanCmd(ctx, "rm", "-f", prevName).Run()
+	if err := localPodmanCmd(ctx, "rename", name, prevName).Run(); err != nil {
+		_ = localPodmanCmd(context.Background(), "rmi", tmpImg).Run()
 		if wasRunning {
-			_ = exec.CommandContext(context.Background(), "podman", podmanFastArgs("start", name)...).Run()
+			_ = startPodmanContainer(context.Background(), name, io.Discard)
 		}
 		return fmt.Errorf("stage old container: %w", err)
 	}
 	rollbackPrev := func() {
-		_ = exec.CommandContext(context.Background(), "podman", "rm", "-f", name).Run()
-		_ = exec.CommandContext(context.Background(), "podman", "rename", prevName, name).Run()
+		_ = localPodmanCmd(context.Background(), "rm", "-f", name).Run()
+		_ = localPodmanCmd(context.Background(), "rename", prevName, name).Run()
 		if wasRunning {
-			_ = exec.CommandContext(context.Background(), "podman", podmanFastArgs("start", name)...).Run()
+			_ = startPodmanContainer(context.Background(), name, io.Discard)
 		}
-		_ = exec.CommandContext(context.Background(), "podman", "rmi", tmpImg).Run()
+		_ = localPodmanCmd(context.Background(), "rmi", tmpImg).Run()
 	}
 
 	args := []string{
@@ -780,12 +837,13 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 	args = append(args, oldCmd...)
 
 	fmt.Fprintf(out, "$ podman %s\n", strings.Join(args, " "))
-	cr := exec.CommandContext(ctx, "podman", args...)
+	var crErrBuf bytes.Buffer
+	cr := localPodmanCmd(ctx, args...)
 	cr.Stdout = out
-	cr.Stderr = out
+	cr.Stderr = io.MultiWriter(out, &crErrBuf)
 	if err := cr.Run(); err != nil {
 		rollbackPrev()
-		return fmt.Errorf("recreate container (rolled back cleanly): %w", err)
+		return fmt.Errorf("recreate container (rolled back cleanly): %w", cleanPodmanErr(crErrBuf.String(), err))
 	}
 	if mode != compose.Host && mode != compose.None && len(atts) > 1 {
 		for _, extra := range atts[1:] {
@@ -797,17 +855,130 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 	}
 	// New container is ready; drop the staged previous container and untag tmpImg
 	// (the new container holds the committed image layer by ID).
-	_ = exec.CommandContext(context.Background(), "podman", "rm", "-f", prevName).Run()
-	_ = exec.CommandContext(context.Background(), "podman", "untag", tmpImg).Run()
+	_ = localPodmanCmd(context.Background(), "rm", "-f", prevName).Run()
+	_ = localPodmanCmd(context.Background(), "untag", tmpImg).Run()
 
-	if wasRunning {
-		fmt.Fprintf(out, "$ podman start %s\n", name)
-		sc := exec.CommandContext(ctx, "podman", podmanFastArgs("start", name)...)
-		sc.Stdout = out
-		sc.Stderr = out
-		if err := sc.Run(); err != nil {
-			return fmt.Errorf("start container: %w", err)
+	if shouldStart {
+		if err := startPodmanContainer(ctx, name, out); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+const podmanLocalPATH = "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+
+func withPodmanPath(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	pathVal := ""
+	for _, e := range env {
+		if strings.HasPrefix(e, "PATH=") {
+			pathVal = strings.TrimPrefix(e, "PATH=")
+			continue
+		}
+		out = append(out, e)
+	}
+	var parts []string
+	seen := map[string]bool{}
+	for _, p := range strings.Split(pathVal, string(os.PathListSeparator)) {
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		parts = append(parts, p)
+	}
+	for _, req := range strings.Split(podmanLocalPATH, ":") {
+		if !seen[req] {
+			seen[req] = true
+			parts = append(parts, req)
+		}
+	}
+	return append(out, "PATH="+strings.Join(parts, string(os.PathListSeparator)))
+}
+
+func localPodmanCmd(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "podman", args...)
+	cmd.Env = withPodmanPath(os.Environ())
+	return cmd
+}
+
+func shouldFallbackToLocalStart(errOutput string) bool {
+	return strings.Contains(errOutput, "network not found") ||
+		strings.Contains(errOutput, "unable to locate dnsmasq") ||
+		strings.Contains(errOutput, "dnsname")
+}
+
+var cniNetConfDir = "/usr/local/etc/cni/net.d"
+
+func cniNetUsesDnsname(confDir, netName string) bool {
+	if confDir == "" || netName == "" || !validPodmanNetRe.MatchString(netName) {
+		return false
+	}
+	for _, ext := range []string{".conflist", ".conf"} {
+		data, err := os.ReadFile(filepath.Join(confDir, netName+ext))
+		if err == nil && strings.Contains(string(data), `"dnsname"`) {
+			return true
+		}
+	}
+	return false
+}
+
+func containerUsesCNIDnsname(ctx context.Context, name string) bool {
+	if runtime.GOOS != "freebsd" || cniNetConfDir == "" {
+		return false
+	}
+	entries, err := os.ReadDir(cniNetConfDir)
+	if err != nil || len(entries) == 0 {
+		return false
+	}
+	out, err := exec.CommandContext(ctx, "podman", podmanFastArgs("inspect", "--format", "{{range $k,$v := .NetworkSettings.Networks}}{{$k}}\n{{end}}", name)...).Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if cniNetUsesDnsname(cniNetConfDir, strings.TrimSpace(line)) {
+			return true
+		}
+	}
+	return false
+}
+
+func runPodmanWithLocalFallback(ctx context.Context, out io.Writer, args ...string) error {
+	useLocalOnly := len(args) >= 2 && (args[0] == "start" || args[0] == "restart") && containerUsesCNIDnsname(ctx, args[len(args)-1])
+	if useLocalOnly {
+		var errBuf bytes.Buffer
+		local := localPodmanCmd(ctx, args...)
+		local.Stdout = out
+		local.Stderr = io.MultiWriter(out, &errBuf)
+		if err := local.Run(); err != nil {
+			return cleanPodmanErr(errBuf.String(), err)
+		}
+		return nil
+	}
+	fast := podmanFastArgs(args...)
+	var errBuf bytes.Buffer
+	cmd := exec.CommandContext(ctx, "podman", fast...)
+	cmd.Env = withPodmanPath(os.Environ())
+	cmd.Stdout = out
+	cmd.Stderr = io.MultiWriter(out, &errBuf)
+	err := cmd.Run()
+	if err != nil && len(fast) > len(args) && shouldFallbackToLocalStart(errBuf.String()) {
+		errBuf.Reset()
+		local := localPodmanCmd(ctx, args...)
+		local.Stdout = out
+		local.Stderr = io.MultiWriter(out, &errBuf)
+		err = local.Run()
+	}
+	if err != nil {
+		return cleanPodmanErr(errBuf.String(), err)
+	}
+	return nil
+}
+
+func startPodmanContainer(ctx context.Context, name string, out io.Writer) error {
+	fmt.Fprintf(out, "$ podman start %s\n", name)
+	if err := runPodmanWithLocalFallback(ctx, out, "start", name); err != nil {
+		return fmt.Errorf("start container: %w", err)
 	}
 	return nil
 }
@@ -817,10 +988,7 @@ func streamPodmanCmd(ctx context.Context, args ...string) io.ReadCloser {
 	go func() {
 		defer pw.Close()
 		fmt.Fprintf(pw, "$ podman %s\n", strings.Join(args, " "))
-		cmd := exec.CommandContext(ctx, "podman", podmanFastArgs(args...)...)
-		cmd.Stdout = pw
-		cmd.Stderr = pw
-		if err := cmd.Run(); err != nil {
+		if err := runPodmanWithLocalFallback(ctx, pw, args...); err != nil {
 			fmt.Fprintf(pw, "[error] podman %s failed: %v\n", args[0], err)
 		}
 	}()
@@ -859,8 +1027,40 @@ func (b *Backend) JailStorage(ctx context.Context, name string) (*engine.JailSto
 		if err != nil {
 			return nil, err
 		}
-		return resolvePodmanGraphStorage(ctx, gd, engine.ZFSUsage), nil
+		st := resolvePodmanGraphStorage(ctx, gd, engine.ZFSUsage)
+		if st != nil && st.Driver == "vfs" && st.Path == "" {
+			populateVFSStorage(ctx, name, st)
+		}
+		return st, nil
 	})
+}
+
+// populateVFSStorage fills Path, WritableBytes, and TotalBytes for Podman's
+// vfs driver, which leaves GraphDriver.Data null in inspect JSON on FreeBSD.
+func populateVFSStorage(ctx context.Context, name string, st *engine.JailStorage) {
+	// `podman mount` is local-only and refuses --remote, so bypass podmanFastArgs.
+	if out, err := exec.CommandContext(ctx, "podman", "mount", name).Output(); err == nil {
+		st.Path = strings.TrimSpace(string(out))
+	}
+	if out, err := exec.CommandContext(ctx, "podman", podmanFastArgs("inspect", "--size", "--format", "{{.SizeRw}} {{.SizeRootFs}}", name)...).Output(); err == nil {
+		fields := strings.Fields(string(out))
+		if len(fields) == 2 {
+			var rw, rootfs int64
+			if _, err := fmt.Sscanf(fields[0], "%d", &rw); err == nil && rw >= 0 {
+				st.WritableBytes = rw
+			}
+			if _, err := fmt.Sscanf(fields[1], "%d", &rootfs); err == nil && rootfs >= 0 {
+				st.TotalBytes = rootfs
+			}
+			return
+		}
+	}
+	if st.Path != "" {
+		n, more := engine.BoundedDirSize(st.Path, jailStorageSizeBudget, "")
+		st.WritableBytes = n
+		st.WritableMore = more
+		st.TotalBytes = n
+	}
 }
 
 func (b *Backend) inspectGraphDriver(ctx context.Context, name string) (podmanGraphDriver, error) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -366,6 +367,17 @@ func (f *fakeJailStorageBackend) JailStorage(_ context.Context, name string) (*e
 	f.gotName = name
 	return f.storage, nil
 }
+func (f *fakeJailStorageBackend) JailInterfaceNames(jailName string, _ bool, networks []string) []string {
+	out := make([]string, len(networks))
+	for i := range networks {
+		if i == 0 {
+			out[i] = "eb_" + jailName
+		} else {
+			out[i] = fmt.Sprintf("eb_%s%d", jailName, i)
+		}
+	}
+	return out
+}
 
 func TestAttachJailStoragePersistentOnly(t *testing.T) {
 	be := &fakeJailStorageBackend{
@@ -394,5 +406,27 @@ func TestAttachJailStoragePersistentOnly(t *testing.T) {
 	}
 	if jailViews[0].RootStorage == nil || jailViews[0].RootStorage.Driver != "overlay" || jailViews[0].RootStorage.WritableBytes != 150009791 {
 		t.Fatalf("unexpected RootStorage: %+v", jailViews[0].RootStorage)
+	}
+
+	ajJail := &stack.Stack{
+		Name: "devbox",
+		Compose: `services:
+  devbox:
+    image: ghcr.io/org/base-core:15
+    networks:
+      - neta
+      - netb
+networks:
+  neta:
+    external: true
+  netb:
+    external: true
+`,
+		State: &stack.State{PersistentJail: true},
+	}
+	ajViews := stackServices(ajJail, engine.StackStatus{})
+	applyJailInterfaces(be, ajJail, false, nil, ajViews)
+	if len(ajViews) != 1 || len(ajViews[0].Networks) != 2 || ajViews[0].Networks[0].Iface != "eb_devbox" || ajViews[0].Networks[1].Iface != "eb_devbox1" {
+		t.Fatalf("expected custom jail interfaces eb_devbox/eb_devbox1, got %+v", ajViews)
 	}
 }

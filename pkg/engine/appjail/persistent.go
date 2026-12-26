@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -29,6 +30,7 @@ import (
 var (
 	_ engine.PersistentJailer     = (*Backend)(nil)
 	_ engine.JailStorageUnmounter = (*Backend)(nil)
+	_ engine.JailInterfaceNamer   = (*Backend)(nil)
 
 	validAppJailNetRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 )
@@ -374,7 +376,7 @@ func buildJailTemplateBody(opts jailTemplateOpts) string {
 	if opts.prestart != "" {
 		op := ":"
 		if opts.isOCI && opts.isLinux && opts.vnetBridge != "" {
-			op = "+="
+			op = "+:"
 		}
 		fmt.Fprintf(&body, "exec.prestart%s %q\n", op, opts.prestart)
 	}
@@ -531,29 +533,37 @@ func acquireBridgeLease(ctx context.Context, bridge, mac, hostname string, out i
 }
 
 // writeEpairDHCPHelper installs a host-side prestart/poststart script under
-// <fjordRoot>/appjail-net/<jail>.sh so OCI and Linuxulator jails without
-// /etc/rc or /sbin/dhclient renew their LAN DHCP lease and configure sb_<iface>
-// safely without shell-sourcing untrusted DHCP strings.
-func writeEpairDHCPHelper(jailName, bridge, iface, mac string, initial bridgeLease) (string, error) {
+// <fjordRoot>/appjail-net/<jail>[-<iface>].sh so OCI and Linuxulator jails
+// without /etc/rc or /sbin/dhclient renew their LAN DHCP lease and configure
+// sb_<iface> safely without shell-sourcing untrusted DHCP strings.
+func writeEpairDHCPHelper(jailName, bridge, iface, mac string, initial bridgeLease, setDefaultGW bool) (string, error) {
 	helperDir := appjailNetHelperDir()
 	if err := os.MkdirAll(helperDir, 0o755); err != nil {
 		return "", err
 	}
-	leaseFile := filepath.Join(helperDir, jailName+".lease")
-	scriptFile := filepath.Join(helperDir, jailName+".sh")
+	helperKey := jailName
+	if iface != "" && iface != shortIface(jailName) {
+		helperKey = jailName + "-" + iface
+	}
+	leaseFile := filepath.Join(helperDir, helperKey+".lease")
+	scriptFile := filepath.Join(helperDir, helperKey+".sh")
 	leaseBody := fmt.Sprintf("IP=%s\nMASK=%s\nGW=%s\nDNS=%s\nTS=%d\n",
 		initial.IP, initial.Mask, initial.Gateway, initial.DNS, time.Now().Unix())
 	if err := os.WriteFile(leaseFile, []byte(leaseBody), 0o600); err != nil {
 		return "", err
 	}
-	helper := buildEpairDHCPHelperScript(jailName, bridge, "sb_"+iface, mac, leaseFile)
+	helper := buildEpairDHCPHelperScript(jailName, bridge, "sb_"+iface, mac, leaseFile, setDefaultGW)
 	if err := os.WriteFile(scriptFile, []byte(helper), 0o755); err != nil {
 		return "", err
 	}
 	return scriptFile, nil
 }
 
-func buildEpairDHCPHelperScript(jailName, bridge, sbIface, mac, leaseFile string) string {
+func buildEpairDHCPHelperScript(jailName, bridge, sbIface, mac, leaseFile string, setDefaultGW bool) string {
+	setGW := "0"
+	if setDefaultGW {
+		setGW = "1"
+	}
 	return fmt.Sprintf(`#!/bin/sh
 set -e
 JAIL=%q
@@ -561,6 +571,7 @@ BRIDGE=%q
 SB=%q
 MAC=%q
 LEASE=%q
+SET_GW=%q
 
 read_lease() {
   IP=""
@@ -640,19 +651,27 @@ poststart)
   [ -n "$IP" ] || exit 0
   /sbin/ifconfig -j "$JAIL" lo0 inet 127.0.0.1/8 up
   /sbin/ifconfig -j "$JAIL" "$SB" ether "$MAC" >/dev/null 2>&1 || true
-  /sbin/ifconfig -j "$JAIL" "$SB" inet "$IP" netmask "${MASK:-255.255.255.0}" up
-  if [ -n "$GW" ]; then
+  /sbin/ifconfig -j "$JAIL" "$SB" inet "$IP" netmask "${MASK:-255.255.255.0}" up 2>/dev/null || \
+    /sbin/ifconfig -j "$JAIL" "$SB" inet "$IP" netmask 255.255.255.255 up
+  if [ "$SET_GW" = "1" ] && [ -n "$GW" ]; then
     /sbin/route -j "$JAIL" change default "$GW" >/dev/null 2>&1 || /sbin/route -j "$JAIL" add default "$GW" >/dev/null 2>&1 || true
   fi
   ;;
 esac
-`, jailName, bridge, sbIface, mac, leaseFile)
+`, jailName, bridge, sbIface, mac, leaseFile, setGW)
 }
 
 func removeEpairDHCPHelper(jailName string) {
 	helperDir := appjailNetHelperDir()
 	_ = os.Remove(filepath.Join(helperDir, jailName+".sh"))
 	_ = os.Remove(filepath.Join(helperDir, jailName+".lease"))
+	if matches, err := filepath.Glob(filepath.Join(helperDir, jailName+"-*.*")); err == nil {
+		for _, m := range matches {
+			if strings.HasSuffix(m, ".sh") || strings.HasSuffix(m, ".lease") {
+				_ = os.Remove(m)
+			}
+		}
+	}
 }
 
 func ensureDefaultVirtualnet(ctx context.Context) string {
@@ -718,8 +737,8 @@ func buildStaticEpairPoststart(jailName, iface, mac, cidr, gateway string) (stri
 		gwCmd = fmt.Sprintf("; /sbin/route -j %s change default %s >/dev/null 2>&1 || /sbin/route -j %s add default %s >/dev/null 2>&1 || true",
 			jailName, g4, jailName, g4)
 	}
-	return fmt.Sprintf("/sbin/ifconfig -j %s lo0 inet 127.0.0.1/8 up; /sbin/ifconfig -j %s sb_%s ether %s >/dev/null 2>&1 || true; /sbin/ifconfig -j %s sb_%s inet %s up%s",
-		jailName, jailName, iface, mac, jailName, iface, ipArg, gwCmd), nil
+	return fmt.Sprintf("/sbin/ifconfig -j %s lo0 inet 127.0.0.1/8 up; /sbin/ifconfig -j %s sb_%s ether %s >/dev/null 2>&1 || true; (/sbin/ifconfig -j %s sb_%s inet %s up 2>/dev/null || /sbin/ifconfig -j %s sb_%s inet %s/32 up)%s",
+		jailName, jailName, iface, mac, jailName, iface, ipArg, jailName, iface, addr.String(), gwCmd), nil
 }
 
 // CreateJail creates and starts a persistent FreeBSD release or OCI jail via `appjail quick`.
@@ -780,10 +799,11 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		}
 	case netName == "" || netName == "bridge":
 		vnet := ensureDefaultVirtualnet(ctx)
+		iface := shortIface(spec.Name)
 		if vnet != "" {
-			netArgs = append(netArgs, fmt.Sprintf("virtualnet=%s:<random> default", vnet), "nat")
+			netArgs = append(netArgs, fmt.Sprintf("virtualnet=%s:%s default", vnet, iface), "nat")
 		} else {
-			netArgs = append(netArgs, "virtualnet=:<random> default", "nat")
+			netArgs = append(netArgs, fmt.Sprintf("virtualnet=:%s default", iface), "nat")
 		}
 		if spec.WebPort > 0 {
 			netArgs = append(netArgs, fmt.Sprintf("expose=%d:%d", spec.WebPort, spec.WebPort))
@@ -823,7 +843,7 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 					return err
 				}
 				epairDNS = lease.DNS
-				helperPath, err := writeEpairDHCPHelper(spec.Name, hn.Bridge, iface, mac, lease)
+				helperPath, err := writeEpairDHCPHelper(spec.Name, hn.Bridge, iface, mac, lease, true)
 				if err != nil {
 					fmt.Fprintf(out, "[error] write DHCP helper: %v\n", err)
 					return err
@@ -849,10 +869,11 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 					netArgs = append(netArgs, "alias", fmt.Sprintf("virtualnet=%s:%s default", netName, netName), "nat")
 				}
 			} else {
+				iface := shortIface(spec.Name)
 				if cleanIP != "" {
-					netArgs = append(netArgs, fmt.Sprintf("virtualnet=%s:<random> default address:%s", netName, cleanIP), "nat")
+					netArgs = append(netArgs, fmt.Sprintf("virtualnet=%s:%s default address:%s", netName, iface, cleanIP), "nat")
 				} else {
-					netArgs = append(netArgs, fmt.Sprintf("virtualnet=%s:<random> default", netName), "nat")
+					netArgs = append(netArgs, fmt.Sprintf("virtualnet=%s:%s default", netName, iface), "nat")
 				}
 			}
 		}
@@ -865,11 +886,17 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		if strings.TrimSpace(m) == "" {
 			continue
 		}
-		src, dst, ro, merr := engine.ValidateJailMount(m, forbidRoot)
+		src, dst, ro, selinux, merr := engine.ValidateJailMountWithOptions(m, forbidRoot)
 		if merr != nil {
 			removeEpairDHCPHelper(spec.Name)
 			fmt.Fprintf(out, "[error] %v\n", merr)
 			return merr
+		}
+		if selinux != "" {
+			err := fmt.Errorf("%w: SELinux mount option %q is not supported on FreeBSD AppJail", engine.ErrInvalidInput, selinux)
+			removeEpairDHCPHelper(spec.Name)
+			fmt.Fprintf(out, "[error] %v\n", err)
+			return err
 		}
 		if seenDst[dst] {
 			err := fmt.Errorf("%w: duplicate mount destination %q", engine.ErrInvalidInput, dst)
@@ -1093,6 +1120,10 @@ func stripAppJailTemplateNetworking(raw string) []string {
 // ApplyJailConfig applies compose.yaml network and fstab storage mount changes
 // to a persistent AppJail jail in place without touching its rootfs.
 func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Writer) error {
+	return b.applyJailConfig(ctx, s, out, false)
+}
+
+func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Writer, forceStart bool) error {
 	defer engine.InvalidateJailStorage(s.Name)
 
 	name := s.Name
@@ -1154,6 +1185,12 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 			addr, _, ierr := engine.ValidateJailIP(rawIP)
 			if ierr != nil || !addr.Is4() {
 				return fmt.Errorf("%w: invalid IPv4 address %q", engine.ErrInvalidInput, rawIP)
+			}
+		}
+		if rawMAC := strings.TrimSpace(a.MAC); rawMAC != "" {
+			hw, merr := net.ParseMAC(rawMAC)
+			if merr != nil || len(hw) != 6 || hw[0]&1 != 0 {
+				return fmt.Errorf("%w: invalid unicast MAC address %q", engine.ErrInvalidInput, rawMAC)
 			}
 		}
 	}
@@ -1223,11 +1260,24 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		desiredAtts = []compose.Attachment{{Network: compose.Bridge}}
 	}
 
+	anyEpair := false
+	for _, a := range desiredAtts {
+		target := strings.TrimSpace(a.Network)
+		if target != "" && target != compose.Bridge {
+			if _, ok := epairNetFor(target); ok {
+				anyEpair = true
+				break
+			}
+		}
+	}
+	usesVnet := !isLinux || anyEpair
+
 	var netLines []string
-	usesVnet := false
 	hasPre := false
 	hasPost := false
 	hasStop := false
+	hasVnetIface := false
+	hasIP4Addr := false
 	for _, l := range baseLines {
 		t := strings.TrimSpace(l)
 		if strings.HasPrefix(t, "exec.prestart") {
@@ -1239,14 +1289,23 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		if strings.HasPrefix(t, "exec.poststop") {
 			hasStop = true
 		}
+		if strings.HasPrefix(t, "vnet.interface") {
+			hasVnetIface = true
+		}
+		if strings.HasPrefix(t, "ip4.addr") {
+			hasIP4Addr = true
+		}
 	}
-	addHook := func(key, cmdStr string, seen *bool) {
+	addLine := func(key, val string, seen *bool) {
 		op := ":"
 		if *seen {
-			op = "+="
+			op = "+:"
 		}
 		*seen = true
-		netLines = append(netLines, fmt.Sprintf("%s%s %q", key, op, cmdStr))
+		netLines = append(netLines, fmt.Sprintf("%s%s %s", key, op, val))
+	}
+	addHook := func(key, cmdStr string, seen *bool) {
+		addLine(key, fmt.Sprintf("%q", cmdStr), seen)
 	}
 
 	for idx, a := range desiredAtts {
@@ -1257,17 +1316,18 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 				return fmt.Errorf("no default AppJail virtual network available")
 			}
 		}
+		iface := shortIndexedIface(name, idx)
 		if hn, isEpair := epairNetFor(target); isEpair {
-			usesVnet = true
-			iface := shortIface(name)
-			if idx > 0 {
-				iface = shortIface(fmt.Sprintf("%s%d", name, idx))
-			}
 			mac := jailEpairMAC(hn.Bridge, name)
 			if idx > 0 {
 				mac = jailEpairMAC(hn.Bridge, fmt.Sprintf("%s-%d", name, idx))
 			}
-			netLines = append(netLines, fmt.Sprintf("vnet.interface: \"sb_%s\"", iface))
+			if rawMAC := strings.TrimSpace(a.MAC); rawMAC != "" {
+				if hw, merr := net.ParseMAC(rawMAC); merr == nil && len(hw) == 6 {
+					mac = strings.ToLower(hw.String())
+				}
+			}
+			addHook("vnet.interface", "sb_"+iface, &hasVnetIface)
 			addHook("exec.prestart", fmt.Sprintf("appjail network attach -b %s epair:%s", hn.Bridge, iface), &hasPre)
 			addHook("exec.poststop", fmt.Sprintf("appjail network detach -b %s -id epair:%s", hn.Bridge, iface), &hasStop)
 
@@ -1294,7 +1354,7 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 				if lerr != nil {
 					return lerr
 				}
-				helperPath, herr := writeEpairDHCPHelper(name, hn.Bridge, iface, mac, lease)
+				helperPath, herr := writeEpairDHCPHelper(name, hn.Bridge, iface, mac, lease, idx == 0)
 				if herr != nil {
 					return herr
 				}
@@ -1315,21 +1375,16 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 			return fmt.Errorf("reserve address on %s: %s", target, strings.TrimSpace(string(resOut)))
 		}
 		reservedIP := strings.TrimSpace(string(resOut))
-		if isLinux {
+		if !usesVnet {
 			cidrOut, cerr := exec.CommandContext(ctx, "appjail", "network", "get", "-I", "--", target, "cidr").Output()
 			cidr := strings.TrimSpace(string(cidrOut))
 			if cerr != nil || cidr == "" {
 				cidr = "24"
 			}
 			addHook("exec.prestart", fmt.Sprintf("/sbin/ifconfig %s >/dev/null 2>&1 || (appjail network plug -e fjordinit -n %s && appjail network unplug %s fjordinit)", target, target, target), &hasPre)
-			netLines = append(netLines, fmt.Sprintf("ip4.addr: %s|%s/%s", target, reservedIP, cidr))
+			addLine("ip4.addr", fmt.Sprintf("%s|%s/%s", target, reservedIP, cidr), &hasIP4Addr)
 		} else {
-			usesVnet = true
-			iface := shortIface(name)
-			if idx > 0 {
-				iface = shortIface(fmt.Sprintf("%s%d", name, idx))
-			}
-			netLines = append(netLines, fmt.Sprintf("vnet.interface: \"eb_%s\"", iface))
+			addHook("vnet.interface", "eb_"+iface, &hasVnetIface)
 			addHook("exec.prestart", fmt.Sprintf("appjail network plug -e %s -n %s", iface, target), &hasPre)
 			defFlag := ""
 			if idx == 0 {
@@ -1351,7 +1406,7 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		return fmt.Errorf("update %s: %w", tplPath, err)
 	}
 
-	if wasRunning {
+	if forceStart || wasRunning || !s.LeftStopped() {
 		fmt.Fprintf(out, "$ appjail start %s\n", name)
 		st := exec.CommandContext(ctx, "appjail", "start", name)
 		st.Stdout = out
@@ -1363,8 +1418,57 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 	return nil
 }
 
-func persistentStart(ctx context.Context, name string) io.ReadCloser {
+func needsAppJailTemplateRepair(raw string) bool {
+	vnetIfaces := 0
+	ip4Addrs := 0
+	for _, line := range strings.Split(raw, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if idx := strings.IndexAny(t, ":+="); idx > 0 {
+			key := strings.TrimSpace(t[:idx])
+			rest := t[idx:]
+			if strings.HasPrefix(rest, "+=") {
+				return true
+			}
+			if strings.HasPrefix(rest, ":") {
+				switch key {
+				case "vnet.interface":
+					vnetIfaces++
+					if vnetIfaces > 1 {
+						return true
+					}
+				case "ip4.addr":
+					ip4Addrs++
+					if ip4Addrs > 1 {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (b *Backend) persistentStart(ctx context.Context, s *stack.Stack) io.ReadCloser {
+	name := s.Name
 	engine.InvalidateJailStorage(name)
+	if pathOut, err := exec.CommandContext(ctx, "appjail", "jail", "get", "-I", "--", name, "path").Output(); err == nil {
+		if jailRoot := strings.TrimSpace(string(pathOut)); jailRoot != "" {
+			tplPath := filepath.Join(filepath.Dir(filepath.Clean(jailRoot)), "conf", "template.conf")
+			if raw, rerr := os.ReadFile(tplPath); rerr == nil && needsAppJailTemplateRepair(string(raw)) {
+				pr, pw := io.Pipe()
+				go func() {
+					defer pw.Close()
+					if err := b.applyJailConfig(ctx, s, pw, true); err != nil {
+						fmt.Fprintf(pw, "[error] %v\n", err)
+					}
+				}()
+				return pr
+			}
+		}
+	}
 	return streamAppJailCmd(ctx, "start", name)
 }
 
@@ -1409,25 +1513,89 @@ func streamAppJailCmd(ctx context.Context, args ...string) io.ReadCloser {
 	return pr
 }
 
-func persistentStatus(ctx context.Context, name string) engine.StackStatus {
+func persistentStatus(ctx context.Context, s *stack.Stack) engine.StackStatus {
+	name := s.Name
 	jid, up := jailRunning(ctx, name, nil, false)
 	state := "stopped"
 	if up {
 		state = "running"
 	}
 	addr := ""
+	var addrs map[string]string
 	if up {
 		if out, err := exec.CommandContext(ctx, "appjail", "jail", "get", "-I", "--", name, "network_ip4").Output(); err == nil {
 			addr = strings.TrimSpace(string(out))
 			if idx := strings.IndexByte(addr, ','); idx >= 0 {
 				addr = strings.TrimSpace(addr[:idx])
 			}
+			if addr == "-" {
+				addr = ""
+			}
 		}
-		if addr == "" || addr == "-" {
-			if out, err := exec.CommandContext(ctx, "/sbin/ifconfig", "-j", name).Output(); err == nil {
-				addr = firstJailIPv4(string(out))
-			} else if out, err := exec.CommandContext(ctx, "jexec", name, "ifconfig").Output(); err == nil {
-				addr = firstJailIPv4(string(out))
+		var byIface map[string]string
+		var allIPs []string
+		if out, err := exec.CommandContext(ctx, "/sbin/ifconfig", "-j", name).Output(); err == nil {
+			first, m, list := parseIfconfigIPv4ByIface(string(out))
+			if addr == "" {
+				addr = first
+			}
+			byIface, allIPs = m, list
+		} else if out, err := exec.CommandContext(ctx, "jexec", name, "ifconfig").Output(); err == nil {
+			first, m, list := parseIfconfigIPv4ByIface(string(out))
+			if addr == "" {
+				addr = first
+			}
+			byIface, allIPs = m, list
+		}
+		atts := compose.AttachedNetworks(s.Compose)
+		if len(atts) > 0 {
+			isLinux := false
+			for _, svc := range compose.ParseServices(s.Compose, s.EnvMap()) {
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(svc.Platform)), "linux") {
+					isLinux = true
+					break
+				}
+			}
+			named := PersistentAttachmentIfaces(name, isLinux, atts)
+			addrs = map[string]string{}
+			var nets []string
+			subnets := map[string]string{}
+			for _, a := range named {
+				if a.Network == "" {
+					continue
+				}
+				nets = append(nets, a.Network)
+				if ip := byIface[a.Iface]; ip != "" && addrs[a.Network] == "" {
+					addrs[a.Network] = ip
+				}
+			}
+			if len(addrs) < len(nets) {
+				if len(allIPs) == 0 {
+					allIPs = hostnet.JailAddresses(ctx, name)
+				}
+				for _, n := range nets {
+					if _, asked := subnets[n]; asked {
+						continue
+					}
+					if sub := hostnet.DefinedSubnet(n); sub != "" {
+						subnets[n] = sub
+					} else {
+						v, _ := Virtualnet(ctx, n)
+						subnets[n] = v.Subnet
+					}
+				}
+				hostnet.MatchAddresses(allIPs, nets, addrs, func(n string) string { return subnets[n] })
+			}
+			if addr == "" {
+				for _, n := range nets {
+					if ip := addrs[n]; ip != "" {
+						addr = ip
+						break
+					}
+				}
+			}
+			if len(addrs) == 0 {
+				addrs = nil
 			}
 		}
 	}
@@ -1435,11 +1603,12 @@ func persistentStatus(ctx context.Context, name string) engine.StackStatus {
 		State: state,
 		Containers: []engine.ContainerStatus{
 			{
-				Name:    name,
-				ID:      jid,
-				Service: name,
-				State:   state,
-				Address: addr,
+				Name:      name,
+				ID:        jid,
+				Service:   name,
+				State:     state,
+				Address:   addr,
+				Addresses: addrs,
 			},
 		},
 	}
@@ -1450,13 +1619,96 @@ func parsePackageLines(raw string) []engine.JailPackage { return guest.ParsePack
 func parseServiceLines(raw string) []engine.JailService { return guest.ParseServices(raw) }
 
 func firstJailIPv4(ifconfigOut string) string {
+	first, _, _ := parseIfconfigIPv4ByIface(ifconfigOut)
+	return first
+}
+
+func parseIfconfigIPv4ByIface(ifconfigOut string) (first string, byIface map[string]string, all []string) {
+	byIface = map[string]string{}
+	curIface := ""
 	for _, line := range strings.Split(ifconfigOut, "\n") {
+		if line == "" {
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			f := strings.Fields(line)
+			if len(f) > 0 && strings.HasSuffix(f[0], ":") {
+				curIface = strings.TrimSuffix(f[0], ":")
+			}
+			continue
+		}
 		f := strings.Fields(line)
 		if len(f) >= 2 && f[0] == "inet" && f[1] != "127.0.0.1" && f[1] != "0.0.0.0" {
-			return f[1]
+			ip := net.ParseIP(f[1])
+			if ip == nil || ip.IsLoopback() || ip.To4() == nil {
+				continue
+			}
+			ipStr := ip.To4().String()
+			if first == "" {
+				first = ipStr
+			}
+			all = append(all, ipStr)
+			if curIface != "" && byIface[curIface] == "" {
+				byIface[curIface] = ipStr
+			}
 		}
 	}
-	return ""
+	return first, byIface, all
+}
+
+// JailInterfaceNames reports the jail-side interface name AppJail assigns to
+// each network attachment in order.
+func (b *Backend) JailInterfaceNames(jailName string, isLinux bool, networks []string) []string {
+	atts := make([]compose.Attachment, len(networks))
+	for i, n := range networks {
+		atts[i] = compose.Attachment{Network: n}
+	}
+	named := PersistentAttachmentIfaces(jailName, isLinux, atts)
+	out := make([]string, len(named))
+	for i, a := range named {
+		out[i] = a.Iface
+	}
+	return out
+}
+
+// PersistentAttachmentIfaces populates Attachment.Iface with the real jail-side
+// interface names AppJail assigns to a persistent jail (sb_<iface> on LAN epair
+// bridges, eb_<iface> on VNET virtualnets, or the virtualnet bridge name for
+// non-VNET Linuxulator jails).
+func PersistentAttachmentIfaces(jailName string, isLinux bool, atts []compose.Attachment) []compose.Attachment {
+	return persistentAttachmentIfacesWith(jailName, isLinux, atts, func(netName string) bool {
+		_, ok := epairNetFor(netName)
+		return ok
+	})
+}
+
+func persistentAttachmentIfacesWith(jailName string, isLinux bool, atts []compose.Attachment, isEpair func(string) bool) []compose.Attachment {
+	out := make([]compose.Attachment, len(atts))
+	anyEpair := false
+	for _, a := range atts {
+		target := strings.TrimSpace(a.Network)
+		if target != "" && target != compose.Bridge && isEpair(target) {
+			anyEpair = true
+			break
+		}
+	}
+	usesVnet := !isLinux || anyEpair
+	for idx, a := range atts {
+		target := strings.TrimSpace(a.Network)
+		iface := shortIndexedIface(jailName, idx)
+		switch {
+		case target != "" && target != compose.Bridge && isEpair(target):
+			a.Iface = "sb_" + iface
+		case usesVnet:
+			a.Iface = "eb_" + iface
+		case target != "" && target != compose.Bridge:
+			a.Iface = target
+		default:
+			a.Iface = "lo0"
+		}
+		out[idx] = a
+	}
+	return out
 }
 
 func defaultVirtualnet(ctx context.Context) string {
@@ -1493,10 +1745,29 @@ func shortIface(name string) string {
 	if s == "" {
 		s = "jail"
 	}
+	if s[0] >= '0' && s[0] <= '9' {
+		s = "j" + s
+	}
 	if len(s) > 10 {
 		s = s[:10]
 	}
 	return s
+}
+
+func shortIndexedIface(name string, idx int) string {
+	base := shortIface(name)
+	if idx <= 0 {
+		return base
+	}
+	suffix := strconv.Itoa(idx)
+	budget := 10 - len(suffix)
+	if budget < 1 {
+		budget = 1
+	}
+	if len(base) > budget {
+		base = base[:budget]
+	}
+	return base + suffix
 }
 
 const jailStorageSizeBudget = 300 * time.Millisecond

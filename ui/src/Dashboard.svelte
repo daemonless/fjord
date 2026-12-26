@@ -5,7 +5,9 @@
   import Icon from './Icon.svelte';
   import Banner from './Banner.svelte';
   import AutoUpdateOffer from './AutoUpdateOffer.svelte';
+  import DistroMark from './DistroMark.svelte';
   import EngineMark from './EngineMark.svelte';
+  import { detectJailDistro, type JailDistro } from './jailDistro';
   import EmptyState from './EmptyState.svelte';
   import Spinner from './Spinner.svelte';
   import { expandVars } from './expand';
@@ -32,8 +34,9 @@
     address?: string; // the container's own IP on an attachable network
   };
   type StackStatus = { state: string; containers: ContainerStatus[] };
-  type Stack = { name: string; displayName?: string; icon?: string; busy?: string; compose?: string; env?: string; services?: { name: string; address?: string }[]; status?: StackStatus; state?: { origin?: { type?: string; app_id?: string }; engine?: string; desired_state?: string }; restart?: StackRestart };
+  type Stack = { name: string; displayName?: string; icon?: string; busy?: string; compose?: string; env?: string; linuxCompat?: boolean; services?: { name: string; address?: string }[]; status?: StackStatus; state?: { origin?: { type?: string; app_id?: string }; engine?: string; desired_state?: string; persistent_jail?: boolean }; restart?: StackRestart };
   export let stacks: Stack[] = [];
+  export let hostOS = '';
   export let loaded = true;
   // Set when the list did not arrive: 0 = fjord did not answer, else its HTTP status.
   export let failed: number | null = null;
@@ -53,7 +56,7 @@
   import { appIcons, loadAppIcons, iconFor, tile } from './appIcons';
   // Resolve a stack's catalog icon: by its stored app_id first (stable), then by
   $: iconOf = (s: Stack) => iconFor($appIcons, s);
-  let info: Record<string, { tag?: string; link?: string; byName?: boolean; more?: string[] }> = {};
+  let info: Record<string, { tag?: string; nativeRelease?: boolean; distro?: JailDistro; link?: string; byName?: boolean; more?: string[] }> = {};
 
   const DOT: Record<string, string> = {
     running: 'bg-fjord-success',
@@ -95,12 +98,16 @@
   $: updatingStacks = stacks.filter((s) => s.busy === 'update');
 
 
+  $: isFreeBSD = hostOS === 'freebsd';
+  const nativeFreeBSDReleaseRe = /^\d+\.\d+-(?:RELEASE|STABLE|CURRENT|RC\d+|BETA\d+)(?:-p\d+)?$/i;
+
   function firstImage(compose: string): string {
     const m = compose.match(/^\s*image:\s*["']?([^\s"'#]+)/m);
     return m ? m[1] : '';
   }
   function imgTag(image: string): string {
     const b = image.includes('@') ? image.slice(0, image.indexOf('@')) : image;
+    if (nativeFreeBSDReleaseRe.test(b)) return b;
     const s = b.lastIndexOf('/'), c = b.lastIndexOf(':');
     return c > s ? b.slice(c + 1) : 'latest';
   }
@@ -119,7 +126,7 @@
   // The list carries compose + .env, so tags and links come from the data
   // already here -- one request for the whole dashboard, not one per tile.
   $: {
-    const next: Record<string, { tag?: string; link?: string; byName?: boolean; more?: string[] }> = {};
+    const next: Record<string, { tag?: string; nativeRelease?: boolean; distro?: JailDistro; link?: string; byName?: boolean; more?: string[] }> = {};
     for (const s of stacks) {
       // Resolve ${VAR:-default} tags (e.g. immich's ${IMMICH_TAG:-latest})
       // before splitting, or the tag reads back as "-latest}".
@@ -129,6 +136,8 @@
       const all = serviceLinks(s.compose || '', envMap(s.env || ''), s.services || [], host);
       next[s.name] = {
         tag: img ? imgTag(img) : '',
+        nativeRelease: !!img && nativeFreeBSDReleaseRe.test(img),
+        distro: s.state?.persistent_jail ? detectJailDistro(img, { hostOS, linuxCompat: s.linuxCompat }) : undefined,
         link: openUrl(s, $names, $openBy, $deviceTrust, $directHostStore),
         byName: opensByName(s, $names, $openBy),
         more: all.length > 1 ? all.map((l) => `${l.service}  ${l.url.replace(/^https?:\/\//, '')}`) : [],
@@ -200,7 +209,7 @@
     writeStacksView(next);
   }
   let innerWidth = 1024;
-  $: narrowListRow = innerWidth < 768;
+  $: narrowListRow = innerWidth < 1024;
 </script>
 
 <svelte:window bind:innerWidth />
@@ -265,6 +274,12 @@
         title="Turn containers started outside fjord into stacks"
         class="flex items-center gap-2 bg-fjord-border hover:bg-fjord-accent hover:text-white text-fjord-fg-secondary font-medium py-2 px-4 rounded-lg text-sm"
         ><Icon name="download" size={14} /> Adopt existing…</button
+      >
+      <button
+        on:click={() => dispatch('jail')}
+        title="Create a persistent {isFreeBSD ? 'jail' : 'container'}"
+        class="flex items-center gap-2 bg-fjord-border hover:bg-fjord-accent hover:text-white text-fjord-fg-secondary font-medium py-2 px-4 rounded-lg text-sm"
+        ><Icon name="plus" size={14} /> {isFreeBSD ? 'Create jail' : 'Create container'}</button
       >
       <button
         on:click={() => dispatch('new')}
@@ -440,7 +455,7 @@
         </div>
       {/if}
       {#if view === 'cards'}
-        <div class="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4 pb-8">
+        <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4 pb-8">
           {#each stacks as s (s.name)}
             {@const u = fleet[s.name]}
             <div
@@ -459,6 +474,8 @@
                 <div class="relative shrink-0">
                   {#if iconOf(s)}
                     <img src={iconOf(s)} alt="" draggable="false" class="w-11 h-11 rounded-lg object-contain bg-fjord-bg p-1" />
+                  {:else if s.state?.persistent_jail && info[s.name]?.distro}
+                    <DistroMark distro={info[s.name].distro!} size={44} />
                   {:else}
                     <div
                       class="w-11 h-11 rounded-lg flex items-center justify-center font-bold text-fjord-fg text-base"
@@ -484,8 +501,16 @@
                   {/if}
                 </div>
                 <div class="min-w-0 flex-1">
-                  <div class="text-fjord-fg font-semibold text-base truncate">{s.displayName || s.name}</div>
-                  <div class="text-xs text-fjord-fg-dim font-mono truncate">{info[s.name]?.tag ? ':' + info[s.name].tag : ''}</div>
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <div class="text-fjord-fg font-semibold text-base truncate">{s.displayName || s.name}</div>
+                    {#if s.state?.persistent_jail}
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fjord-inset border border-fjord-border text-fjord-fg-muted shrink-0">{isFreeBSD ? 'Jail' : 'Container'}</span>
+                      {#if isFreeBSD && s.linuxCompat}
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fjord-warning/10 border border-fjord-warning/30 text-fjord-warning shrink-0" title="Linux image via FreeBSD Linuxulator">Linux</span>
+                      {/if}
+                    {/if}
+                  </div>
+                  <div class="text-xs text-fjord-fg-dim font-mono truncate">{s.state?.persistent_jail && info[s.name]?.distro ? info[s.name].distro?.subtitle : info[s.name]?.tag ? (info[s.name]?.nativeRelease ? info[s.name].tag : ':' + info[s.name].tag) : ''}</div>
                 </div>
                 <div class="flex items-center gap-1.5 text-xs {s.busy ? 'text-fjord-accent' : 'text-fjord-fg-muted'} shrink-0">
                   {#if s.busy}
@@ -527,9 +552,16 @@
                         >+{(info[s.name].more?.length ?? 1) - 1} more apps</span
                       >
                     {/if}
+                  {:else if s.state?.persistent_jail}
+                    <button
+                      type="button"
+                      disabled={!running(s.status)}
+                      on:click|stopPropagation={() => dispatch('open-shell', s.name)}
+                      class="text-xs font-medium text-fjord-accent hover:underline flex items-center gap-1 disabled:opacity-40 disabled:no-underline"
+                    ><Icon name="terminal" size={12} /> Open Shell</button>
                   {/if}
                 </div>
-                {#if restartWorthShowing(s.restart)}
+                {#if !s.state?.persistent_jail && restartWorthShowing(s.restart)}
                   <div class="flex items-center gap-1 text-xs text-fjord-fg-dim shrink-0" title={restartTitle(s.restart)}>
                     <Icon name={s.restart.onExit || !s.restart.policies.length ? 'restart' : 'power'} size={11} />
                     <span>{restartShort(s.restart)}</span>
@@ -565,7 +597,7 @@
                     <span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full text-fjord-accent bg-fjord-accent/10"
                       ><Icon name="pin" size={11} /> Pinned</span
                     >
-                  {:else if u?.state === 'unknown'}
+                  {:else if !s.state?.persistent_jail && u?.state === 'unknown'}
                     <span
                       class="inline-flex items-center gap-1 text-xs text-fjord-fg-dim cursor-help"
                       title={u.detail || 'Could not compare the local image with the registry'}><Icon name="help" size={11} /> Unknown</span
@@ -600,8 +632,8 @@
                   >
                   <button
                     on:click={() => act(s.name, 'update')}
-                    disabled={!!s.busy}
-                    title={s.busy ? busyWord(s.busy) : 'Update'}
+                    disabled={!!s.busy || (!!s.state?.persistent_jail && !running(s.status))}
+                    title={s.busy ? busyWord(s.busy) : s.state?.persistent_jail ? (running(s.status) ? 'Upgrade packages in place (never replaces /)' : 'Start to upgrade packages') : 'Update'}
                     class="w-8 h-8 flex items-center justify-center rounded-lg disabled:opacity-40 {u?.state === 'available'
                       ? 'bg-fjord-warning/10 border border-fjord-warning/40 text-fjord-warning'
                       : 'bg-fjord-bg border border-fjord-border text-fjord-fg-muted hover:bg-fjord-border hover:text-fjord-fg'}"
@@ -622,6 +654,8 @@
             <div class="relative shrink-0">
               {#if iconOf(s)}
                 <img src={iconOf(s)} alt="" draggable="false" class="w-9 h-9 rounded-lg object-contain bg-fjord-bg p-0.5" />
+              {:else if s.state?.persistent_jail && info[s.name]?.distro}
+                <DistroMark distro={info[s.name].distro!} size={36} />
               {:else}
                 <div class="w-9 h-9 rounded-lg flex items-center justify-center font-bold text-fjord-fg text-sm" style="background:{tile(s.displayName || s.name)}">
                   {(s.displayName || s.name)[0]?.toUpperCase()}
@@ -650,6 +684,12 @@
                   <span class="sm:hidden w-2 h-2 rounded-full shrink-0 {DOT[statusKey(s.status)]}"></span>
                 {/if}
                 <span class="text-fjord-fg font-semibold text-sm truncate">{s.displayName || s.name}</span>
+                {#if s.state?.persistent_jail}
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fjord-inset border border-fjord-border text-fjord-fg-muted shrink-0">{isFreeBSD ? 'Jail' : 'Container'}</span>
+                  {#if isFreeBSD && s.linuxCompat}
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fjord-warning/10 border border-fjord-warning/30 text-fjord-warning shrink-0" title="Linux image via FreeBSD Linuxulator">Linux</span>
+                  {/if}
+                {/if}
                 {#if narrowListRow && failedAction(s)}
                   <span
                     class="inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 text-fjord-danger bg-fjord-danger/10 border border-fjord-danger/30"
@@ -657,10 +697,10 @@
                   >
                 {/if}
               </div>
-              <div class="text-xs text-fjord-fg-dim font-mono truncate">{info[s.name]?.tag ? ':' + info[s.name].tag : ''}</div>
+              <div class="text-xs text-fjord-fg-dim font-mono truncate">{s.state?.persistent_jail && info[s.name]?.distro ? info[s.name].distro?.subtitle : info[s.name]?.tag ? (info[s.name]?.nativeRelease ? info[s.name].tag : ':' + info[s.name].tag) : ''}</div>
             </div>
             <!-- status -->
-            <div class="hidden sm:flex items-center gap-2 text-xs {s.busy ? 'text-fjord-accent' : 'text-fjord-fg-muted'} sm:w-20 lg:w-24 shrink-0">
+            <div class="hidden sm:flex items-center gap-2 text-xs {s.busy ? 'text-fjord-accent' : 'text-fjord-fg-muted'} sm:w-20 xl:w-24 shrink-0">
               {#if s.busy}
                 <Spinner size={11} class="text-fjord-accent" />
                 <span class="truncate">{busyWord(s.busy) || 'Busy…'}</span>
@@ -670,13 +710,13 @@
               {/if}
             </div>
             <!-- restart policy, only when it is not the default -->
-            <div class="hidden xl:flex items-center gap-1 text-xs text-fjord-fg-dim w-36 shrink-0 truncate" title={restartWorthShowing(s.restart) ? restartTitle(s.restart) : ''}>
-              {#if restartWorthShowing(s.restart)}<Icon name={s.restart.onExit || !s.restart.policies.length ? 'restart' : 'power'} size={11} /><span class="truncate"
+            <div class="hidden xl:flex items-center gap-1 text-xs text-fjord-fg-dim w-36 shrink-0 truncate" title={!s.state?.persistent_jail && restartWorthShowing(s.restart) ? restartTitle(s.restart) : ''}>
+              {#if !s.state?.persistent_jail && restartWorthShowing(s.restart)}<Icon name={s.restart.onExit || !s.restart.policies.length ? 'restart' : 'power'} size={11} /><span class="truncate"
                   >{restartShort(s.restart)}</span
                 >{/if}
             </div>
             <!-- update badge -->
-            <div class="hidden md:block w-28 xl:w-32 shrink-0 text-center">
+            <div class="hidden lg:block w-24 xl:w-32 shrink-0 text-center">
               {#if s.busy === 'update'}
                 <span class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full text-fjord-accent bg-fjord-accent/10 border border-fjord-accent/30"
                   ><Spinner size={10} /> Updating…</span
@@ -703,7 +743,7 @@
                   class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full text-fjord-accent bg-fjord-accent/10"
                   ><Icon name="pin" size={11} /> Pinned</span
                 >
-              {:else if u?.state === 'unknown'}
+              {:else if !s.state?.persistent_jail && u?.state === 'unknown'}
                 <span class="inline-flex items-center gap-1 text-xs text-fjord-fg-dim cursor-help" title={u.detail || 'Could not compare the local image with the registry'}
                   ><Icon name="help" size={11} /> Unknown</span
                 >
@@ -712,7 +752,7 @@
             <!-- open link: the name once the app has one; the provider's own
                  row says Finish setup until it is ready -->
             <!-- Wide enough for a name like spike-web.apps.lan with its shield. -->
-            <div class="hidden md:flex w-40 lg:w-52 shrink-0 items-center gap-1.5 min-w-0">
+            <div class="hidden lg:flex w-36 xl:w-52 shrink-0 items-center gap-1.5 min-w-0">
               {#if s.name === $names.provider && canFinishSetup($names)}
                 <a
                   href={setupUrl($names, stacks)}
@@ -739,6 +779,13 @@
                     >+{(info[s.name].more?.length ?? 1) - 1} more apps</span
                   >
                 {/if}
+              {:else if s.state?.persistent_jail}
+                <button
+                  type="button"
+                  disabled={!running(s.status)}
+                  on:click|stopPropagation={() => dispatch('open-shell', s.name)}
+                  class="text-xs font-medium text-fjord-accent hover:underline flex items-center gap-1 disabled:opacity-40 disabled:no-underline"
+                ><Icon name="terminal" size={12} /> Open Shell</button>
               {/if}
             </div>
             <!-- actions -->
@@ -769,8 +816,8 @@
               >
               <button
                 on:click={() => act(s.name, 'update')}
-                disabled={!!s.busy}
-                title={s.busy ? busyWord(s.busy) : 'Update'}
+                disabled={!!s.busy || (!!s.state?.persistent_jail && !running(s.status))}
+                title={s.busy ? busyWord(s.busy) : s.state?.persistent_jail ? (running(s.status) ? 'Upgrade packages in place (never replaces /)' : 'Start to upgrade packages') : 'Update'}
                 class="w-8 h-8 flex items-center justify-center rounded-lg disabled:opacity-40 {u?.state === 'available'
                   ? 'bg-fjord-warning/10 border border-fjord-warning/40 text-fjord-warning'
                   : 'bg-fjord-bg border border-fjord-border text-fjord-fg-muted hover:bg-fjord-border hover:text-fjord-fg'}"

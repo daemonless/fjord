@@ -44,13 +44,16 @@ type migratePreview struct {
 }
 
 type storageLocationInfo struct {
-	Path          string `json:"path"`
-	Dataset       string `json:"dataset,omitempty"`
-	IsDataset     bool   `json:"isDataset"`
-	Creatable     bool   `json:"creatable,omitempty"`
-	TargetDataset string `json:"targetDataset,omitempty"`
-	Reason        string `json:"reason,omitempty"`
-	ZFSCreateHint string `json:"zfsCreateHint,omitempty"`
+	Path            string `json:"path"`
+	Dataset         string `json:"dataset,omitempty"`
+	Pool            string `json:"pool,omitempty"`
+	PoolLocked      bool   `json:"poolLocked,omitempty"`
+	KeepExistingDir bool   `json:"keepExistingDir,omitempty"`
+	IsDataset       bool   `json:"isDataset"`
+	Creatable       bool   `json:"creatable,omitempty"`
+	TargetDataset   string `json:"targetDataset,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	ZFSCreateHint   string `json:"zfsCreateHint,omitempty"`
 }
 
 type storageStackInfo struct {
@@ -177,6 +180,7 @@ type storageDatasetsResponse struct {
 	SuggestedLocation string                `json:"suggestedLocation,omitempty"`
 	SuggestedDataset  string                `json:"suggestedDataset,omitempty"`
 	ZFSCreateHint     string                `json:"zfsCreateHint,omitempty"`
+	Pools             []dataset.PoolInfo    `json:"pools,omitempty"`
 	Locations         []storageLocationInfo `json:"locations"`
 	Preview           *storageLocationInfo  `json:"preview,omitempty"`
 	Stacks            []storageStackInfo    `json:"stacks"`
@@ -198,6 +202,9 @@ func zfsHintForLocation(ctx context.Context, loc string, plan dataset.LocationPl
 		pool = "zroot"
 	}
 	if plan.Creatable && plan.Dataset != "" {
+		if plan.KeepExistingDir {
+			return fmt.Sprintf("zfs create -o canmount=off -o mountpoint=%s %s", clean, plan.Dataset)
+		}
 		return fmt.Sprintf("zfs create -o mountpoint=%s %s", clean, plan.Dataset)
 	}
 	// Only suggest converting a top-level mountpoint (such as /containers) in
@@ -302,7 +309,7 @@ func (s *server) firstDatasetLocation(ctx context.Context) (loc, ds string, ok b
 		if cand == "/" {
 			continue
 		}
-		if candDS, found := dataset.At(ctx, cand); found && !dataset.IsBootEnv(candDS) {
+		if candDS, found := dataset.LocationDatasetAt(ctx, cand); found && !dataset.IsBootEnv(candDS) {
 			return cand, candDS, true
 		}
 	}
@@ -391,7 +398,7 @@ func (s *server) planMigrateDataset(ctx context.Context, st *stack.Stack) migrat
 		return p
 	}
 
-	parentDS, ok := dataset.At(ctx, loc)
+	parentDS, ok := dataset.LocationDatasetAt(ctx, loc)
 	if ok && loc != "/" && !dataset.IsBootEnv(parentDS) {
 		targetDS := parentDS + "/" + st.Name
 		if dataset.Exists(ctx, targetDS) {
@@ -758,7 +765,7 @@ func (s *server) migrateStackToDataset(ctx context.Context, name string, keepOld
 		return s.adoptExistingDataset(ctx, st, plan, trigger, report)
 	}
 
-	parentDS, ok := dataset.At(ctx, plan.TargetLocation)
+	parentDS, ok := dataset.LocationDatasetAt(ctx, plan.TargetLocation)
 	if !ok || dataset.IsBootEnv(parentDS) {
 		return migrateResult{}, http.StatusConflict, fmt.Errorf("%s is not a ZFS dataset", plan.TargetLocation)
 	}
@@ -1124,6 +1131,10 @@ func (s *server) handleMigrateAllCancel(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *server) inspectStorageLocation(ctx context.Context, loc string, hasZFS, canCreate bool, hint string) storageLocationInfo {
+	return s.inspectStorageLocationWithPool(ctx, loc, "", hasZFS, canCreate, hint)
+}
+
+func (s *server) inspectStorageLocationWithPool(ctx context.Context, loc, pool string, hasZFS, canCreate bool, hint string) storageLocationInfo {
 	loc = strings.TrimSpace(loc)
 	if loc != "/" {
 		loc = strings.TrimRight(loc, "/")
@@ -1144,12 +1155,17 @@ func (s *server) inspectStorageLocation(ctx context.Context, loc string, hasZFS,
 		info.ZFSCreateHint = hint
 		return info
 	}
-	if ds, ok := dataset.At(ctx, loc); ok && loc != "/" && !dataset.IsBootEnv(ds) {
+	if ds, ok := dataset.LocationDatasetAt(ctx, loc); ok && loc != "/" && !dataset.IsBootEnv(ds) {
 		info.Dataset = ds
+		info.Pool, _, _ = strings.Cut(ds, "/")
+		info.PoolLocked = true
 		info.IsDataset = true
 		return info
 	}
-	plan := planLocationDatasetFn(ctx, loc)
+	plan := planLocationInPool(ctx, loc, pool)
+	info.Pool = plan.Pool
+	info.PoolLocked = plan.PoolLocked
+	info.KeepExistingDir = plan.KeepExistingDir
 	if plan.AlreadyDataset {
 		info.Dataset = plan.Dataset
 		info.IsDataset = true
@@ -1168,6 +1184,7 @@ func (s *server) inspectStorageLocation(ctx context.Context, loc string, hasZFS,
 func (s *server) createAndSaveStorageDataset(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path        string `json:"path"`
+		Pool        string `json:"pool"`
 		MakeDefault *bool  `json:"makeDefault"`
 	}
 	if err := decodeNonNullJSON(r.Body, &req); err != nil {
@@ -1197,7 +1214,7 @@ func (s *server) createAndSaveStorageDataset(w http.ResponseWriter, r *http.Requ
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	ds, err := createLocationDatasetFn(ctx, loc)
+	ds, err := createLocationInPool(ctx, loc, req.Pool)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1271,6 +1288,7 @@ func (s *server) handleStorageDatasets(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasZFS {
 		resp.ZFSCreateHint = zfsCreateHintForHost(ctx)
+		resp.Pools = listStoragePoolsFn(ctx)
 	}
 	if canCreate {
 		if sugLoc, sugDS, _ := s.suggestedZFSLocation(ctx); sugLoc != "" {
@@ -1286,7 +1304,7 @@ func (s *server) handleStorageDatasets(w http.ResponseWriter, r *http.Request) {
 		s.triggerConditions()
 	}
 	if preview := strings.TrimSpace(r.URL.Query().Get("preview")); preview != "" {
-		info := s.inspectStorageLocation(ctx, preview, hasZFS, canCreate, resp.ZFSCreateHint)
+		info := s.inspectStorageLocationWithPool(ctx, preview, r.URL.Query().Get("pool"), hasZFS, canCreate, resp.ZFSCreateHint)
 		resp.Preview = &info
 	}
 

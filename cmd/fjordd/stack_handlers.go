@@ -121,6 +121,8 @@ func (s *server) handleStacksList(w http.ResponseWriter, r *http.Request) {
 			nameIfaces(atts)
 		}
 		svcs := stackServices(st, status)
+		linuxCompat := s.isStackLinuxCompat(st)
+		applyJailInterfaces(s.backendFor(st), st, linuxCompat, atts, svcs)
 		// The list is every stack at once: it carries what links and tags
 		// need from .env, not the passwords (the stack's own page has them).
 		// Redact a shallow copy so st.Env is never mutated concurrently.
@@ -132,7 +134,7 @@ func (s *server) handleStacksList(w http.ResponseWriter, r *http.Request) {
 			LinkHost:    linkHost(svcs, ownAddress),
 			Restart:     s.restartViewOf(st, saved),
 			Recovery:    s.recoveryViewOf(st),
-			LinuxCompat: s.isStackLinuxCompat(st)}
+			LinuxCompat: linuxCompat}
 		// The legacy single-network fields. With per-service networking they
 		// are an arbitrary pick among several, so nothing new should read them
 		// -- Services carries the truth, and LinkHost the one answer the UI
@@ -260,6 +262,10 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 		s.stackShellsDelete(w, r, parts[0], parts[2])
 		return
 	}
+	if len(parts) == 3 && parts[1] == "shells" && r.Method == http.MethodPatch {
+		s.stackShellsPatch(w, r, parts[0], parts[2])
+		return
+	}
 	if len(parts) == 2 && parts[1] == "snapshots" && (r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodDelete) {
 		s.stackSnapshots(w, r, parts[0])
 		return
@@ -334,8 +340,11 @@ func (s *server) stackDetail(w http.ResponseWriter, r *http.Request, name string
 		nameIfaces(atts)
 	}
 	svcs := stackServices(st, status)
+	be := s.backendFor(st)
+	linuxCompat := s.isStackLinuxCompat(st)
+	applyJailInterfaces(be, st, linuxCompat, atts, svcs)
 	s.markSELinux(svcs)
-	attachJailStorage(r.Context(), s.backendFor(st), st, svcs)
+	attachJailStorage(r.Context(), be, st, svcs)
 	net, ip, mac := "", "", ""
 	own := false
 	if len(atts) > 0 {

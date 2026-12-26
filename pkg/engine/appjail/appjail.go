@@ -162,7 +162,7 @@ func isPersistentJail(s *stack.Stack) bool {
 // gets its oci: config, and starts in dependency order. Idempotent.
 func (b *Backend) Up(ctx context.Context, s *stack.Stack) (io.ReadCloser, error) {
 	if isPersistentJail(s) {
-		return persistentStart(ctx, s.Name), nil
+		return b.persistentStart(ctx, s), nil
 	}
 	if directorFile(s) == "" {
 		return nil, errNoDirector(s)
@@ -342,7 +342,7 @@ func jailRunning(ctx context.Context, name string, running map[string]string, ha
 // doesn't report publishings), attached only to running jails.
 func (b *Backend) Status(ctx context.Context, s *stack.Stack) (engine.StackStatus, error) {
 	if isPersistentJail(s) {
-		return persistentStatus(ctx, s.Name), nil
+		return persistentStatus(ctx, s), nil
 	}
 	svcs := b.serviceJails(s)
 	attached, _ := composepkg.AttachedNetwork(s.Compose)

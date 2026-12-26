@@ -82,6 +82,13 @@ func TestValidateJailMountProtectsFjordRootAndOptions(t *testing.T) {
 	if err != nil || src != "/mnt/media" || dst != "/media" || !ro {
 		t.Fatalf("valid ro mount failed: (%q, %q, %v, %v)", src, dst, ro, err)
 	}
+	srcZ, dstZ, roZ, selZ, err := ValidateJailMountWithOptions("/mnt/share:/share:ro,z", "/var/db/fjord")
+	if err != nil || srcZ != "/mnt/share" || dstZ != "/share" || !roZ || selZ != "z" {
+		t.Fatalf("valid ro,z mount failed: (%q, %q, %v, %q, %v)", srcZ, dstZ, roZ, selZ, err)
+	}
+	if got := FormatJailMountOpt(roZ, selZ); got != ":ro,z" {
+		t.Fatalf("FormatJailMountOpt = %q, want :ro,z", got)
+	}
 	for _, bad := range []string{
 		"/:/mnt",
 		"/mnt:/",

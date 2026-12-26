@@ -174,8 +174,8 @@ cmd_pkg_remove() {
 		exit 2
 	fi
 	case "$target" in
-		pkg|apt|dpkg|dnf|microdnf|rpm|apk-tools|pacman|zypper|xbps)
-			printf '[error] refusing to remove core package manager %s\n' "$target" >&2
+		pkg|apt|dpkg|dnf|microdnf|rpm|apk-tools|pacman|zypper|xbps|ca_root_nss|ca-certificates|ca-certificates-bundle|ca-certificates-mozilla)
+			printf '[error] refusing to remove core system package %s\n' "$target" >&2
 			exit 2
 			;;
 		dsu)
@@ -266,8 +266,9 @@ rcctl_manages() {
 
 freebsd_rcvar() {
 	svc="$1"
-	[ -f /etc/rc.subr ] && [ -x /usr/sbin/service ] || return 1
-	rv=$(/usr/sbin/service "$svc" rcvar 2>/dev/null | awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/ { print $1; exit }')
+	_r="${FJORD_GUEST_ROOT:-}"
+	[ -f "${_r}/etc/rc.subr" ] && [ -x "${_r}/usr/sbin/service" ] || return 1
+	rv=$("${_r}/usr/sbin/service" "$svc" rcvar 2>/dev/null | awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/ { print $1; exit }')
 	if [ -n "$rv" ]; then
 		printf '%s\n' "$rv"
 		return 0
@@ -277,12 +278,13 @@ freebsd_rcvar() {
 
 freebsd_rcvar_enabled() {
 	rv="$1"
-	if command -v sysrc >/dev/null 2>&1; then
+	_r="${FJORD_GUEST_ROOT:-}"
+	if [ -z "$_r" ] && command -v sysrc >/dev/null 2>&1; then
 		sysrc -n "$rv" 2>/dev/null || printf 'NO'
 		return 0
 	fi
 	val=""
-	for cf in /etc/defaults/rc.conf /etc/rc.conf /etc/rc.conf.local; do
+	for cf in "${_r}/etc/defaults/rc.conf" "${_r}/etc/rc.conf" "${_r}/etc/rc.conf.local"; do
 		[ -r "$cf" ] || continue
 		v=$(awk -F= -v k="$rv" '$1==k { sub(/^[^=]*=/, ""); gsub(/^["'\'']|["'\'']$/, ""); val=$0 } END { if (val!="") print val }' "$cf" 2>/dev/null || :)
 		[ -n "$v" ] && val="$v"
@@ -291,28 +293,35 @@ freebsd_rcvar_enabled() {
 }
 
 cmd_svc_list() {
+	_r="${FJORD_GUEST_ROOT:-}"
 	if [ -S /var/run/rcd.sock ] && command -v rcctl >/dev/null 2>&1; then
 		rcctl status 2>/dev/null | awk 'NR>2 && NF>=2 {print "rcctl", $1, $2}' || :
 	fi
-	if [ -f /etc/rc.subr ] && [ -x /usr/sbin/service ]; then
+	if [ -f "${_r}/etc/rc.subr" ] && [ -x "${_r}/usr/sbin/service" ]; then
 		for s in sshd cron ntpd syslogd local_unbound dma inetd; do
-			if [ -x "/etc/rc.d/$s" ]; then
+			if [ -x "${_r}/etc/rc.d/$s" ]; then
 				rv=$(freebsd_rcvar "$s" || :)
 				[ -n "$rv" ] || continue
 				en=$(freebsd_rcvar_enabled "$rv")
 				st=stopped
-				/usr/sbin/service "$s" onestatus >/dev/null 2>&1 && st=running
+				"${_r}/usr/sbin/service" "$s" onestatus >/dev/null 2>&1 && st=running
 				printf 'rcd %s %s %s\n' "$s" "$st" "$en"
 			fi
 		done
-		for f in /usr/local/etc/rc.d/*; do
+		for f in "${_r}"/usr/local/etc/rc.d/*; do
 			[ -x "$f" ] && [ -f "$f" ] || continue
 			s=$(basename "$f")
+			case "$s" in
+				pkg_triggers) continue ;;
+			esac
+			if grep -qE '^# *KEYWORDS:.*(^|[[:space:]])nostart([[:space:]]|$)' "$f" 2>/dev/null; then
+				continue
+			fi
 			rv=$(freebsd_rcvar "$s" || :)
 			[ -n "$rv" ] || continue
 			en=$(freebsd_rcvar_enabled "$rv")
 			st=stopped
-			/usr/sbin/service "$s" onestatus >/dev/null 2>&1 && st=running
+			"${_r}/usr/sbin/service" "$s" onestatus >/dev/null 2>&1 && st=running
 			printf 'rcd %s %s %s\n' "$s" "$st" "$en"
 		done
 		return 0

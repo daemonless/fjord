@@ -8,9 +8,11 @@ import (
 	"log"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/daemonless/fjord/pkg/engine"
 )
@@ -19,6 +21,7 @@ const (
 	persistentRingBytes      = 256 * 1024
 	maxShellsPerContainer    = 4
 	maxPersistentShellsTotal = 24
+	maxShellNameRunes        = 32
 	detachedShellTTL         = 4 * time.Hour
 
 	// WebSocket close codes in the application range (4000-4999).
@@ -99,6 +102,7 @@ type shellSub struct {
 type persistentShellInfo struct {
 	ID        string    `json:"id"`
 	Num       int       `json:"num"`
+	Name      string    `json:"name,omitempty"`
 	Container string    `json:"container"`
 	CreatedAt time.Time `json:"createdAt"`
 	Attached  int       `json:"attached"`
@@ -118,6 +122,7 @@ type persistentShell struct {
 	pending      bool
 
 	mu          sync.Mutex
+	name        string
 	ring        shellRing
 	subs        map[*shellSub]struct{}
 	detachedAt  time.Time
@@ -206,6 +211,7 @@ func (h *persistentShellHub) list(stackName, container string) []persistentShell
 			out = append(out, persistentShellInfo{
 				ID:        ps.id,
 				Num:       ps.num,
+				Name:      ps.name,
 				Container: ps.container,
 				CreatedAt: ps.createdAt,
 				Attached:  len(ps.subs),
@@ -224,7 +230,7 @@ func (h *persistentShellHub) list(stackName, container string) []persistentShell
 
 // acquire finds an existing persistent shell (by id, or the first active shell
 // on stack/container when forceNew is false) or spawns a new one via openFn.
-func (h *persistentShellHub) acquire(stackName, container, wantID string, forceNew bool, ownerSession string, openFn func() (engine.ExecSession, error)) (*persistentShell, bool, error) {
+func (h *persistentShellHub) acquire(stackName, container, wantID string, forceNew bool, initialName, ownerSession string, openFn func() (engine.ExecSession, error)) (*persistentShell, bool, error) {
 	h.mu.Lock()
 	if wantID != "" {
 		if ps, ok := h.byID[wantID]; ok && !ps.pending && ps.stack == stackName && ps.container == container {
@@ -277,10 +283,15 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 	for usedNums[num] {
 		num++
 	}
+	cleanName := ""
+	if forceNew {
+		cleanName = cleanShellName(initialName)
+	}
 	id := newShellID()
 	placeholder := &persistentShell{
 		id:           id,
 		num:          num,
+		name:         cleanName,
 		stack:        stackName,
 		container:    container,
 		ownerSession: ownerSession,
@@ -303,6 +314,7 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 	ps := &persistentShell{
 		id:           id,
 		num:          num,
+		name:         cleanName,
 		stack:        stackName,
 		container:    container,
 		ownerSession: ownerSession,
@@ -326,6 +338,54 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 
 	go ps.readLoop(h)
 	return ps, false, nil
+}
+
+func cleanShellName(raw string) string {
+	var b strings.Builder
+	count := 0
+	for _, r := range strings.TrimSpace(raw) {
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+		count++
+		if count >= maxShellNameRunes {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (ps *persistentShell) getName() string {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	return ps.name
+}
+
+func (h *persistentShellHub) renameByID(stackName, id, rawName string) (persistentShellInfo, bool) {
+	h.mu.Lock()
+	ps, ok := h.byID[id]
+	if !ok || ps.pending || (stackName != "" && ps.stack != stackName) {
+		h.mu.Unlock()
+		return persistentShellInfo{}, false
+	}
+	h.mu.Unlock()
+
+	clean := cleanShellName(rawName)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if ps.exited {
+		return persistentShellInfo{}, false
+	}
+	ps.name = clean
+	return persistentShellInfo{
+		ID:        ps.id,
+		Num:       ps.num,
+		Name:      ps.name,
+		Container: ps.container,
+		CreatedAt: ps.createdAt,
+		Attached:  len(ps.subs),
+	}, true
 }
 
 func (h *persistentShellHub) closeByID(stackName, id string) bool {

@@ -13,49 +13,6 @@ msgstr ""
 msgid "{0} and {1}"
 msgstr "{0} et {1}"
 
-#~ msgid "Start with http:// or https://"
-#~ msgstr ""
-
-#~ msgid "Needs a host name or address"
-#~ msgstr ""
-
-#~ msgid "Not a valid address"
-#~ msgstr ""
-
-#~ msgid "package"
-#~ msgstr ""
-
-#~ msgid "{0} changed"
-#~ msgstr ""
-
-#~ msgid "{0} added"
-#~ msgstr ""
-
-#~ msgid "{0} removed"
-#~ msgstr ""
-
-#~ msgid "New build of the same version ({0})"
-#~ msgstr ""
-
-#~ msgid "New build of the same version"
-#~ msgstr ""
-
-#~ msgid "New {0} version"
-#~ msgstr ""
-
-#~ msgid "Newer image, {0} → {1}"
-#~ msgstr ""
-
-#~ msgid "Newer image ({0})"
-#~ msgstr ""
-
-#~ msgid "Newer image"
-#~ msgstr ""
-
-#: src/AddMount.svelte
-msgid "Mount into <0/> — edits the compose, <1>Save</1> to apply."
-msgstr "Monter dans <0/> — modifie le compose, <1>Enregistrer</1> pour appliquer."
-
 #: src/Account.svelte
 #: src/AddMount.svelte
 #: src/Adopt.svelte
@@ -72,6 +29,9 @@ msgstr "Monter dans <0/> — modifie le compose, <1>Enregistrer</1> pour appliqu
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/InstallWizard.svelte
+#: src/JailPackages.svelte
+#: src/JailPackages.svelte
+#: src/JailPackages.svelte
 #: src/NamesPrompt.svelte
 #: src/NetworkBackend.svelte
 #: src/Networks.svelte
@@ -134,6 +94,7 @@ msgid "Browse the host filesystem"
 msgstr "Parcourir le système de fichiers de l'hôte"
 
 #: src/AddMount.svelte
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 msgid "Add a folder set"
 msgstr "Ajouter un jeu de dossiers"
@@ -143,11 +104,13 @@ msgid "Mounts the set's folders under the container path on the right"
 msgstr "Monte les dossiers du jeu sous le chemin du conteneur à droite"
 
 #: src/AddMount.svelte
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 msgid "Add folder set…"
 msgstr "Ajouter un jeu de dossiers…"
 
 #: src/AddMount.svelte
+#: src/CreateJail.svelte
 #: src/FolderRows.svelte
 #: src/InstallWizard.svelte
 #: src/Settings.svelte
@@ -165,9 +128,6 @@ msgstr "Parcourir…"
 #: src/SetupWizard.svelte
 msgid "Add"
 msgstr "Ajouter"
-
-#~ msgid "<0/> RO"
-#~ msgstr ""
 
 #: src/AddMount.svelte
 msgid "No named volumes yet — create one on the Volumes page."
@@ -198,9 +158,6 @@ msgstr "{0} adopté, mais il n'a pas démarré : {1}. Ouvrez-le sur la page Pile
 msgid "Adopted {0} — starting"
 msgstr "{0} adopté — démarrage"
 
-#~ msgid "Created stack {0} (stopped)"
-#~ msgstr "Pile {0} créée (arrêtée)"
-
 #. 0: e.message
 #: src/Adopt.svelte
 msgid "Adopt failed: {0}"
@@ -225,15 +182,6 @@ msgstr "Rien à faire maintenant ; la page Piles pourra les adopter plus tard."
 msgid "Containers and jails on this host that no stack owns — started by hand, a script, or another tool. Adopting one turns what the engine recorded into a stack: same image, mounts, network address and name. <0/>"
 msgstr "Les conteneurs et jails de cet hôte qu'aucune pile ne possède — lancés à la main, par un script ou un autre outil. En adopter un transforme ce que le moteur a enregistré en une pile : même image, montages, adresse réseau et nom. <0/>"
 
-#~ msgid "Removes {0} containers and starts each as a stack with the same mounts, network address and name. Data stays where it is."
-#~ msgstr ""
-
-#~ msgid "Replace all"
-#~ msgstr "Tout remplacer"
-
-#~ msgid "Adopt & replace all ({0})"
-#~ msgstr "Adopter et tout remplacer ({0})"
-
 #: src/Adopt.svelte
 msgid "← Stacks"
 msgstr "← Piles"
@@ -247,6 +195,8 @@ msgid "Nothing to adopt — every container on this host already belongs to a st
 msgstr "Rien à adopter — chaque conteneur de cet hôte appartient déjà à une pile."
 
 #: src/Adopt.svelte
+#: src/JailDaemons.svelte
+#: src/JailPackages.svelte
 #: src/LoginButton.svelte
 #: src/Networks.svelte
 #: src/Settings.svelte
@@ -257,24 +207,9 @@ msgstr "Masquer"
 msgid "Preview"
 msgstr "Aperçu"
 
-#~ msgid "Create the stack (stopped); the container keeps running"
-#~ msgstr "Créer la pile (arrêtée) ; le conteneur continue de tourner"
-
-#~ msgid "Replace"
-#~ msgstr "Remplacer"
-
-#~ msgid "Remove the container and start it as a stack"
-#~ msgstr ""
-
-#~ msgid "<0/>Adopt & replace"
-#~ msgstr "<0/>Adopter et remplacer"
-
 #: src/Adopt.svelte
 msgid "Adopt"
 msgstr "Adopter"
-
-#~ msgid "Removes the container <0/> and starts it as a stack with the same mounts, network address and name. Data stays where it is."
-#~ msgstr ""
 
 #: src/AppStore.svelte
 #: src/AppStore.svelte
@@ -325,10 +260,14 @@ msgid "No catalogs configured — add one in Settings"
 msgstr "Aucun catalogue configuré — ajoutez-en un dans Réglages"
 
 #: src/AppStore.svelte
+#: src/JailDaemons.svelte
+#: src/JailPackages.svelte
 msgid "Refreshing…"
 msgstr "Actualisation…"
 
 #: src/AppStore.svelte
+#: src/JailDaemons.svelte
+#: src/JailPackages.svelte
 msgid "Refresh"
 msgstr "Actualiser"
 
@@ -441,6 +380,7 @@ msgstr "Pas construite pour {0}"
 #: src/AppStore.svelte
 #: src/AppStore.svelte
 #: src/AppStore.svelte
+#: src/JailPackages.svelte
 msgid "Install…"
 msgstr "Installer…"
 
@@ -486,20 +426,12 @@ msgstr "Chargement des versions publiées…"
 msgid "No published tags found for this image."
 msgstr "Aucun tag publié trouvé pour cette image."
 
-#~ msgid "Build / channel"
-#~ msgstr "Build / canal"
-
-#~ msgid "Latest (rolling)"
-#~ msgstr "Dernière (continue)"
-
 #: src/ChangeVersionModal.svelte
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
+#: src/JailPackages.svelte
 msgid "Version"
 msgstr "Version"
-
-#~ msgid "Custom tag (optional)"
-#~ msgstr "Tag personnalisé (facultatif)"
 
 #: src/ChangeVersionModal.svelte
 msgid "Pin to exact image <0>(sha256 digest)</0> <1>Locks to the exact <0>sha256:…</0> that <1/> points to right now, so if that tag is later re-published to a different image, this stack stays on the bytes you pinned. Update won't move it until you unpin.</1>"
@@ -536,6 +468,8 @@ msgstr "Tourne actuellement en <0/><1/>"
 msgid "Groups"
 msgstr "Groupes"
 
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
 #: src/PublishedPorts.svelte
@@ -547,6 +481,8 @@ msgstr "Moteur"
 msgid "App"
 msgstr "Application"
 
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
 #: src/ServiceResources.svelte
 #: src/ServiceResources.svelte
 #: src/Sidebar.svelte
@@ -649,6 +585,7 @@ msgstr "Installation…"
 
 #: src/App.svelte
 #: src/Dashboard.svelte
+#: src/JailDaemons.svelte
 msgid "Starting…"
 msgstr "Démarrage…"
 
@@ -662,12 +599,14 @@ msgstr "Mise à jour…"
 
 #: src/App.svelte
 #: src/Dashboard.svelte
+#: src/JailDaemons.svelte
 #: src/Shell.svelte
 msgid "Restarting…"
 msgstr "Redémarrage…"
 
 #: src/App.svelte
 #: src/Dashboard.svelte
+#: src/JailDaemons.svelte
 msgid "Stopping…"
 msgstr "Arrêt…"
 
@@ -733,6 +672,8 @@ msgid ""
 "Installing {0}...\n"
 ""
 msgstr ""
+"Installation de {0}...\n"
+""
 
 #: src/App.svelte
 msgid "Installing..."
@@ -752,9 +693,6 @@ msgstr "<0>F</0>JORD"
 msgid "Search stacks…"
 msgstr "Rechercher une pile…"
 
-#~ msgid "New Stack"
-#~ msgstr "Nouvelle pile"
-
 #: src/Dashboard.svelte
 #: src/GlobalBanner.svelte
 #: src/Networks.svelte
@@ -763,6 +701,7 @@ msgid "Running"
 msgstr "En marche"
 
 #: src/Dashboard.svelte
+#: src/JailDaemons.svelte
 #: src/Networks.svelte
 #: src/Sidebar.svelte
 msgid "Stopped"
@@ -806,10 +745,8 @@ msgstr "Mise à jour disponible"
 msgid "<0/> {0} update{1} available"
 msgstr "<0/> {0} mise{1} à jour en attente"
 
-#. 0: search || stackFilter !== 'all' ? ' match' \\: ' yet'
-#: src/Sidebar.svelte
-msgid "No stacks{0}."
-msgstr "Aucune pile{0}."
+#~ msgid "No stacks{0}."
+#~ msgstr "Aucune pile{0}."
 
 #: src/Sidebar.svelte
 msgid "<0/> App Store"
@@ -847,6 +784,8 @@ msgid "Sidebar width"
 msgstr "Largeur de la barre latérale"
 
 #: src/BottomDrawer.svelte
+#: src/BottomDrawer.svelte
+#: src/BottomDrawer.svelte
 #: src/Sidebar.svelte
 msgid "Drag to resize · double-click to reset"
 msgstr "Glissez pour redimensionner · double-clic pour réinitialiser"
@@ -881,12 +820,11 @@ msgstr "Le moteur n'a pas répondu à temps — généralement un pull qui écri
 msgid "Runtime engine"
 msgstr "Moteur d'exécution"
 
-#~ msgid "A stack on its own IP publishes nothing on the host, so there is no link to open until the network gives it an address."
-#~ msgstr ""
-
+#. 0: targetNewPath
 #. 0: openUrlFor(r)
 #. 0: openUrlFor(p)
 #. 0: openUrl
+#: src/DirPicker.svelte
 #: src/PublishedPorts.svelte
 #: src/PublishedPorts.svelte
 #: src/StackDetail.svelte
@@ -897,12 +835,6 @@ msgstr "Ouvrir {0}"
 #: src/StackDetail.svelte
 msgid "<0/> Open"
 msgstr "<0/> Ouvrir"
-
-#~ msgid "Open another of this stack's {0} apps"
-#~ msgstr "Ouvrir une autre des {0} applications de cette pile"
-
-#~ msgid "Assign this stack to a sidebar group"
-#~ msgstr "Ranger cette pile dans un groupe de la barre latérale"
 
 #: src/StackDetail.svelte
 msgid "Unsaved"
@@ -922,6 +854,7 @@ msgstr "Abandonner les modifications non enregistrées et restaurer la dernière
 msgid "Revert"
 msgstr "Rétablir"
 
+#: src/DirPicker.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/InstallWizard.svelte
@@ -938,6 +871,7 @@ msgstr "Création…"
 #: src/Networks.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/StackDetail.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
 msgid "Saving…"
@@ -993,11 +927,6 @@ msgstr "Ses données restent sur le disque."
 
 #. 0.0: label(stack)
 #: src/StackDetail.svelte
-msgid "<0>Delete {0}?</0> Stops it and removes its containers and its settings in fjord. <1/>"
-msgstr "<0>Supprimer {0} ?</0> L'arrête et retire ses conteneurs et ses réglages dans fjord. <1/>"
-
-#. 0.0: label(stack)
-#: src/StackDetail.svelte
 msgid "<0>Pull & recreate {0}?</0> Pulls every image and recreates every container, including ones already up to date."
 msgstr "<0>Tirer et recréer {0} ?</0> Tire chaque image et recrée chaque conteneur, y compris ceux déjà à jour."
 
@@ -1028,6 +957,7 @@ msgstr "Recréer"
 
 #: src/Dashboard.svelte
 #: src/Dashboard.svelte
+#: src/JailDaemons.svelte
 #: src/StackDetail.svelte
 msgid "Stop"
 msgstr "Arrêter"
@@ -1036,6 +966,7 @@ msgstr "Arrêter"
 msgid "<0/> Checking the registry…"
 msgstr "<0/> Interrogation du registre…"
 
+#: src/JailDaemons.svelte
 #: src/StackDetail.svelte
 msgid "Service"
 msgstr "Service"
@@ -1045,6 +976,7 @@ msgstr "Service"
 msgid "Tag"
 msgstr "Tag"
 
+#: src/JailDaemons.svelte
 #: src/StackDetail.svelte
 msgid "State"
 msgstr "État"
@@ -1162,33 +1094,10 @@ msgstr "Mettre à jour {0} service{1}"
 msgid "Update"
 msgstr "Mettre à jour"
 
-#~ msgid "<0>Not saved.</0> The compose changed on the server after you opened it — a rollback, version change or unpin, or another tab. Reload to see it; copy your edits first, reloading replaces them."
-#~ msgstr "<0>Non enregistré.</0> Le compose a changé sur le serveur depuis son ouverture — un retour en arrière, un changement de version ou un désépinglage, ou un autre onglet. Rechargez pour le voir ; copiez d'abord vos modifications, le rechargement les remplace."
-
+#: src/JailDaemons.svelte
 #: src/Toasts.svelte
 msgid "Dismiss"
 msgstr "Ignorer"
-
-#~ msgid "Reload"
-#~ msgstr "Recharger"
-
-#~ msgid "Hide this until it happens again"
-#~ msgstr "Masquer jusqu'à la prochaine fois"
-
-#~ msgid "<0/> at {0} — {1}"
-#~ msgstr "<0/> à {0} — {1}"
-
-#~ msgid "Keep the running services as they are; the saved changes apply the next time the stack starts"
-#~ msgstr "Garder les services en marche tels quels ; les modifications enregistrées s'appliqueront au prochain démarrage de la pile"
-
-#~ msgid "The running services still use the old configuration — apply the saved changes to recreate them."
-#~ msgstr "Les services en marche utilisent encore l'ancienne configuration — appliquez les modifications enregistrées pour les recréer."
-
-#~ msgid "Not now"
-#~ msgstr "Pas maintenant"
-
-#~ msgid "Apply Changes"
-#~ msgstr "Appliquer les modifications"
 
 #. 0: updatable.map((s) => s.service).join(', '); 1: updatable.length === 1 ? 'has' \\: 'have'
 #: src/StackDetail.svelte
@@ -1200,15 +1109,10 @@ msgstr "{0} {1} une mise à jour"
 msgid "Check for updates"
 msgstr "Vérifier les mises à jour"
 
+#: src/SetupWizard.svelte
 #: src/StackDetail.svelte
 msgid "Checking…"
 msgstr "Vérification…"
-
-#~ msgid "Registry has a newer image than what's pulled"
-#~ msgstr "Le registre a une image plus récente que celle tirée"
-
-#~ msgid "A newer version is published — switch to it via Change Version"
-#~ msgstr "Une version plus récente est publiée — passez-y via Changer de version"
 
 #: src/HistoryList.svelte
 #: src/StackDetail.svelte
@@ -1264,23 +1168,12 @@ msgstr "<0/> Arrêter…"
 msgid "<0/> Update"
 msgstr "<0/> Mettre à jour"
 
-#~ msgid "appjail-director.yml<0/>"
-#~ msgstr "appjail-director.yml<0/>"
-
-#~ msgid "compose.yaml<0/>"
-#~ msgstr "compose.yaml<0/>"
-
-#~ msgid "Makejail<0/>"
-#~ msgstr "Makejail<0/>"
-
 #: src/BottomDrawer.svelte
+#: src/StackDetail.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
 msgid "Services"
 msgstr "Services"
-
-#~ msgid ".env<0/>"
-#~ msgstr ".env<0/>"
 
 #: src/StackDetail.svelte
 msgid "Hide the values shown after each ${VAR}"
@@ -1341,9 +1234,7 @@ msgstr "<0/> Installation en cours — ceci se remplit dès que la pile est écr
 msgid "Chosen at install: {0}"
 msgstr "Choisi à l'installation : {0}"
 
-#~ msgid "What each service holds, and where each one is on the network. Changes apply to the stack on <0>Save</0>."
-#~ msgstr "Ce que chaque service contient, et où chacun se trouve sur le réseau. Les changements s'appliquent à la pile à l'<0>Enregistrement</0>."
-
+#: src/BottomDrawer.svelte
 #: src/BottomDrawer.svelte
 msgid "Output height"
 msgstr "Hauteur de la sortie"
@@ -1378,10 +1269,6 @@ msgid "Service to open a shell in"
 msgstr "Service où ouvrir un shell"
 
 #: src/BottomDrawer.svelte
-msgid "<0/> Output"
-msgstr "<0/> Sortie"
-
-#: src/BottomDrawer.svelte
 msgid "<0/> Logs <1/>"
 msgstr "<0/> Journaux <1/>"
 
@@ -1392,10 +1279,6 @@ msgstr "<0/> Shell"
 #: src/BottomDrawer.svelte
 msgid "<0/> Hide"
 msgstr "<0/> Masquer"
-
-#: src/BottomDrawer.svelte
-msgid "Start the stack to open a shell."
-msgstr "Démarrez la pile pour ouvrir un shell."
 
 #: src/BottomDrawer.svelte
 msgid "· last output"
@@ -1532,12 +1415,14 @@ msgstr "+{0} applications de plus"
 
 #: src/Dashboard.svelte
 #: src/Dashboard.svelte
+#: src/JailDaemons.svelte
 msgid "Start"
 msgstr "Démarrer"
 
 #: src/Dashboard.svelte
 #: src/Dashboard.svelte
 #: src/InstallWizard.svelte
+#: src/JailDaemons.svelte
 #: src/StackDetail.svelte
 msgid "Restart"
 msgstr "Redémarrer"
@@ -1560,29 +1445,14 @@ msgstr "Choisir un répertoire"
 msgid "<0/> Loading…"
 msgstr "<0/> Chargement…"
 
-#. 0: error
-#: src/DirPicker.svelte
-msgid "{0} — you can still create it below and select it."
-msgstr "{0} — vous pouvez quand même le créer ci-dessous et le sélectionner."
-
-#: src/DirPicker.svelte
-msgid "No sub-directories."
-msgstr "Aucun sous-répertoire."
-
-#: src/DirPicker.svelte
-msgid "Create folder here"
-msgstr "Créer un dossier ici"
-
 #: src/DirPicker.svelte
 msgid "<0/> New"
 msgstr "<0/> Nouveau"
 
-#: src/DirPicker.svelte
-msgid "Select this folder"
-msgstr "Sélectionner ce dossier"
-
 #: src/FixSnippet.svelte
 #: src/MarkdownNotes.svelte
+#: src/ServiceResources.svelte
+#: src/ServiceResources.svelte
 #: src/Terminal.svelte
 msgid "Copied"
 msgstr "Copié"
@@ -1597,6 +1467,7 @@ msgstr "Impossible de copier — sélectionnez le texte à la place"
 #: src/LoginButton.svelte
 #: src/LoginButton.svelte
 #: src/MarkdownNotes.svelte
+#: src/ServiceResources.svelte
 #: src/Settings.svelte
 #: src/Terminal.svelte
 msgid "Copy"
@@ -1611,6 +1482,7 @@ msgstr "Monté comme volume nommé à l'installation"
 msgid "Browse"
 msgstr "Parcourir"
 
+#: src/CreateJail.svelte
 #: src/FolderRows.svelte
 #: src/InstallWizard.svelte
 msgid "Remove folder"
@@ -1620,6 +1492,7 @@ msgstr "Retirer le dossier"
 msgid "No folders yet — add one below."
 msgstr "Aucun dossier pour l'instant — ajoutez-en un ci-dessous."
 
+#: src/CreateJail.svelte
 #: src/FolderRows.svelte
 #: src/InstallWizard.svelte
 msgid "<0/> Add folder"
@@ -1633,12 +1506,6 @@ msgstr "<0/> Ajouter un NFS…"
 msgid "<0/> Add SMB…"
 msgstr "<0/> Ajouter un SMB…"
 
-#~ msgid "Installed: {0}"
-#~ msgstr ""
-
-#~ msgid "Could not install {0}: {1}"
-#~ msgstr ""
-
 #: src/Settings.svelte
 msgid "<0/> Installing…"
 msgstr "<0/> Installation…"
@@ -1647,6 +1514,7 @@ msgstr "<0/> Installation…"
 #: src/InstallCheckButton.svelte
 #: src/InstallCheckButton.svelte
 #: src/InstallWizard.svelte
+#: src/JailPackages.svelte
 #: src/System.svelte
 #: src/System.svelte
 #: src/System.svelte
@@ -1722,8 +1590,10 @@ msgstr "Aucun réseau : rien n'entre, rien ne sort."
 
 #. 0: appName
 #. 0: appName
+#. 0: list.join(', ')
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
+#: src/JailPackages.svelte
 msgid "Install {0}"
 msgstr "Installer {0}"
 
@@ -1740,17 +1610,12 @@ msgstr "Lettres, chiffres, espaces, points, tirets et soulignés ; 64 caractère
 msgid "Change it to run more than one copy, e.g. <0>{0}-4k</0>."
 msgstr "Changez-le pour en faire tourner plusieurs copies, p. ex. <0>{0}-4k</0>."
 
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 #: src/Networks.svelte
 #: src/Volumes.svelte
 msgid "Name"
 msgstr "Nom"
-
-#~ msgid "Port <0/>, the app's own, at its address on {0}."
-#~ msgstr ""
-
-#~ msgid "With an address of its own nothing is published on this host, so there is no port to choose here."
-#~ msgstr ""
 
 #: src/InstallWizard.svelte
 msgid "Required"
@@ -1807,22 +1672,14 @@ msgstr "Pas sur AppJail avec ce catalogue : il n'a pas de forme AppJail pour cet
 msgid "Not on AppJail with this catalog: it has no AppJail form for this option. Install on podman, or refresh the catalog."
 msgstr "Pas sur AppJail avec ce catalogue : il n'a pas de forme AppJail pour cette option. Installez sur podman, ou actualisez le catalogue."
 
-#~ msgid "Installs <0/><1/> on <2/><3/> · data in <4/>"
-#~ msgstr ""
-
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 msgid "Options <0/>"
 msgstr "Options <0/>"
 
-#~ msgid "Only one catalog offers this app"
-#~ msgstr "Un seul catalogue propose cette application"
-
 #: src/InstallWizard.svelte
 msgid "Choose which catalog to install from"
 msgstr "Choisir depuis quel catalogue installer"
-
-#~ msgid "Repository"
-#~ msgstr "Dépôt"
 
 #: src/InstallWizard.svelte
 msgid "Loading versions…"
@@ -1998,15 +1855,6 @@ msgstr "Réseau {0} créé"
 msgid "Create failed"
 msgstr "Création échouée"
 
-#~ msgid "IPv6 segment removed"
-#~ msgstr "Segment IPv6 retiré"
-
-#~ msgid "IPv6 segment saved — stacks pick it up when they next start"
-#~ msgstr "Segment IPv6 enregistré — les piles le prendront à leur prochain démarrage"
-
-#~ msgid "Could not change the IPv6 segment"
-#~ msgstr "Impossible de changer le segment IPv6"
-
 #: src/Networks.svelte
 #: src/Volumes.svelte
 msgid "Delete failed"
@@ -2055,26 +1903,12 @@ msgstr "Ce moteur ne peut pas créer de réseaux sur cet hôte."
 msgid "No networks yet — create one to give stacks an address of their own."
 msgstr "Aucun réseau pour l'instant — créez-en un pour donner aux piles une adresse à elles."
 
-#~ msgid "· a pool network on {0} can carry one"
-#~ msgstr "· un réseau à plage sur {0} peut en porter un"
-
-#~ msgid "IPv6 — not on a DHCP network<0/>"
-#~ msgstr "IPv6 — pas sur un réseau DHCP<0/>"
-
-#~ msgid "IPv6 subnet"
-#~ msgstr "Sous-réseau IPv6"
-
 #: src/Networks.svelte
 #: src/Networks.svelte
 msgid "IPv6 gateway"
 msgstr "Passerelle IPv6"
 
-#~ msgid "Remove IPv6"
-#~ msgstr "Retirer l'IPv6"
-
-#~ msgid "Take the IPv6 segment off this network"
-#~ msgstr "Retirer le segment IPv6 de ce réseau"
-
+#: src/JailPackages.svelte
 #: src/ServiceResources.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -2083,15 +1917,6 @@ msgstr "Passerelle IPv6"
 #: src/SetupWizard.svelte
 msgid "Remove"
 msgstr "Retirer"
-
-#~ msgid "{0} attached — they keep their current addresses until each is restarted."
-#~ msgstr "{0} attaché(s) — ils gardent leur adresse actuelle jusqu'au redémarrage de chacun."
-
-#~ msgid "IPv6 {0} <0/>"
-#~ msgstr "IPv6 {0} <0/>"
-
-#~ msgid "Attached: {0}"
-#~ msgstr "Attachés : {0}"
 
 #: src/Networks.svelte
 msgid "The engine's own default network — it makes this one itself, and the bridge mode needs it"
@@ -2160,9 +1985,6 @@ msgstr "Pas encore de {0} sur cet hôte. Un {1} est une configuration persistant
 msgid "No {0} on this host yet. A {1} is persistent host configuration, so fjord does not create one — make one on the host, then reopen this dialog."
 msgstr "Pas encore de {0} sur cet hôte. Un {1} est une configuration persistante de l'hôte, fjord n'en crée donc pas — créez-en un sur l'hôte, puis rouvrez ce dialogue."
 
-#~ msgid "{0} flex-1"
-#~ msgstr ""
-
 #: src/Networks.svelte
 msgid "Clear the field first"
 msgstr "Videz d'abord le champ"
@@ -2192,9 +2014,6 @@ msgstr "Préparer un autre {0}"
 #: src/Networks.svelte
 msgid "+ Set up a new {0}…"
 msgstr "+ Préparer un nouveau {0}…"
-
-#~ msgid "Select a {0}…"
-#~ msgstr ""
 
 #. 0: chosenParent.gateway
 #. 0: wire[chosenParent.name].gateway
@@ -2243,9 +2062,6 @@ msgstr "Plage"
 #: src/Networks.svelte
 msgid "Static"
 msgstr "Statique"
-
-#~ msgid "The DHCP server on this segment leases one to each stack, keyed on its MAC, so reservations you already have apply. A stack can still be given a fixed address instead."
-#~ msgstr ""
 
 #: src/Networks.svelte
 msgid "The subnet"
@@ -2304,9 +2120,6 @@ msgstr "Les conteneurs reçoivent une adresse de cette plage — l'IPAM de podma
 #: src/Networks.svelte
 msgid "MTU"
 msgstr "MTU"
-
-#~ msgid "{0} {1} on this host"
-#~ msgstr ""
 
 #: src/Networks.svelte
 msgid "No bridge on this host yet -- make one first (commands above)"
@@ -2414,14 +2227,6 @@ msgid "Version…"
 msgstr "Version…"
 
 #: src/ServiceResources.svelte
-msgid "image"
-msgstr "image"
-
-#: src/ServiceResources.svelte
-msgid "container"
-msgstr "conteneur"
-
-#: src/ServiceResources.svelte
 msgid "Type"
 msgstr "Type"
 
@@ -2505,9 +2310,6 @@ msgstr "Sur ce moteur, bridge va seul — choisissez un réseau à la place pour
 msgid "+ interface"
 msgstr "+ interface"
 
-#~ msgid "RO"
-#~ msgstr ""
-
 #: src/ServiceResources.svelte
 msgid "Unmount"
 msgstr "Démonter"
@@ -2527,7 +2329,6 @@ msgstr "+ Ajouter…"
 #: src/ServiceResources.svelte
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
-#: src/SetupWizard.svelte
 msgid "Storage"
 msgstr "Stockage"
 
@@ -2535,9 +2336,11 @@ msgstr "Stockage"
 msgid "Failed to load daemon info"
 msgstr "Impossible de charger les informations du démon"
 
+#. 0: target
 #. 0: req.name
 #. 0: name
 #. 0: name
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -2623,15 +2426,6 @@ msgstr "Niveau de détail de l'assistant enregistré"
 msgid "Folder sets saved"
 msgstr "Jeux de dossiers enregistrés"
 
-#~ msgid "{0}m ago"
-#~ msgstr "il y a {0} min"
-
-#~ msgid "{0}h ago"
-#~ msgstr "il y a {0} h"
-
-#~ msgid "{0}d ago"
-#~ msgstr "il y a {0} j"
-
 #: src/RestorePointPolicy.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -2661,9 +2455,6 @@ msgstr "Actualisation automatique désactivée"
 #: src/Settings.svelte
 msgid "Catalogs refresh {0}"
 msgstr "Les catalogues s'actualisent : {0}"
-
-#~ msgid "Catalog \"{0}\" added — {1} apps"
-#~ msgstr "Catalogue \"{0}\" ajouté — {1} applications"
 
 #: src/Settings.svelte
 msgid "Refresh failed"
@@ -2696,6 +2487,7 @@ msgstr "Catalogue retiré"
 
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
+#: src/StackDetail.svelte
 #: src/StackDetail.svelte
 msgid "Settings"
 msgstr "Réglages"
@@ -2756,12 +2548,6 @@ msgstr "Retirer l'emplacement"
 #: src/Settings.svelte
 msgid "<0/> Add location"
 msgstr "<0/> Ajouter un emplacement"
-
-#~ msgid "Each app gets its own folder in the location chosen at install, like <0>{0}/radarr</0> — created at install; an existing folder is kept as-is."
-#~ msgstr "Chaque application a son propre dossier dans l'emplacement choisi à l'installation, comme <0>{0}/radarr</0> — créé à l'installation ; un dossier existant est gardé tel quel."
-
-#~ msgid "fjord keeps its own files (compose files, settings, catalog cache) in <0/>. Nothing of yours lives there."
-#~ msgstr "fjord garde ses propres fichiers (fichiers compose, réglages, cache du catalogue) dans <0/>. Rien de vous n'y vit."
 
 #: src/Settings.svelte
 msgid "About folder sets"
@@ -2828,6 +2614,7 @@ msgstr "Activez d'abord ce moteur"
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/SetupWizard.svelte
 msgid "disabled"
 msgstr "désactivé"
 
@@ -2892,9 +2679,6 @@ msgstr "Fonctions"
 msgid "Optional behaviours on top of the core. Homelab adds the Movies, TV, Music… presets under Storage → Folder sets and their automatic pick-up at install."
 msgstr "Comportements facultatifs au-dessus du cœur. Homelab ajoute les préréglages Films, Séries, Musique… dans Stockage → Jeux de dossiers et leur prise en compte automatique à l'installation."
 
-#~ msgid "Only the Refresh buttons update the store."
-#~ msgstr "Seuls les boutons Actualiser mettent la boutique à jour."
-
 #. 0: refreshLastError
 #: src/Settings.svelte
 msgid "Last automatic refresh failed: {0}"
@@ -2934,36 +2718,15 @@ msgstr "Cliquez pour renommer"
 msgid "· fetched {0}"
 msgstr "· récupéré {0}"
 
-#~ msgid "{0} apps<0/>"
-#~ msgstr "{0} applications<0/>"
-
-#~ msgid "Disable — hide its apps from the store"
-#~ msgstr "Désactiver — masquer ses applications de la boutique"
-
-#~ msgid "Enable — show its apps in the store"
-#~ msgstr "Activer — afficher ses applications dans la boutique"
-
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Re-fetch this catalog"
 msgstr "Recharger ce catalogue"
 
-#~ msgid "No catalogs configured — the App Store is empty."
-#~ msgstr "Aucun catalogue configuré — la boutique est vide."
-
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Adding…"
 msgstr "Ajout…"
-
-#~ msgid "<0/> Re-add the daemonless catalog"
-#~ msgstr ""
-
-#~ msgid "App sources for the store. Each is a base URL publishing <0/>, icons and manifests — another fjord instance's <1/> URL also works. Apps from every catalog appear together; order sets <2>priority</2> (top wins) — the highest-priority catalog provides an app's icon and is the default repository when installing."
-#~ msgstr "Les sources d'applications de la boutique. Chacune est une URL de base publiant <0/>, des icônes et des manifestes — l'URL <1/> d'une autre instance fjord convient aussi. Les applications de tous les catalogues apparaissent ensemble ; l'ordre fixe la <2>priorité</2> (le premier gagne) — le catalogue le plus prioritaire fournit l'icône d'une application et est le dépôt par défaut à l'installation."
-
-#~ msgid "Everything else comes from the daemon's environment (<0/> variables — via rc.conf on FreeBSD or the container environment). Host readiness checks live on the <1>System</1> page."
-#~ msgstr ""
 
 #: src/Settings.svelte
 msgid "Essentials only"
@@ -3026,6 +2789,7 @@ msgstr "Stockage, préréglages de dossiers Homelab, catalogue et le guide rapid
 msgid "Run setup again"
 msgstr "Relancer la configuration"
 
+#: src/CreateJail.svelte
 #: src/SetupReady.svelte
 msgid "AppJail"
 msgstr "AppJail"
@@ -3133,9 +2897,8 @@ msgstr "<0/> Tout ce que fjord a vérifié ({0})"
 msgid "Apps run in FreeBSD jails, with podman, AppJail, or both. Pick what you want:"
 msgstr "Les applications tournent dans des jails FreeBSD, avec podman, AppJail, ou les deux. Choisissez :"
 
-#: src/SetupWizard.svelte
-msgid "Welcome"
-msgstr "Bienvenue"
+#~ msgid "Welcome"
+#~ msgstr "Bienvenue"
 
 #: src/InstallWizard.svelte
 #: src/SetupWizard.svelte
@@ -3172,9 +2935,6 @@ msgstr "{0} retiré"
 msgid "Could not remove the catalog"
 msgstr "Impossible de retirer le catalogue"
 
-#~ msgid "Catalog added — {0} apps"
-#~ msgstr "Catalogue ajouté — {0} applications"
-
 #: src/SetupWizard.svelte
 msgid "Could not add the catalog"
 msgstr "Impossible d'ajouter le catalogue"
@@ -3183,9 +2943,8 @@ msgstr "Impossible d'ajouter le catalogue"
 msgid "Welcome to fjord"
 msgstr "Bienvenue dans fjord"
 
-#: src/SetupWizard.svelte
-msgid "An app store for your own host. First, let's get this host ready to run apps."
-msgstr "Une boutique d'applications pour votre propre hôte. D'abord, préparons cet hôte à faire tourner des applications."
+#~ msgid "An app store for your own host. First, let's get this host ready to run apps."
+#~ msgstr "Une boutique d'applications pour votre propre hôte. D'abord, préparons cet hôte à faire tourner des applications."
 
 #: src/SetupWizard.svelte
 msgid "Homelab folder presets"
@@ -3247,15 +3006,9 @@ msgstr "{0} applications prêtes. Le catalogue daemonless est celui par défaut 
 msgid "No catalog configured — the store will be empty until one is added."
 msgstr "Aucun catalogue configuré — la boutique restera vide tant qu'aucun n'est ajouté."
 
-#~ msgid "<0/> Fetching…"
-#~ msgstr "<0/> Récupération…"
-
 #: src/SetupWizard.svelte
 msgid "Where apps come from. A catalog is a URL publishing an app list, icons and install manifests. The daemonless catalog is the default; your own, or another fjord's <0>/catalog</0>, works the same way."
 msgstr "D'où viennent les applications. Un catalogue est une URL publiant une liste d'applications, des icônes et des manifestes d'installation. Le catalogue daemonless est celui par défaut ; le vôtre, ou le <0>/catalog</0> d'un autre fjord, fonctionne de la même façon."
-
-#~ msgid "Add another catalog"
-#~ msgstr "Ajouter un autre catalogue"
 
 #: src/SetupWizard.svelte
 msgid "<0/> Looking for containers and jails already running…"
@@ -3282,6 +3035,7 @@ msgstr "Les données des applications vivent dans l'emplacement que vous venez d
 msgid "Storage, engines, catalogs, and the knobs you will not need on day one. Setup can be run again from Advanced."
 msgstr "Stockage, moteurs, catalogues, et les réglages dont vous n'aurez pas besoin le premier jour. La configuration peut être relancée depuis Avancé."
 
+#: src/CreateJail.svelte
 #: src/SetupWizard.svelte
 msgid "Back"
 msgstr "Retour"
@@ -3290,9 +3044,8 @@ msgstr "Retour"
 msgid "Skip setup"
 msgstr "Passer la configuration"
 
-#: src/SetupWizard.svelte
-msgid "<0/>Continue <1/>"
-msgstr "<0/>Continuer <1/>"
+#~ msgid "<0/>Continue <1/>"
+#~ msgstr "<0/>Continuer <1/>"
 
 #: src/SetupWizard.svelte
 msgid "<0/>Open the App Store"
@@ -3357,9 +3110,6 @@ msgstr "Commande copiée"
 msgid "System"
 msgstr "Système"
 
-#~ msgid "Host readiness — platform, deployment mode, and engine requirements."
-#~ msgstr "État de l'hôte — plateforme, mode de déploiement et prérequis des moteurs."
-
 #: src/System.svelte
 msgid "<0/> Re-check"
 msgstr "<0/> Revérifier"
@@ -3371,15 +3121,6 @@ msgstr "<0/> Vérifications en cours…"
 #: src/System.svelte
 msgid "System Report Unavailable"
 msgstr "Rapport système indisponible"
-
-#~ msgid "default engine: {0}"
-#~ msgstr "moteur par défaut : {0}"
-
-#~ msgid "{0} check{1} failing"
-#~ msgstr "{0} vérification{1} en échec"
-
-#~ msgid "all checks passing"
-#~ msgstr "toutes les vérifications passent"
 
 #: src/System.svelte
 msgid "Engine: <0/>"
@@ -3502,9 +3243,6 @@ msgstr "Récupérer le disque tenu par des ressources qu'aucune pile n'utilise. 
 msgid "Left-over app data"
 msgstr "Données d'application laissées derrière"
 
-#~ msgid "Folders in your app-data locations that no stack and no container uses — usually what a deleted stack left behind."
-#~ msgstr "Les dossiers de vos emplacements de données qu'aucune pile et aucun conteneur n'utilise — en général ce qu'une pile supprimée a laissé."
-
 #: src/Terminal.svelte
 msgid "Executing…"
 msgstr "Exécution…"
@@ -3565,9 +3303,6 @@ msgstr "NFS a besoin d'un serveur et d'un chemin exporté"
 msgid "SMB needs a server and share name"
 msgstr "SMB a besoin d'un serveur et d'un nom de partage"
 
-#~ msgid "Engine-managed storage — local and NFS shares. Attach one to a stack from that stack's <0>Resources</0> tab (podman stacks only)."
-#~ msgstr "Stockage géré par le moteur — partages locaux et NFS. Attachez-en un à une pile depuis l'onglet <0>Ressources</0> de cette pile (piles podman seulement)."
-
 #: src/Volumes.svelte
 msgid "<0/> New Volume…"
 msgstr "<0/> Nouveau volume…"
@@ -3584,9 +3319,6 @@ msgstr "Volumes indisponibles"
 #: src/Volumes.svelte
 msgid "No Volumes"
 msgstr "Aucun volume"
-
-#~ msgid "Create a named volume to mount local or NFS storage into your stacks."
-#~ msgstr "Créez un volume nommé pour monter du stockage local ou NFS dans vos piles."
 
 #: src/Volumes.svelte
 msgid "New Volume…"
@@ -3675,6 +3407,7 @@ msgstr "Une version plus récente est publiée (v{0}) — indiquez-la dans l'éd
 msgid "Checking it stays up — any action ends the check"
 msgstr "Vérification qu'elle reste en marche — toute action met fin à la vérification"
 
+#: src/JailPackages.svelte
 #: src/Settings.svelte
 #: src/StackDetail.svelte
 #: src/System.svelte
@@ -3694,6 +3427,10 @@ msgid "— kept on disk unless you tick below:"
 msgstr "— gardés sur le disque sauf si vous cochez ci-dessous :"
 
 #: src/InstallWizard.svelte
+#: src/ServiceResources.svelte
+#: src/ServiceResources.svelte
+#: src/ServiceResources.svelte
+#: src/StackDetail.svelte
 #: src/StackDetail.svelte
 #: src/System.svelte
 msgid "more than "
@@ -3773,12 +3510,6 @@ msgstr " · passerelle {0}"
 msgid " gw {0}"
 msgstr " passerelle {0}"
 
-#~ msgid "— none"
-#~ msgstr "— aucun"
-
-#~ msgid "+ add"
-#~ msgstr "+ ajouter"
-
 #. 0: netsOn(p.name); 1: netsOn(p.name) > 1 ? 's' \\: ''
 #: src/Networks.svelte
 msgid " ({0} network{1})"
@@ -3821,9 +3552,6 @@ msgstr "Plateforme"
 msgid "Listen Address"
 msgstr "Adresse d'écoute"
 
-#~ msgid "seeded on disk — remove to stop serving it"
-#~ msgstr "semé sur le disque — retirez-le pour cesser de le servir"
-
 #: src/SetupReady.svelte
 msgid "not installed yet"
 msgstr "pas encore installé"
@@ -3832,15 +3560,6 @@ msgstr "pas encore installé"
 #: src/SetupReady.svelte
 msgid "one thing"
 msgstr "une chose"
-
-#~ msgid "running directly on the host"
-#~ msgstr "tourne directement sur l'hôte"
-
-#~ msgid "running in a container"
-#~ msgstr "tourne dans un conteneur"
-
-#~ msgid "deployment mode unknown"
-#~ msgstr "mode de déploiement inconnu"
 
 #: src/VarsPanel.svelte
 msgid "all set"
@@ -3892,6 +3611,10 @@ msgid "FreeBSD"
 msgstr "FreeBSD"
 
 #: src/Account.svelte
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
 msgid "Linux"
 msgstr "Linux"
 
@@ -3903,12 +3626,6 @@ msgstr "{0} sur {1}"
 #: src/Account.svelte
 msgid "Unknown browser"
 msgstr "Navigateur inconnu"
-
-#~ msgid "{0} minutes ago"
-#~ msgstr "il y a {0} minutes"
-
-#~ msgid "{0} hours ago"
-#~ msgstr "il y a {0} heures"
 
 #: src/Account.svelte
 msgid "Sign-in is off (<0/>): only this host and the proxy in front of it can reach fjord, with no password."
@@ -3933,9 +3650,6 @@ msgstr "Se déconnecter"
 msgid "Your password"
 msgstr "Votre mot de passe"
 
-#~ msgid "{0} max-w-60"
-#~ msgstr ""
-
 #: src/Account.svelte
 msgid "Sign out everywhere else"
 msgstr "Déconnecter partout ailleurs"
@@ -3943,9 +3657,6 @@ msgstr "Déconnecter partout ailleurs"
 #: src/Account.svelte
 msgid "Sign out everywhere else…"
 msgstr "Déconnecter partout ailleurs…"
-
-#~ msgid "At least 12 characters"
-#~ msgstr "Au moins 12 caractères"
 
 #: src/Account.svelte
 msgid "Changing…"
@@ -4006,9 +3717,6 @@ msgstr "{0} importé — fjord le gère maintenant"
 msgid "Adopted {0} — stopped, as it was"
 msgstr "{0} adopté — arrêté, comme il l'était"
 
-#~ msgid "Removes {0} containers and makes each a stack with the same mounts, network address and name; the running ones are started. Data stays where it is."
-#~ msgstr "Retire {0} conteneurs et fait de chacun une pile avec les mêmes montages, adresse réseau et nom ; ceux qui tournent sont démarrés. Les données restent où elles sont."
-
 #: src/Adopt.svelte
 msgid "no services"
 msgstr "aucun service"
@@ -4026,15 +3734,6 @@ msgstr "Faire de ce projet une pile, à partir de son propre fichier compose ; s
 msgid "<0/>Import"
 msgstr "<0/>Importer"
 
-#~ msgid "Remove the container and make it a stack, running if it was"
-#~ msgstr "Retirer le conteneur et en faire une pile, en marche s'il l'était"
-
-#~ msgid "stopped, as it is now"
-#~ msgstr "arrêté, comme maintenant"
-
-#~ msgid "Removes the container <0/> and makes it a stack with the same mounts, network address and name, {0}. Data stays where it is."
-#~ msgstr "Retire le conteneur <0/> et en fait une pile avec les mêmes montages, adresse réseau et nom, {0}. Les données restent où elles sont."
-
 #: src/Dashboard.svelte
 #: src/Dashboard.svelte
 #: src/NamesPrompt.svelte
@@ -4048,18 +3747,6 @@ msgstr "Impossible de changer le compose"
 #: src/StackDetail.svelte
 msgid "Could not set the options"
 msgstr "Impossible de définir les options"
-
-#~ msgid "This stack's files did not load, so there is nothing safe to save. Open it again."
-#~ msgstr "Les fichiers de cette pile ne se sont pas chargés, il n'y a donc rien à enregistrer sans risque. Rouvrez-la."
-
-#~ msgid "{0} is at {1}.{2}"
-#~ msgstr "{0} est à {1}.{2}"
-
-#~ msgid "{0} refused it"
-#~ msgstr "{0} l'a refusé"
-
-#~ msgid "{0} has no name yet: {1}"
-#~ msgstr "{0} n'a pas encore de nom : {1}"
 
 #: src/Sidebar.svelte
 msgid "FJORD_AUTH=none: only this host and the proxy in front of it can reach fjord"
@@ -4082,18 +3769,6 @@ msgstr "Menu"
 #: src/StackDetail.svelte
 msgid "A stack on its own IP publishes nothing on the host, so there is no link to open until the network gives it an address. {0}"
 msgstr "Une pile sur sa propre IP ne publie rien sur l'hôte, il n'y a donc pas de lien à ouvrir tant que le réseau ne lui a pas donné d'adresse. {0}"
-
-#~ msgid "<0/> Open <1/>"
-#~ msgstr "<0/> Ouvrir <1/>"
-
-#~ msgid "Save or discard your edits first"
-#~ msgstr "Enregistrez ou abandonnez d'abord vos modifications"
-
-#~ msgid "Couldn't apply:"
-#~ msgstr "Impossible d'appliquer :"
-
-#~ msgid "The running services still use the old configuration. The Output below has the whole message."
-#~ msgstr "Les services en marche utilisent encore l'ancienne configuration. La Sortie ci-dessous a le message complet."
 
 #. 0: unusedEnv.map((n) => `${n}=\\\\${${n}}`).join(', ')
 #: src/StackDetail.svelte
@@ -4131,6 +3806,7 @@ msgstr "Comment se connecter à cette application"
 msgid "Copy the user name"
 msgstr "Copier le nom d'utilisateur"
 
+#: src/JailDaemons.svelte
 #: src/LoginButton.svelte
 msgid "Show"
 msgstr "Afficher"
@@ -4239,6 +3915,7 @@ msgstr "Ce moteur"
 msgid "{0} does not take a restart policy from fjord."
 msgstr "{0} ne prend pas de politique de redémarrage de fjord."
 
+#: src/CreateJail.svelte
 #: src/MountOptionsPicker.svelte
 msgid "Read-only"
 msgstr "Lecture seule"
@@ -4302,9 +3979,6 @@ msgstr "Il a déconnecté fjord. Les noms que vous avez fonctionnent toujours ; 
 #: src/NamesPrompt.svelte
 msgid "Open its Settings"
 msgstr "Ouvrir ses Réglages"
-
-#~ msgid "Waiting for it to answer. Then one step: finish its setup, and your apps get names."
-#~ msgstr "En attente de sa réponse. Ensuite une étape : terminez sa configuration, et vos applications reçoivent des noms."
 
 #: src/NamesPrompt.svelte
 msgid "Finish setting it up and your apps get names like <0>radarr.apps.lan</0>. The link opens its setup verified; you pick a password and the ending."
@@ -4530,9 +4204,6 @@ msgstr "Noms"
 msgid "Account"
 msgstr "Compte"
 
-#~ msgid "<0/> Re-add the {0} catalog"
-#~ msgstr "<0/> Rajouter le catalogue {0}"
-
 #: src/Settings.svelte
 msgid "Everything else comes from the daemon's environment (<0/> variables — via rc.conf on FreeBSD, the systemd unit on Linux, or the container environment). Host readiness checks live on the <1>System</1> page."
 msgstr "Tout le reste vient de l'environnement du démon (variables <0/> — via rc.conf sur FreeBSD, l'unité systemd sur Linux, ou l'environnement du conteneur). Les vérifications de l'hôte sont sur la page <1>Système</1>."
@@ -4541,9 +4212,6 @@ msgstr "Tout le reste vient de l'environnement du démon (variables <0/> — via
 #: src/Settings.svelte
 msgid "like <0>radarr.{0}</0>"
 msgstr "comme <0>radarr.{0}</0>"
-
-#~ msgid "<0/>, installed here, gives your apps names<1/>. Nothing to set up here."
-#~ msgstr "<0/>, installé ici, donne des noms à vos applications<1/>. Rien à configurer ici."
 
 #. 0.0: $names.domain
 #: src/Settings.svelte
@@ -4608,6 +4276,8 @@ msgid ""
 "This image has no shell, so there is nothing to open here.\r\n"
 ""
 msgstr ""
+"Cette image n'a pas de shell, il n'y a donc rien à ouvrir ici.\r\n"
+""
 
 #: src/Shell.svelte
 msgid "● podman's service needs a restart"
@@ -4633,9 +4303,6 @@ msgstr "podman a été mis à jour sous un service resté en marche, et ce servi
 msgid "The two passwords differ."
 msgstr "Les deux mots de passe diffèrent."
 
-#~ msgid "{0} flex items-center justify-center px-4"
-#~ msgstr ""
-
 #: src/SignIn.svelte
 msgid "Set up fjord"
 msgstr "Configurer fjord"
@@ -4656,9 +4323,6 @@ msgstr "Choisissez le compte qui gère cet hôte."
 msgid "Your session ended. What you had open is kept."
 msgstr "Votre session a pris fin. Ce que vous aviez ouvert est conservé."
 
-#~ msgid "{0} font-mono uppercase"
-#~ msgstr ""
-
 #: src/SignIn.svelte
 msgid "Setup code"
 msgstr "Code de configuration"
@@ -4666,15 +4330,6 @@ msgstr "Code de configuration"
 #: src/SignIn.svelte
 msgid "On the host, as root:"
 msgstr "Sur l'hôte, en root :"
-
-#~ msgid "{0} mb-4"
-#~ msgstr ""
-
-#~ msgid "{0} mb-1"
-#~ msgstr ""
-
-#~ msgid "At least 12 characters."
-#~ msgstr "Au moins 12 caractères."
 
 #: src/SignIn.svelte
 msgid "Password again"
@@ -4802,9 +4457,6 @@ msgstr "Chargement…"
 msgid "Stacks Did Not Load"
 msgstr "Les piles ne se sont pas chargées"
 
-#~ msgid "This page could not get the list of stacks: {0}"
-#~ msgstr ""
-
 #: src/Dashboard.svelte
 msgid "Try Again"
 msgstr "Réessayer"
@@ -4868,19 +4520,10 @@ msgstr "<0/> redémarre une fois, en pile avec les mêmes montages, adresse rés
 msgid "<0/> becomes a stack with the same mounts, network address and name, stopped as it is now. Data stays where it is."
 msgstr "<0/> devient une pile avec les mêmes montages, adresse réseau et nom, arrêtée comme maintenant. Les données restent où elles sont."
 
-#~ msgid "1 container on this host isn't run by fjord yet."
-#~ msgstr "1 conteneur de cet hôte n'est pas encore géré par fjord."
-
 #. 0: adoptable.length
 #: src/Dashboard.svelte
 msgid "{0} containers on this host aren't run by fjord yet."
 msgstr "{0} conteneurs de cet hôte ne sont pas encore gérés par fjord."
-
-#~ msgid "Hide until another one turns up"
-#~ msgstr "Masquer jusqu'à ce qu'un autre apparaisse"
-
-#~ msgid "Adopt…"
-#~ msgstr "Adopter…"
 
 #: src/Sidebar.svelte
 #: src/Sidebar.svelte
@@ -5051,44 +4694,14 @@ msgstr ""
 msgid "Could not fix: {0}"
 msgstr ""
 
-#~ msgid "<0/> Working…"
-#~ msgstr ""
-
-#~ msgid "Fix"
-#~ msgstr ""
-
-#~ msgid "Hide steps"
-#~ msgstr ""
-
 #: src/GlobalBanner.svelte
 msgid "Steps"
 msgstr ""
-
-#~ msgid "Remind me tomorrow"
-#~ msgstr ""
-
-#~ msgid "Show fewer"
-#~ msgstr ""
 
 #. 0: extraCount
 #: src/Banner.svelte
 msgid "+{0} more"
 msgstr ""
-
-#~ msgid "Still not passing: {0}"
-#~ msgstr ""
-
-#~ msgid "Recover: restart ({0}/{1})"
-#~ msgstr ""
-
-#~ msgid "Recover: restart ({0}×)"
-#~ msgstr ""
-
-#~ msgid "Recover: stop"
-#~ msgstr ""
-
-#~ msgid "Recover: do nothing"
-#~ msgstr ""
 
 #. 0: r?.maxTries || 3; 1: r?.cooldown || 60
 #: src/RecoveryPolicy.svelte
@@ -5252,9 +4865,6 @@ msgstr ""
 msgid "Could not turn it off: {0}"
 msgstr ""
 
-#~ msgid "Don't show again"
-#~ msgstr ""
-
 #: src/System.svelte
 msgid "Could not turn the banner back on"
 msgstr ""
@@ -5267,16 +4877,10 @@ msgstr ""
 msgid "Show its banner again"
 msgstr ""
 
-#~ msgid "It answers on this host's own {0} <0/>. Nothing is published: the app binds {1} itself."
-#~ msgstr ""
-
 #. 0: ownPorts.length > 1 ? 'ports' \\: 'port'
 #: src/InstallWizard.svelte
 msgid "It answers on this host's own {0} <0/>. Nothing is published: the app listens there itself."
 msgstr "Elle répond sur ce même hôte, {0} <0/>. Rien n'est publié : l'application y écoute elle-même."
-
-#~ msgid ", the ZFS dataset <0/>"
-#~ msgstr ""
 
 #. 0: d.dataset
 #: src/StackDetail.svelte
@@ -5295,6 +4899,8 @@ msgid "Release {0}"
 msgstr "Branche {0}"
 
 #: src/ChangeVersionModal.svelte
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 #: src/Settings.svelte
 msgid "Other"
@@ -5339,12 +4945,10 @@ msgid "Nothing has happened here yet."
 msgstr "Rien ne s'est encore passé ici."
 
 #: src/StackDetail.svelte
+#: src/StackDetail.svelte
 #: src/System.svelte
 msgid "History"
 msgstr "Historique"
-
-#~ msgid "What happened to your stacks, newest first. Each stack's own History tab has the rest."
-#~ msgstr "Ce qui est arrivé à vos piles, du plus récent au plus ancien. L'onglet Historique de chaque pile contient le reste."
 
 #. 0: $names.provider; 1: appName
 #: src/InstallWizard.svelte
@@ -5513,21 +5117,6 @@ msgstr "Pas activé. L'onglet Réglages de chaque app peut l'activer."
 msgid "Keep up to date: {0}"
 msgstr "Garder à jour : {0}"
 
-#~ msgid "your app"
-#~ msgstr "votre app"
-
-#~ msgid "all {0} apps"
-#~ msgstr "les {0} apps"
-
-#~ msgid "<0>fjord can keep your apps up to date by itself.</0> Each night between {0} and {1} it installs rebuilds and new minor versions, one app at a time, and rolls back any that fails. New major versions still wait for you. <1>Change the time</1>"
-#~ msgstr "<0>fjord peut tenir vos apps à jour tout seul.</0> Chaque nuit entre {0} et {1}, il installe les reconstructions et les nouvelles versions mineures, une app à la fois, et annule celle qui échoue. Les nouvelles versions majeures vous attendent toujours. <1>Changer l'heure</1>"
-
-#~ msgid "Turn on for {0}"
-#~ msgstr "Activer pour {0}"
-
-#~ msgid "No, thanks"
-#~ msgstr "Non, merci"
-
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
 #: src/KeepUpToDate.svelte
@@ -5576,25 +5165,13 @@ msgstr "Reprendre : {0}"
 msgid "Run now: {0}"
 msgstr "Lancer maintenant : {0}"
 
-#~ msgid "<0>Paused</0> since {0}: two automatic updates failed within a day. Each was rolled back; see the stacks named below. Nothing updates by itself until you resume."
-#~ msgstr "<0>En pause</0> depuis {0} : deux mises à jour automatiques ont échoué en une journée. Chacune a été annulée ; voir les stacks nommées ci-dessous. Rien ne se met à jour tout seul tant que vous ne reprenez pas."
-
 #: src/Settings.svelte
 msgid "Resume"
 msgstr "Reprendre"
 
-#~ msgid "Between"
-#~ msgstr "Entre"
-
-#~ msgid "and"
-#~ msgstr "et"
-
 #: src/Settings.svelte
 msgid "<0/> Updating now…"
 msgstr "<0/> Mise à jour en cours…"
-
-#~ msgid "Next: {0}"
-#~ msgstr "Prochaine : {0}"
 
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -5604,9 +5181,6 @@ msgstr "Lancer maintenant"
 #: src/Settings.svelte
 msgid "Automatic updates"
 msgstr "Mises à jour automatiques"
-
-#~ msgid "Stacks with <0>Keep up to date</0> on (in each stack's Settings tab) get their rebuilds and new minor versions in this window, one stack at a time. Each is checked to stay up and recorded in History."
-#~ msgstr "Les stacks avec <0>Garder à jour</0> activé (dans l'onglet Réglages de chaque stack) reçoivent leurs reconstructions et nouvelles versions mineures dans cette plage, une stack à la fois. Chacune est vérifiée pour rester en marche et notée dans l'Historique."
 
 #: src/Settings.svelte
 msgid ", started by hand"
@@ -5633,21 +5207,6 @@ msgstr "Garder"
 msgid " to {0}"
 msgstr " vers {0}"
 
-#~ msgid "{0} is back"
-#~ msgstr "{0} est revenu"
-
-#~ msgid "It is back on what it ran before"
-#~ msgstr "Il est revenu à ce qu'il utilisait avant"
-
-#~ msgid "<0>The automatic update{0} failed</0>: {0}. {1}, and that update waits until a newer one comes out."
-#~ msgstr "<0>La mise à jour automatique{0} a échoué</0> : {0}. {1}, et cette mise à jour attend qu'une plus récente sorte."
-
-#~ msgid "<0>The automatic update{0} failed</0>: {0}. Going back failed too: {1}."
-#~ msgstr "<0>La mise à jour automatique{0} a échoué</0> : {0}. Le retour en arrière a échoué aussi : {1}."
-
-#~ msgid "Keep it"
-#~ msgstr "Le garder"
-
 #. 0: r.status
 #. 0: r.status
 #: src/HistoryList.svelte
@@ -5663,9 +5222,6 @@ msgstr ""
 #: src/HistoryList.svelte
 msgid "Restore failed"
 msgstr ""
-
-#~ msgid "Saved copy restored. Automatic updates stay paused."
-#~ msgstr ""
 
 #. 0: r.status
 #. 0: r.status
@@ -5695,22 +5251,11 @@ msgstr "Épinglé{0}. Les mises à jour automatiques sont en pause."
 msgid "Resume updates"
 msgstr ""
 
-#~ msgid "Data restore points are off because <0/> uses a plain folder instead of its own dataset."
-#~ msgstr ""
-
-#~ msgid "Removed after {0}"
-#~ msgstr ""
-
 #: src/HistoryList.svelte
 msgid "Kept forever"
 msgstr "Conservé indéfiniment"
 
-#~ msgid "Hide path"
-#~ msgstr ""
-
-#~ msgid "Saved copy from {0}{1}"
-#~ msgstr ""
-
+#: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
@@ -5724,9 +5269,6 @@ msgstr ""
 msgid "Keep forever"
 msgstr ""
 
-#~ msgid "Expire in 30 days"
-#~ msgstr ""
-
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 msgid "Copy path"
@@ -5737,24 +5279,9 @@ msgstr ""
 msgid "Restore points ({0}{1})"
 msgstr ""
 
-#~ msgid "Running now: <0/>"
-#~ msgstr ""
-
 #: src/HistoryList.svelte
 msgid "No saved restore points yet."
 msgstr ""
-
-#~ msgid "Saved restore point"
-#~ msgstr ""
-
-#~ msgid "Pre-update snapshot"
-#~ msgstr ""
-
-#~ msgid "Data saved · {0}"
-#~ msgstr ""
-
-#~ msgid "Data saved before update · {0}"
-#~ msgstr ""
 
 #: src/HistoryList.svelte
 msgid "App only"
@@ -5768,19 +5295,10 @@ msgstr ""
 msgid "Restored:"
 msgstr ""
 
-#~ msgid "Not restored:"
-#~ msgstr ""
-
-#~ msgid "{0} newer restore point(s) stay with the kept copy and expire with it."
-#~ msgstr ""
-
 #. 0: newerSnapsForModal.length
 #: src/HistoryList.svelte
 msgid "{0} newer restore point(s) will be permanently deleted."
 msgstr ""
-
-#~ msgid "Keep a copy of current data for 30 days"
-#~ msgstr ""
 
 #. 0: whenLabel(restoreSnap.createdAt)
 #: src/HistoryList.svelte
@@ -5804,9 +5322,6 @@ msgstr ""
 msgid "Restore app"
 msgstr ""
 
-#~ msgid "Restore and keep a copy"
-#~ msgstr ""
-
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 msgid "Restore and delete current data"
@@ -5823,12 +5338,6 @@ msgstr ""
 #: src/HistoryList.svelte
 msgid "{0} stops briefly while this runs, and automatic updates pause until you resume them."
 msgstr ""
-
-#~ msgid "Restore saved copy from {0}?"
-#~ msgstr ""
-
-#~ msgid "Restores {0}{1} along with the data in this saved copy."
-#~ msgstr ""
 
 #. 0: stack
 #: src/HistoryList.svelte
@@ -5847,12 +5356,6 @@ msgstr ""
 msgid "Delete {0}"
 msgstr ""
 
-#~ msgid "Delete saved copy?"
-#~ msgstr ""
-
-#~ msgid "Permanently removes the saved copy from {0} ({1}). Running data is not affected."
-#~ msgstr ""
-
 #. 0: r.status
 #: src/HistoryList.svelte
 msgid "Snapshot failed ({0})"
@@ -5870,12 +5373,6 @@ msgstr ""
 #: src/HistoryList.svelte
 msgid "Restore point deleted."
 msgstr ""
-
-#~ msgid "Needs its own dataset"
-#~ msgstr ""
-
-#~ msgid "Data snapshots need ZFS"
-#~ msgstr ""
 
 #: src/HistoryList.svelte
 msgid "+ Save restore point"
@@ -5908,9 +5405,6 @@ msgstr ""
 msgid "Delete restore point?"
 msgstr ""
 
-#~ msgid "Permanently removes the manual restore point from {0} ({1}). Running data is not affected."
-#~ msgstr ""
-
 #: src/HistoryList.svelte
 msgid "Restore completed. Automatic updates stay paused."
 msgstr ""
@@ -5928,21 +5422,6 @@ msgstr ""
 #: src/HistoryList.svelte
 msgid "kept forever"
 msgstr ""
-
-#~ msgid "Your {0}data is {1}."
-#~ msgstr ""
-
-#~ msgid "Pinned{0}. Automatic updates are paused.<0/>"
-#~ msgstr ""
-
-#~ msgid "{0} data"
-#~ msgstr ""
-
-#~ msgid "{0} saved before restore · {1} · {2}"
-#~ msgstr ""
-
-#~ msgid "Restored"
-#~ msgstr ""
 
 #: src/Banner.svelte
 #: src/HistoryList.svelte
@@ -5966,12 +5445,6 @@ msgstr ""
 #: src/HistoryList.svelte
 msgid "Delete ({0})"
 msgstr ""
-
-#~ msgid "Updated"
-#~ msgstr ""
-
-#~ msgid "Data saved · {0} · kept forever"
-#~ msgstr ""
 
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
@@ -6037,9 +5510,6 @@ msgstr ""
 msgid "Migration failed ({0})"
 msgstr ""
 
-#~ msgid "Moved to its own ZFS dataset. Data restore points are now on."
-#~ msgstr ""
-
 #: src/HistoryList.svelte
 msgid "Migration failed"
 msgstr ""
@@ -6054,9 +5524,6 @@ msgstr ""
 msgid "Estimated downtime"
 msgstr ""
 
-#~ msgid "~{0}s ({1} at ~100 MB/s)"
-#~ msgstr ""
-
 #: src/HistoryList.svelte
 msgid "Space needed"
 msgstr ""
@@ -6066,22 +5533,10 @@ msgstr ""
 msgid "{0} ({1} free)"
 msgstr ""
 
-#~ msgid "Keep the old folder as a safety copy (uses ~{0} total until removed)"
-#~ msgstr ""
-
-#~ msgid "Moving..."
-#~ msgstr ""
-
 #. 0: stack
 #: src/HistoryList.svelte
 msgid "Move {0} to its own dataset?"
 msgstr ""
-
-#~ msgid "Creates <0/> and copies {0} from <1/> so fjord can take instant data restore points before updates."
-#~ msgstr ""
-
-#~ msgid "{0} stops while files are copied, then starts again automatically. If anything fails, the original folder is restored untouched."
-#~ msgstr ""
 
 #. 0: name
 #: src/Settings.svelte
@@ -6093,15 +5548,13 @@ msgstr ""
 msgid "Could not move {0}"
 msgstr ""
 
-#~ msgid "<0/> sits on the OS root filesystem instead of its own ZFS dataset. Create a dedicated dataset on a new mountpoint and add it above so new or moved apps get instant data restore points:"
-#~ msgstr ""
-
 #: src/Settings.svelte
 msgid "Own dataset"
 msgstr ""
 
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/SetupWizard.svelte
 #: src/SetupWizard.svelte
 msgid "Plain folder"
 msgstr "Dossier simple"
@@ -6110,19 +5563,10 @@ msgstr "Dossier simple"
 msgid "App datasets"
 msgstr ""
 
-#~ msgid "{0} data saved"
-#~ msgstr ""
-
-#~ msgid "Data saved"
-#~ msgstr ""
-
 #. 0: isoDate(matchedCopy.until)
 #: src/HistoryList.svelte
 msgid "until {0}"
 msgstr ""
-
-#~ msgid "Path"
-#~ msgstr ""
 
 #: src/Settings.svelte
 msgid "Time format"
@@ -6191,9 +5635,6 @@ msgstr "à"
 msgid "Next: <0/>"
 msgstr "Prochain : <0/>"
 
-#~ msgid "One stack at a time, checked to stay up."
-#~ msgstr ""
-
 #: src/Settings.svelte
 msgid "Check for updates now"
 msgstr "Vérifier les mises à jour maintenant"
@@ -6252,12 +5693,6 @@ msgstr "Désactive les mises à jour automatiques pour les {0} applications exis
 msgid "Installs rebuilds and minor updates overnight, with automatic rollback if one fails."
 msgstr "Installe les reconstructions et les mises à jour mineures pendant la nuit, avec retour automatique à la version précédente si l'une échoue."
 
-#~ msgid "Restore {0}"
-#~ msgstr "Restaurer {0}"
-
-#~ msgid "Restore prior"
-#~ msgstr "Restaurer la précédente"
-
 #: src/HistoryList.svelte
 msgid "Manual restore point"
 msgstr "Point de restauration manuel"
@@ -6296,12 +5731,6 @@ msgstr "un dossier ordinaire"
 #: src/HistoryList.svelte
 msgid "This host already has a ZFS App data location (<0/>). New apps installed there get restore points automatically."
 msgstr "Cet hôte a déjà un emplacement de données d'application sur ZFS (<0/>). Les nouvelles applications installées là reçoivent des points de restauration automatiquement."
-
-#~ msgid "Create a dedicated ZFS dataset on the host: <0/>"
-#~ msgstr ""
-
-#~ msgid "Add <0>/apps</0> in <1>Settings → Storage</1> and move it to the top so new apps get their own dataset automatically."
-#~ msgstr ""
 
 #: src/HistoryList.svelte
 msgid "Once added, click Check again and fjord will walk you through moving <0/> with zero data loss."
@@ -6347,6 +5776,8 @@ msgstr "Conservé jusqu'au {0}"
 
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
+#: src/ServiceResources.svelte
+#: src/ServiceResources.svelte
 msgid "Copy host path"
 msgstr "Copier le chemin sur l'hôte"
 
@@ -6430,9 +5861,6 @@ msgstr "Enregistrés automatiquement avant chaque mise à jour."
 msgid "Set up ZFS"
 msgstr "Configurer ZFS"
 
-#~ msgid "Off — uses a plain folder instead of its own ZFS dataset."
-#~ msgstr "Désactivé — utilise un dossier ordinaire au lieu de son propre jeu de données ZFS."
-
 #: src/RestorePointPolicy.svelte
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
@@ -6474,6 +5902,7 @@ msgstr "Maintenance"
 msgid "Default"
 msgstr "Par défaut"
 
+#: src/ServiceResources.svelte
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
 msgid "ZFS dataset"
@@ -6487,9 +5916,6 @@ msgstr "Chaque application a son propre dossier dans l'emplacement choisi à l'i
 #: src/Settings.svelte
 msgid "fjord keeps its own files in <0/>."
 msgstr "fjord garde ses propres fichiers dans <0/>."
-
-#~ msgid "Last daily run failed for {0} {1} <0/>"
-#~ msgstr ""
 
 #: src/Settings.svelte
 msgid "New apps do not save automatic restore points unless turned on per app."
@@ -6525,9 +5951,6 @@ msgstr "{0} jours"
 msgid "No apps on a ZFS dataset yet."
 msgstr "Aucune application sur un jeu de données ZFS pour l'instant."
 
-#~ msgid "Applies to apps set to Daily ({0} of {1} ready {2})."
-#~ msgstr ""
-
 #: src/Settings.svelte
 msgid "Daily schedule time"
 msgstr "Heure du passage quotidien"
@@ -6551,9 +5974,6 @@ msgstr "Enregistre un point de restauration pour chaque application réglée sur
 #: src/Settings.svelte
 msgid "Run daily restore points now"
 msgstr "Lancer les points de restauration quotidiens maintenant"
-
-#~ msgid "Save now"
-#~ msgstr ""
 
 #: src/Settings.svelte
 msgid "app ready"
@@ -6616,12 +6036,6 @@ msgstr "Déplacement…"
 #: src/Settings.svelte
 msgid "Move {0} to its own ZFS dataset?"
 msgstr "Déplacer {0} vers son propre jeu de données ZFS ?"
-
-#~ msgid "Stops {0}, copies {1} to {2} ({3}), updates its volume paths, and restarts it automatically. Keeps the original folder as a backup copy and reverts untouched if anything fails."
-#~ msgstr ""
-
-#~ msgid "Stops {0}, moves {1} into {2}, and restarts it automatically. Keeps the original folder as a backup copy and reverts untouched if anything fails."
-#~ msgstr ""
 
 #: src/SetupWizard.svelte
 msgid "Apps on ZFS save a restore point before updates automatically. Turn on daily restore points per app or in Settings → Maintenance."
@@ -6749,33 +6163,6 @@ msgstr "Impossible d'ignorer l'avis ({0})"
 msgid "Could not dismiss notice"
 msgstr "Impossible d'ignorer l'avis"
 
-#~ msgid "Daily restore point failed {0} nights in a row, since {1}"
-#~ msgstr "Le point de restauration quotidien a échoué {0} nuits de suite, depuis le {1}"
-
-#~ msgid "Daily restore point failed on {0}"
-#~ msgstr "Le point de restauration quotidien a échoué le {0}"
-
-#~ msgid "Automatic update skipped {0} times in a row (could not take a restore point), since {1}"
-#~ msgstr "Mise à jour automatique sautée {0} fois de suite (impossible de prendre un point de restauration), depuis le {1}"
-
-#~ msgid "Automatic update skipped on {0}: could not take a restore point"
-#~ msgstr "Mise à jour automatique sautée le {0} : impossible de prendre un point de restauration"
-
-#~ msgid "Automatic update failed {0} times in a row, since {1}"
-#~ msgstr "La mise à jour automatique a échoué {0} fois de suite, depuis le {1}"
-
-#~ msgid "Automatic update failed on {0}"
-#~ msgstr "La mise à jour automatique a échoué le {0}"
-
-#~ msgid "Hide this while the same failure continues"
-#~ msgstr "Masquer ceci tant que le même échec se répète"
-
-#~ msgid "by {0}"
-#~ msgstr "par {0}"
-
-#~ msgid ", last used {0}<0/>"
-#~ msgstr ", utilisées pour la dernière fois le {0}<0/>"
-
 #: src/InstallWizard.svelte
 msgid "It will be set aside."
 msgstr "Elles seront mises de côté."
@@ -6791,9 +6178,6 @@ msgstr "Elles ont été utilisées en dernier par une version plus récente que 
 #: src/InstallWizard.svelte
 msgid "Set aside, not deleted: fjord removes it after 30 days."
 msgstr "Mises de côté, pas supprimées : fjord les retire après 30 jours."
-
-#~ msgid "Data from an earlier install was found ({0}{1}<0/>). <1/>"
-#~ msgstr "Des données d'une installation précédente ont été trouvées ({0}{1}<0/>). <1/>"
 
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
@@ -6819,9 +6203,6 @@ msgstr ", utilisées en dernier par {0}"
 #: src/System.svelte
 msgid "Deleted {0}{1}"
 msgstr "Supprimé le {0}{1}"
-
-#~ msgid "Its restore points ({0}) and kept copies ({1}) are removed with it."
-#~ msgstr ""
 
 #. 0: f.appId
 #: src/System.svelte
@@ -6905,12 +6286,6 @@ msgstr "En attente"
 #: src/GlobalBanner.svelte
 msgid "{0} of {1}"
 msgstr "{0} sur {1}"
-
-#~ msgid "Stopping after current…"
-#~ msgstr "Arrêt après l'application en cours…"
-
-#~ msgid "Stop after current"
-#~ msgstr "Arrêter après l'application en cours"
 
 #: src/Settings.svelte
 msgid "Could not start bulk migration"
@@ -7186,12 +6561,6 @@ msgstr "1 application a des contrôles d'état en échec"
 msgid "{0} apps have failing health checks"
 msgstr "{0} applications ont des contrôles d'état en échec"
 
-#~ msgid "Health check failed {0} times in a row, since {1}"
-#~ msgstr "Le contrôle d'état a échoué {0} fois de suite, depuis {1}"
-
-#~ msgid "Health check failed at {0}"
-#~ msgstr "Le contrôle d'état a échoué à {0}"
-
 #: src/ChangeVersionModal.svelte
 msgid "Newer version available: <0/>"
 msgstr "Nouvelle version disponible : <0/>"
@@ -7246,12 +6615,6 @@ msgstr "Créer {0}"
 msgid "Create dataset"
 msgstr "Créer le jeu de données"
 
-#~ msgid "Create <0/> at <1/> so new apps get their own dataset automatically."
-#~ msgstr "Créez <0/> sur <1/> pour que les nouvelles applications aient automatiquement leur propre jeu de données."
-
-#~ msgid "Sits on the OS root dataset, so apps stored here cannot save ZFS restore points. <0/>"
-#~ msgstr "Situé sur le jeu de données racine du système, les applications stockées ici ne peuvent pas enregistrer de points de restauration ZFS. <0/>"
-
 #: src/Settings.svelte
 msgid "Creates <0/> and makes <1/> the default App data location."
 msgstr "Crée <0/> et fait de <1/> l'emplacement par défaut des données des applications."
@@ -7296,12 +6659,6 @@ msgstr "URL de catalogue personnalisée"
 #: src/SetupWizard.svelte
 msgid "<0/> Add custom URL"
 msgstr "<0/> Ajouter une URL personnalisée"
-
-#~ msgid "Catalog \"{0}\" added ({1} apps)"
-#~ msgstr "Catalogue \"{0}\" ajouté ({1} applications)"
-
-#~ msgid "Adding..."
-#~ msgstr "Ajout..."
 
 #: src/Networks.svelte
 msgid "Host ports currently published or reserved by containers on this host."
@@ -7417,7 +6774,12 @@ msgstr ""
 msgid "Bound on"
 msgstr ""
 
+#: src/CreateJail.svelte
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
 #: src/PublishedPorts.svelte
+#: src/Sidebar.svelte
+#: src/StackDetail.svelte
 msgid "Container"
 msgstr ""
 
@@ -7518,17 +6880,9 @@ msgstr "Vérifier les mises à jour des applications arrêtées"
 msgid "Include intentionally stopped apps in update badges and Update all. Automatic updates always skip stopped apps."
 msgstr "Inclure les applications volontairement arrêtées dans les badges de mise à jour et Tout mettre à jour. Les mises à jour automatiques ignorent toujours les applications arrêtées."
 
-#~ msgid "Output"
-#~ msgstr "Sortie"
-
-#~ msgid "Logs"
-#~ msgstr "Journaux"
-
-#~ msgid "Now managing {0}. Restore points are now on."
-#~ msgstr ""
-
-#~ msgid "Its data is already on its own ZFS dataset (<0/> at <1/>), but fjord is not managing it yet. Enable it to turn on restore points without stopping the app or copying data."
-#~ msgstr ""
+#: src/CreateJail.svelte
+msgid "Output"
+msgstr "Sortie"
 
 #: src/HistoryList.svelte
 #: src/Settings.svelte
@@ -7550,31 +6904,22 @@ msgstr ""
 msgid "Use existing dataset for {0}?"
 msgstr ""
 
-#~ msgid "Tags <0/> for <1/> and saves an initial restore point. No data is copied and <2/> stays running."
-#~ msgstr ""
-
-#~ msgid "Enabling..."
-#~ msgstr ""
-
 #: src/HistoryList.svelte
 #: src/RestorePointPolicy.svelte
 #: src/Settings.svelte
 msgid "Use dataset"
 msgstr ""
 
-#~ msgid "Off: uses an existing ZFS dataset not yet managed by fjord."
-#~ msgstr ""
-
-#~ msgid "Now managing {0} for {1}"
-#~ msgstr ""
-
 #. 0: eligibleStacks.length
 #: src/Settings.svelte
 msgid "{0} existing datasets ready to use"
 msgstr ""
 
-#~ msgid "Enabling…"
-#~ msgstr ""
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+#: src/JailDaemons.svelte
+msgid "Enabling…"
+msgstr ""
 
 #. 0: eligibleStacks.length
 #: src/Settings.svelte
@@ -7585,32 +6930,20 @@ msgstr ""
 msgid "Existing dataset: <0/>"
 msgstr ""
 
-#~ msgid "<0/> is already mounted from <1/>. fjord will tag it to enable restore points without stopping the app or copying data."
-#~ msgstr ""
-
 #. 0: adoptNow.length
 #: src/Settings.svelte
 msgid "Use existing datasets for all {0} apps?"
 msgstr ""
-
-#~ msgid "Tags all {0} existing ZFS datasets for fjord so restore points work. No data is copied and apps stay running."
-#~ msgstr ""
 
 #. 0: eligibleNow.length
 #: src/Settings.svelte
 msgid "Set up ZFS datasets for all {0} apps?"
 msgstr ""
 
-#~ msgid "Tags {0} existing datasets in place without downtime, and moves {1} plain-folder apps one at a time<0/>: stops each app, copies its data to its own dataset, and restarts it."
-#~ msgstr ""
-
 #. 0: adoptNow.length
 #: src/Settings.svelte
 msgid "Use all ({0})"
 msgstr ""
-
-#~ msgid "Existing ZFS datasets are ready to be managed by fjord."
-#~ msgstr ""
 
 #. 0: existingDsCount; 1: existingDsCount === 1 ? 'dataset' \\: 'datasets'
 #: src/Settings.svelte
@@ -7740,7 +7073,9 @@ msgstr ""
 msgid "Requires {0}"
 msgstr "Requiert {0}"
 
+#. 0: target
 #. 0: req.name
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 msgid "Could not enable {0}"
 msgstr "Impossible d'activer {0}"
@@ -7756,251 +7091,1308 @@ msgstr "Activer maintenant"
 
 #: src/LinuxulatorBadge.svelte
 msgid "Runs via Linuxulator syscall translation. Userland Linux apps work well; images that require PID 1 (such as s6-overlay or systemd) or Linux-kernel features like io_uring, eBPF, container-internal iptables/nftables, or Docker-in-Docker require a Linux VM."
-msgstr ""
+msgstr "Fonctionne via la traduction d'appels système Linuxulator. Les applications Linux en espace utilisateur fonctionnent bien ; les images exigeant PID 1 (comme s6-overlay ou systemd) ou des fonctions du noyau Linux comme io_uring, eBPF, iptables/nftables internes au conteneur ou Docker-in-Docker nécessitent une VM Linux."
 
 #: src/LinuxulatorBadge.svelte
 msgid "Linuxulator"
-msgstr ""
+msgstr "Linuxulator"
 
+#: src/CreateJail.svelte
 #: src/Settings.svelte
 msgid "Linux containers enabled"
-msgstr ""
+msgstr "Conteneurs Linux activés"
 
 #: src/Settings.svelte
 msgid "Linux containers disabled"
-msgstr ""
+msgstr "Conteneurs Linux désactivés"
 
 #: src/Settings.svelte
 msgid "Could not update Linux containers setting"
-msgstr ""
+msgstr "Impossible de mettre à jour le réglage des conteneurs Linux"
 
 #: src/Settings.svelte
 msgid "Linux compatibility enabled"
-msgstr ""
+msgstr "Compatibilité Linux activée"
 
 #: src/Settings.svelte
 msgid "Could not enable Linux compatibility"
-msgstr ""
+msgstr "Impossible d'activer la compatibilité Linux"
 
 #: src/Settings.svelte
+#: src/SetupReady.svelte
 msgid "Allow Linux containers (Linuxulator)"
-msgstr ""
-
-#: src/Settings.svelte
-msgid "Allow Podman to pull and run Linux container images via Linuxulator, and show Linux catalogs in Settings → Catalogs."
-msgstr ""
+msgstr "Autoriser les conteneurs Linux (Linuxulator)"
 
 #: src/Settings.svelte
 msgid "Turn Linux containers off"
-msgstr ""
+msgstr "Désactiver les conteneurs Linux"
 
 #: src/Settings.svelte
 msgid "Turn Linux containers on"
-msgstr ""
+msgstr "Activer les conteneurs Linux"
 
 #: src/Settings.svelte
 msgid "Disable Allow Linux containers (Linuxulator)"
-msgstr ""
+msgstr "Désactiver Autoriser les conteneurs Linux (Linuxulator)"
 
 #: src/Settings.svelte
 msgid "Enable Allow Linux containers (Linuxulator)"
-msgstr ""
+msgstr "Activer Autoriser les conteneurs Linux (Linuxulator)"
 
 #: src/Settings.svelte
 msgid "Linux compatibility (Linuxulator) is not active"
-msgstr ""
+msgstr "La compatibilité Linux (Linuxulator) n'est pas active"
 
 #: src/Settings.svelte
 msgid "Enable Linux compatibility"
-msgstr ""
+msgstr "Activer la compatibilité Linux"
 
 #: src/SetupWizard.svelte
 msgid "plain folder"
-msgstr ""
+msgstr "dossier simple"
 
 #. 0: suggestedLocation
 #: src/SetupWizard.svelte
 msgid "Use {0} (ZFS dataset)"
-msgstr ""
+msgstr "Utiliser {0} (jeu de données ZFS)"
 
 #. 0: previewLocation.reason || 'plain folder'
 #: src/SetupWizard.svelte
 msgid "<0/> sits on the OS root dataset ({0}), so new apps stored here will not get automatic ZFS restore points."
-msgstr ""
+msgstr "<0/> se trouve sur le jeu de données racine du système ({0}), donc les nouvelles applications stockées ici n'auront pas de points de restauration ZFS automatiques."
 
 #: src/Settings.svelte
 msgid "Default location <0/> is a plain folder on the OS root dataset. Create ZFS dataset <1/> so new apps get automatic restore points."
-msgstr ""
+msgstr "L'emplacement par défaut <0/> est un dossier simple sur le jeu de données racine du système. Créez le jeu de données ZFS <1/> pour que les nouvelles applications bénéficient de points de restauration automatiques."
 
 #. 0: otherDatasetLoc.path
 #: src/Settings.svelte
 msgid "Make {0} default"
-msgstr ""
+msgstr "Définir {0} par défaut"
 
 #. 0: defaultLocInfo.reason ? ` (${defaultLocInfo.reason})` \\: ''
 #: src/Settings.svelte
 msgid "Default location <0/> sits on the OS root dataset{0}, so new apps stored here cannot save ZFS restore points."
-msgstr ""
+msgstr "L'emplacement par défaut <0/> se trouve sur le jeu de données racine du système{0}, donc les nouvelles applications stockées ici ne peuvent pas enregistrer de points de restauration ZFS."
 
 #: src/Settings.svelte
 msgid "How to move <0/> onto a ZFS dataset"
-msgstr ""
+msgstr "Comment déplacer <0/> vers un jeu de données ZFS"
 
 #. 0: defaultPlainLoc.path
 #: src/HistoryList.svelte
 msgid "Create {0} dataset"
-msgstr ""
+msgstr "Créer le jeu de données {0}"
 
 #: src/HistoryList.svelte
 msgid "Default App data folder <0/> is a plain folder on the OS root dataset. Create <1/> so new App data folders get ZFS restore points."
-msgstr ""
+msgstr "Le dossier Données d'applications par défaut <0/> est un dossier simple sur le jeu de données racine du système. Créez <1/> pour que les nouveaux dossiers disposent de points de restauration ZFS."
 
 #: src/HistoryList.svelte
 msgid "Default App data folder <0/> sits on the OS root dataset instead of ZFS. Open <1>Settings → Storage</1> to set up a ZFS dataset for new App data folders."
-msgstr ""
+msgstr "Le dossier Données d'applications par défaut <0/> se trouve sur le jeu de données racine du système au lieu de ZFS. Ouvrez <1>Paramètres → Stockage</1> pour configurer un jeu de données ZFS."
 
 #: src/Settings.svelte
 msgid "Default location <0/> sits on the OS root dataset, so new apps stored there cannot save ZFS restore points. Set up <1/> on ZFS or make <2/> the default in <3>Settings → Storage</3>."
-msgstr ""
+msgstr "L'emplacement par défaut <0/> se trouve sur le jeu de données racine du système, donc les nouvelles applications stockées là ne peuvent pas enregistrer de points de restauration ZFS. Configurez <1/> sur ZFS ou définissez <2/> par défaut dans <3>Paramètres → Stockage</3>."
 
 #. 0: migrateReason
 #: src/RestorePointPolicy.svelte
 msgid "Off: {0}."
-msgstr ""
+msgstr "Désactivé : {0}."
 
 #: src/RestorePointPolicy.svelte
 msgid "Off: no dedicated App data folder mounted."
-msgstr ""
+msgstr "Désactivé : aucun dossier Données d'applications dédié n'est monté."
 
-#. 0: s.num
-#: src/Shell.svelte
-msgid "Switch to shell {0}"
-msgstr ""
-
-#: src/Shell.svelte
 #: src/Shell.svelte
 msgid "Open another shell"
-msgstr ""
+msgstr "Ouvrir un autre shell"
 
 #: src/Shell.svelte
 msgid "End this shell session"
-msgstr ""
+msgstr "Terminer cette session shell"
 
 #: src/Shell.svelte
 msgid "Close shell"
-msgstr ""
+msgstr "Fermer le shell"
 
 #: src/Shell.svelte
 msgid "● ended"
-msgstr ""
+msgstr "● terminé"
 
 #: src/Shell.svelte
 msgid "New shell"
-msgstr ""
+msgstr "Nouveau shell"
 
 #: src/Shell.svelte
 #: src/Shell.svelte
 msgid "Reconnect"
-msgstr ""
+msgstr "Reconnecter"
 
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Base image catalogs"
-msgstr ""
+msgstr "Catalogues d'images de base"
 
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "App catalogs"
-msgstr ""
+msgstr "Catalogues d'applications"
 
 #. 0: added.bases
+#. 0: c.bases
 #: src/Settings.svelte
+#: src/SetupWizard.svelte
 msgid "{0} bases"
-msgstr ""
+msgstr "{0} bases"
 
 #. 0: added.name; 1: where; 2: countText
 #: src/Settings.svelte
 msgid "Added \"{0}\" to {1} ({2})"
-msgstr ""
+msgstr "« {0} » ajouté à {1} ({2})"
 
 #: src/Settings.svelte
 msgid "Only the Refresh buttons update catalogs."
-msgstr ""
+msgstr "Seuls les boutons Actualiser mettent à jour les catalogues."
 
 #. 0: c.apps; 1: c.bases
+#. 0: c.apps; 1: c.bases
 #: src/Settings.svelte
+#: src/SetupWizard.svelte
 msgid "{0} apps, {1} bases"
-msgstr ""
+msgstr "{0} apps, {1} bases"
 
 #: src/Settings.svelte
 msgid "seeded on disk, remove to stop serving it"
-msgstr ""
+msgstr "fourni sur le disque, supprimez-le pour arrêter de le servir"
 
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Inactive because Linux containers are turned off in <0>Extensions</0>."
-msgstr ""
+msgstr "Inactif car les conteneurs Linux sont désactivés dans <0>Extensions</0>."
 
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Turn on Allow Linux containers in Extensions first"
-msgstr ""
+msgstr "Activez d'abord Autoriser les conteneurs Linux dans Extensions"
 
 #: src/Settings.svelte
 msgid "Disable: hide its apps from the store"
-msgstr ""
+msgstr "Désactiver : masquer ses applications du catalogue"
 
 #: src/Settings.svelte
 msgid "Enable: show its apps in the store"
-msgstr ""
+msgstr "Activer : afficher ses applications dans le catalogue"
 
 #: src/Settings.svelte
 msgid "No app catalogs configured."
-msgstr ""
+msgstr "Aucun catalogue d'applications configuré."
 
 #: src/Settings.svelte
 msgid "<0/> Add app catalog URL"
-msgstr ""
+msgstr "<0/> Ajouter une URL de catalogue d'applications"
 
 #: src/Settings.svelte
 msgid "Disable base images from this catalog"
-msgstr ""
+msgstr "Désactiver les images de base de ce catalogue"
 
 #: src/Settings.svelte
 msgid "Enable base images from this catalog"
-msgstr ""
+msgstr "Activer les images de base de ce catalogue"
 
 #: src/Settings.svelte
 msgid "Linux Bases"
-msgstr ""
+msgstr "Bases Linux"
 
 #: src/Settings.svelte
 msgid "No base image catalogs configured."
-msgstr ""
+msgstr "Aucun catalogue d'images de base configuré."
 
 #: src/Settings.svelte
 msgid "<0/> Add base catalog URL"
-msgstr ""
+msgstr "<0/> Ajouter une URL de catalogue de base"
 
 #: src/Settings.svelte
 msgid "OS base image sources offered when creating a persistent jail or container, with version tags cached from each catalog."
-msgstr ""
+msgstr "Sources d'images de base OS proposées lors de la création d'une jail ou d'un conteneur persistant, avec les étiquettes de version mises en cache depuis chaque catalogue."
 
 #: src/Settings.svelte
 msgid "App sources for the store. Each is a base URL publishing <0/>, icons, and manifests (another fjord instance's <1/> URL also works). Order sets <2>priority</2>: the highest-priority catalog provides an app's icon and default repository."
-msgstr ""
+msgstr "Sources d'applications pour le catalogue. Chacune est une URL de base publiant <0/>, des icônes et des manifestes (l'URL <1/> d'une autre instance fjord fonctionne aussi). L'ordre définit la <2>priorité</2> : le catalogue le plus prioritaire fournit l'icône et le dépôt par défaut d'une application."
 
 #: src/System.svelte
 msgid "Could not measure disk usage"
-msgstr ""
+msgstr "Impossible de mesurer l'utilisation du disque"
 
 #. 0: dfError
 #: src/System.svelte
 msgid "Could not check storage: {0}"
-msgstr ""
+msgstr "Impossible de vérifier le stockage : {0}"
 
 #: src/Settings.svelte
 #: src/Settings.svelte
 msgid "<0/> Adding…"
+msgstr "<0/> Ajout…"
+
+#. 0: stack.state?.persistent_jail ? (hostOS === 'freebsd' ? 'jail' \\: 'container') \\: 'stack'
+#: src/BottomDrawer.svelte
+msgid "Start the {0} to open a shell."
+msgstr "Démarrez {0} pour ouvrir un shell."
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+msgid "Custom image…"
+msgstr "Image personnalisée…"
+
+#: src/CreateJail.svelte
+msgid "Select a base…"
+msgstr "Choisir une base…"
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+msgid "Any OCI image from GHCR, Docker Hub, or a local registry."
+msgstr "Toute image OCI depuis GHCR, Docker Hub ou un registre local."
+
+#. 0: fs.name
+#: src/CreateJail.svelte
+msgid "NFS and SMB shares in \"{0}\" can be added on the Resources tab after creation."
+msgstr "Les partages NFS et SMB de « {0} » peuvent être ajoutés dans l'onglet Ressources après la création."
+
+#: src/CreateJail.svelte
+msgid "Fill in both the host path and mount path inside the "
+msgstr "Renseignez le chemin hôte et le chemin de montage dans "
+
+#: src/CreateJail.svelte
+msgid "Folder paths must start with /."
+msgstr "Les chemins de dossiers doivent commencer par /."
+
+#: src/CreateJail.svelte
+msgid "Mounting / directly is not allowed."
+msgstr "Monter / directement n'est pas autorisé."
+
+#: src/CreateJail.svelte
+msgid "Web port must be a number between 1 and 65535."
+msgstr "Le port web doit être un nombre entre 1 et 65535."
+
+#: src/CreateJail.svelte
+msgid "Web port must be between 1 and 65535."
+msgstr "Le port web doit être compris entre 1 et 65535."
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+msgid "Could not load bases."
+msgstr "Impossible de charger les bases."
+
+#: src/CreateJail.svelte
+msgid "Could not enable Linux containers"
+msgstr "Impossible d'activer les conteneurs Linux"
+
+#. 0: res.status
+#: src/CreateJail.svelte
+msgid "Create failed (HTTP {0})"
+msgstr "Échec de la création (HTTP {0})"
+
+#: src/CreateJail.svelte
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
+#: src/Sidebar.svelte
+#: src/StackDetail.svelte
+msgid "Jail"
+msgstr "Jail"
+
+#. 0: isFreeBSD ? 'Jail' \\: 'Container'
+#: src/CreateJail.svelte
+msgid "{0} creation failed. Check the output below."
+msgstr "La création de {0} a échoué. Consultez la sortie ci-dessous."
+
+#: src/CreateJail.svelte
+#: src/Sidebar.svelte
+msgid "Create a jail"
+msgstr "Créer une jail"
+
+#: src/CreateJail.svelte
+#: src/Sidebar.svelte
+msgid "Create a container"
+msgstr "Créer un conteneur"
+
+#. 0: isFreeBSD ? 'jails' \\: 'containers'
+#: src/CreateJail.svelte
+msgid "No enabled engine on this host supports persistent {0}."
+msgstr "Aucun moteur activé sur cet hôte ne prend en charge les {0} persistants."
+
+#: src/CreateJail.svelte
+#: src/JailDaemons.svelte
+#: src/JailPackages.svelte
+msgid "Retry"
+msgstr "Réessayer"
+
+#: src/CreateJail.svelte
+msgid "Use letters, digits, dashes, or underscores."
+msgstr "Utilisez des lettres, des chiffres, des tirets ou des tirets bas."
+
+#: src/CreateJail.svelte
+msgid "Base"
+msgstr "Base"
+
+#: src/CreateJail.svelte
+msgid "downloads on create"
+msgstr "téléchargé à la création"
+
+#: src/CreateJail.svelte
+msgid "Full FreeBSD base system (/etc/rc, pkg, sshd, cron) without container layers."
+msgstr "Système de base FreeBSD complet (/etc/rc, pkg, sshd, cron) sans couches de conteneur."
+
+#: src/CreateJail.svelte
+msgid "Jail type"
+msgstr "Type de jail"
+
+#: src/CreateJail.svelte
+msgid "Thin"
+msgstr "Fine"
+
+#: src/CreateJail.svelte
+msgid "Thick"
+msgstr "Complète"
+
+#: src/CreateJail.svelte
+msgid "<0/> tags…"
+msgstr "<0/> étiquettes…"
+
+#: src/CreateJail.svelte
+msgid "Version or tag"
+msgstr "Version ou étiquette"
+
+#: src/CreateJail.svelte
+msgid "<0/> Keep running with idle loop (for bare OS images without their own entrypoint)"
+msgstr "<0/> Maintenir en exécution avec une boucle inactive (pour les images OS nues sans point d'entrée)"
+
+#: src/CreateJail.svelte
+msgid "Thin (shared read-only base)"
+msgstr "Fine (base partagée en lecture seule)"
+
+#: src/CreateJail.svelte
+msgid "Thick (independent copy)"
+msgstr "Complète (copie indépendante)"
+
+#: src/CreateJail.svelte
+msgid "Layout"
+msgstr "Disposition"
+
+#: src/CreateJail.svelte
+msgid "Folders"
+msgstr "Dossiers"
+
+#: src/CreateJail.svelte
+#: src/StackDetail.svelte
+msgid "Packages"
+msgstr "Paquets"
+
+#: src/CreateJail.svelte
+msgid "Host network"
+msgstr "Réseau de l'hôte"
+
+#: src/CreateJail.svelte
+msgid "None (isolated)"
+msgstr "Aucun (isolé)"
+
+#: src/CreateJail.svelte
+msgid "Bridge (NAT)"
+msgstr "Bridge (NAT)"
+
+#: src/CreateJail.svelte
+msgid "DHCP / pool if blank"
+msgstr "DHCP / pool si vide"
+
+#: src/CreateJail.svelte
+msgid "Static IP (optional)"
+msgstr "IP statique (facultatif)"
+
+#: src/CreateJail.svelte
+msgid "Web port (optional)"
+msgstr "Port web (facultatif)"
+
+#: src/CreateJail.svelte
+msgid "Packages to pre-install (optional)"
+msgstr "Paquets à préinstaller (facultatif)"
+
+#: src/CreateJail.svelte
+msgid "Host folder path"
+msgstr "Chemin du dossier hôte"
+
+#: src/CreateJail.svelte
+msgid "Browse host folders"
+msgstr "Parcourir les dossiers hôtes"
+
+#. 0: isFreeBSD ? 'jail' \\: 'container'
+#: src/CreateJail.svelte
+msgid "Mount path inside {0}"
+msgstr "Chemin de montage dans {0}"
+
+#. 0: isFreeBSD ? 'jail' \\: 'container'
+#: src/CreateJail.svelte
+msgid "Mount read-only inside the {0}"
+msgstr "Monter en lecture seule dans {0}"
+
+#: src/CreateJail.svelte
+msgid "Folders (optional)"
+msgstr "Dossiers (facultatif)"
+
+#: src/CreateJail.svelte
+msgid "Jail permissions"
+msgstr "Autorisations de la jail"
+
+#: src/CreateJail.svelte
+msgid "Advanced <0/>"
+msgstr "Avancé <0/>"
+
+#: src/CreateJail.svelte
+msgid "<0/> Creating…"
+msgstr "<0/> Création…"
+
+#: src/CreateJail.svelte
+msgid "<0/> Create & Open Shell"
+msgstr "<0/> Créer et ouvrir un shell"
+
+#. 0: isFreeBSD ? 'jail' \\: 'container'
+#: src/Dashboard.svelte
+msgid "Create a persistent {0}"
+msgstr "Créer un(e) {0} persistant(e)"
+
+#: src/Dashboard.svelte
+msgid "Create jail"
+msgstr "Créer une jail"
+
+#: src/Dashboard.svelte
+msgid "Create container"
+msgstr "Créer un conteneur"
+
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
+msgid "Start to upgrade packages"
+msgstr "Démarrer pour mettre à jour les paquets"
+
+#. 0: stack
+#: src/HistoryList.svelte
+msgid "{0} stops briefly while its ZFS filesystem rolls back in place, then starts again."
+msgstr "{0} s'arrête brièvement pendant le retour arrière de son système de fichiers ZFS, puis redémarre."
+
+#: src/HistoryList.svelte
+msgid "Root filesystem and data"
+msgstr "Système de fichiers racine et données"
+
+#: src/HistoryList.svelte
+msgid "Root filesystem"
+msgstr "Système de fichiers racine"
+
+#. 0: r.status
+#: src/JailDaemons.svelte
+msgid "Could not read services (HTTP {0})."
+msgstr "Impossible de lire les services (HTTP {0})."
+
+#: src/JailDaemons.svelte
+msgid "Could not read services."
+msgstr "Impossible de lire les services."
+
+#. 0: service; 1: action; 2: msg
+#. 0: service; 1: action; 2: errMatch[1].trim()
+#: src/JailDaemons.svelte
+#: src/JailDaemons.svelte
+msgid "{0} {1} failed: {2}"
+msgstr "Échec de {0} sur {1} : {2}"
+
+#. 0: noun
+#: src/JailDaemons.svelte
+msgid "Start the {0} to manage its services."
+msgstr "Démarrez {0} pour gérer ses services."
+
+#: src/JailDaemons.svelte
+msgid "Filter services…"
+msgstr "Filtrer les services…"
+
+#. 0: noun
+#: src/JailDaemons.svelte
+msgid "Services detected inside this {0} (rcd, rc.d, systemd, OpenRC, or runit)."
+msgstr "Services détectés dans {0} (rcd, rc.d, systemd, OpenRC ou runit)."
+
+#: src/JailDaemons.svelte
+msgid "<0/> Reading services…"
+msgstr "<0/> Lecture des services…"
+
+#: src/JailDaemons.svelte
+msgid "No services detected yet. Install a service package (such as <0/> or <1/>) on the Packages tab, or run commands directly in Shell."
+msgstr "Aucun service détecté pour l'instant. Installez un paquet de service (comme <0/> ou <1/>) dans l'onglet Paquets, ou lancez des commandes directement dans le Shell."
+
+#. 0: filter.trim()
+#: src/JailDaemons.svelte
+msgid "No services match \"{0}\"."
+msgstr "Aucun service ne correspond à « {0} »."
+
+#: src/JailDaemons.svelte
+msgid "Start at boot"
+msgstr "Lancer au démarrage"
+
+#: src/JailDaemons.svelte
+msgid "Actions"
+msgstr "Actions"
+
+#: src/JailDaemons.svelte
+msgid "Enabled"
+msgstr "Activé"
+
+#: src/JailDaemons.svelte
+msgid "Disabled"
+msgstr "Désactivé"
+
+#. 0: r.status
+#: src/JailPackages.svelte
+msgid "Could not list packages (HTTP {0})."
+msgstr "Impossible de lister les paquets (HTTP {0})."
+
+#: src/JailPackages.svelte
+msgid "Could not list packages."
+msgstr "Impossible de lister les paquets."
+
+#. 0: label; 1: (await res.text()).trim()
+#. 0: label; 1: errMatch[1].trim()
+#: src/JailPackages.svelte
+#: src/JailPackages.svelte
+msgid "{0} failed: {1}"
+msgstr "{0} a échoué : {1}"
+
+#. 0: label
+#: src/JailPackages.svelte
+msgid "{0} complete"
+msgstr "{0} terminé"
+
+#. 0: noun
+#: src/JailPackages.svelte
+msgid "Start the {0} to manage packages."
+msgstr "Démarrez {0} pour gérer les paquets."
+
+#: src/JailPackages.svelte
+msgid "Install packages (e.g. tmux git mosquitto)…"
+msgstr "Installer des paquets (ex. tmux git mosquitto)…"
+
+#: src/JailPackages.svelte
+msgid "<0/> Listing installed packages…"
+msgstr "<0/> Liste des paquets installés…"
+
+#: src/JailPackages.svelte
+msgid "No user-installed packages found yet."
+msgstr "Aucun paquet installé par l'utilisateur pour l'instant."
+
+#: src/JailPackages.svelte
+msgid "Package"
+msgstr "Paquet"
+
+#: src/JailPackages.svelte
+msgid "system"
+msgstr "système"
+
+#. 0: p.name
+#: src/JailPackages.svelte
+msgid "Remove {0}"
+msgstr "Supprimer {0}"
+
+#. 0: s.rootStorage.dataset
+#: src/ServiceResources.svelte
+msgid "ZFS dataset: {0}"
 msgstr ""
+
+#. 0: isFreeBSD ? 'jail' \\: 'container'
+#: src/Sidebar.svelte
+msgid "Persistent {0} with its own shell, packages, and services"
+msgstr "{0} persistant avec son propre shell, ses paquets et ses services"
+
+#: src/StackDetail.svelte
+msgid "Resources"
+msgstr "Ressources"
+
+#~ msgid "at <0/>"
+#~ msgstr "sur <0/>"
+
+#~ msgid "({0}{1} writable<0/>)"
+#~ msgstr "({0}{1} inscriptibles<0/>)"
+
+#: src/StackDetail.svelte
+msgid "Permanently deletes its writable root filesystem<0/>."
+msgstr "Supprime définitivement son système de fichiers racine inscriptible<0/>."
+
+#. 0.0: label(stack); 0: isPersistentJail ? jailNoun \\: 'containers'
+#: src/StackDetail.svelte
+msgid "<0>Delete {0}?</0> Stops it and removes its {0} and its settings in fjord. <1/> <2/>"
+msgstr "<0>Supprimer {0} ?</0> L'arrête et supprime sa définition ({0}) et ses réglages dans fjord. <1/> <2/>"
+
+#. 0.0: label(stack)
+#: src/StackDetail.svelte
+msgid "<0>Stop {0}?</0> Stops it in place. Installed packages and files in its root filesystem stay intact."
+msgstr "<0>Arrêter {0} ?</0> L'arrête sur place. Les paquets installés et les fichiers du système racine restent intacts."
+
+#: src/CreateJail.svelte
+msgid "FreeBSD release"
+msgstr "Version FreeBSD"
+
+#: src/CreateJail.svelte
+msgid "Full FreeBSD base system (/etc/rc, pkg, sshd, cron) cached locally via AppJail."
+msgstr "Système de base FreeBSD complet (/etc/rc, pkg, sshd, cron) mis en cache localement via AppJail."
+
+#: src/CreateJail.svelte
+msgid "Full FreeBSD base system (/etc/rc, pkg, sshd, cron) via AppJail. Downloads base.txz on first create."
+msgstr "Système de base FreeBSD complet (/etc/rc, pkg, sshd, cron) via AppJail. Télécharge base.txz à la première création."
+
+#: src/CreateJail.svelte
+msgid "<0/> Loading bases…"
+msgstr "<0/> Chargement des bases…"
+
+#: src/CreateJail.svelte
+msgid "Filter FreeBSD, base.txz, or Linux bases…"
+msgstr "Filtrer les bases FreeBSD, base.txz ou Linux…"
+
+#: src/CreateJail.svelte
+msgid "Filter bases…"
+msgstr "Filtrer les bases…"
+
+#: src/CreateJail.svelte
+msgid "Filter bases"
+msgstr "Filtrer les bases"
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+msgid "Linux OCI"
+msgstr "Linux OCI"
+
+#: src/CreateJail.svelte
+msgid "FreeBSD OCI"
+msgstr "FreeBSD OCI"
+
+#: src/CreateJail.svelte
+msgid "FreeBSD Release (base.txz)"
+msgstr "Version FreeBSD (base.txz)"
+
+#: src/CreateJail.svelte
+msgid "AppJail is not installed."
+msgstr "AppJail n'est pas installé."
+
+#: src/CreateJail.svelte
+msgid "AppJail is turned off."
+msgstr "AppJail est désactivé."
+
+#: src/CreateJail.svelte
+msgid "Enable AppJail"
+msgstr "Activer AppJail"
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+msgid "Open Extensions"
+msgstr "Ouvrir Extensions"
+
+#: src/CreateJail.svelte
+msgid "<0/> Checking FreeBSD releases…"
+msgstr "<0/> Vérification des versions FreeBSD…"
+
+#: src/CreateJail.svelte
+msgid "Linux (Ubuntu, Debian, Alpine…)"
+msgstr "Linux (Ubuntu, Debian, Alpine…)"
+
+#: src/CreateJail.svelte
+msgid "Linuxulator is not set up."
+msgstr "Linuxulator n'est pas configuré."
+
+#: src/CreateJail.svelte
+msgid "Linux containers are turned off."
+msgstr "Les conteneurs Linux sont désactivés."
+
+#: src/CreateJail.svelte
+msgid "Enable Linux"
+msgstr "Activer Linux"
+
+#: src/CreateJail.svelte
+msgid ".NET, WireGuard, Vault"
+msgstr ".NET, WireGuard, Vault"
+
+#: src/CreateJail.svelte
+msgid "ping, traceroute"
+msgstr "ping, traceroute"
+
+#: src/CreateJail.svelte
+msgid "PostgreSQL, shared memory"
+msgstr "PostgreSQL, mémoire partagée"
+
+#: src/BottomDrawer.svelte
+msgid "Panel width"
+msgstr "Largeur du panneau"
+
+#: src/BottomDrawer.svelte
+msgid "Drag panel to Bottom, Left, Right, or Full · double-click bar to toggle Full"
+msgstr "Faites glisser le panneau en Bas, à Gauche, à Droite ou en Plein · double-cliquez sur la barre pour basculer en Plein"
+
+#. 0: activeShellCount; 1: activeShellCount === 1 ? '' \\: 's'
+#: src/BottomDrawer.svelte
+msgid "{0} active persistent shell{1}"
+msgstr "{0} shell persistant actif{1}"
+
+#: src/BottomDrawer.svelte
+msgid "Drag panel to Bottom, Left, Right, or Full · double-click to toggle Full"
+msgstr "Faites glisser le panneau en Bas, à Gauche, à Droite ou en Plein · double-cliquez pour basculer en Plein"
+
+#: src/BottomDrawer.svelte
+msgid "Panel position"
+msgstr "Position du panneau"
+
+#: src/BottomDrawer.svelte
+msgid "Dock panel at bottom"
+msgstr "Ancrer le panneau en bas"
+
+#: src/BottomDrawer.svelte
+msgid "Bottom"
+msgstr "Bas"
+
+#: src/BottomDrawer.svelte
+msgid "Dock panel on the left"
+msgstr "Ancrer le panneau à gauche"
+
+#: src/BottomDrawer.svelte
+msgid "Left"
+msgstr "Gauche"
+
+#: src/BottomDrawer.svelte
+msgid "Dock panel on the right"
+msgstr "Ancrer le panneau à droite"
+
+#: src/BottomDrawer.svelte
+msgid "Right"
+msgstr "Droite"
+
+#: src/BottomDrawer.svelte
+msgid "Return to split view"
+msgstr "Revenir à la vue scindée"
+
+#: src/BottomDrawer.svelte
+msgid "Expand panel to full pane"
+msgstr "Agrandir le panneau"
+
+#: src/BottomDrawer.svelte
+msgid "Full"
+msgstr "Plein"
+
+#: src/BottomDrawer.svelte
+msgid "<0/> Output <1/>"
+msgstr "<0/> Sortie <1/>"
+
+#: src/BottomDrawer.svelte
+#: src/StackDetail.svelte
+msgid "<0/> Shell <1/>"
+msgstr "<0/> Shell <1/>"
+
+#. 0: activeShellCount; 1: activeShellCount === 1 ? '' \\: 's'
+#: src/BottomDrawer.svelte
+msgid "· <0/> {0} shell{1}"
+msgstr "· <0/> {0} shell{1}"
+
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
+msgid "<0/> Open Shell"
+msgstr "<0/> Ouvrir le shell"
+
+#: src/Shell.svelte
+msgid "Open another shell session (up to 4)"
+msgstr "Ouvrir une autre session shell (jusqu'à 4)"
+
+#. 0: jailNoun
+#: src/StackDetail.svelte
+msgid "Open interactive shell in this {0}"
+msgstr "Ouvrir un shell interactif dans {0}"
+
+#. 0: jailNoun
+#: src/StackDetail.svelte
+msgid "Start the {0} to open a shell"
+msgstr "Démarrez {0} pour ouvrir un shell"
+
+#. 0: s.num; 1: s.name
+#: src/Shell.svelte
+msgid "Shell {0}: {1} (double-click to rename)"
+msgstr "Shell {0} : {1} (double-cliquez pour renommer)"
+
+#. 0: s.num
+#: src/Shell.svelte
+msgid "Shell {0} (double-click to rename)"
+msgstr "Shell {0} (double-cliquez pour renommer)"
+
+#: src/Shell.svelte
+msgid "Double-click to rename shell"
+msgstr "Double-cliquez pour renommer le shell"
+
+#. 0: currentNum
+#: src/Shell.svelte
+msgid "Rename active shell (clear to reset to {0})"
+msgstr "Renommer le shell actif (effacez pour revenir à {0})"
+
+#: src/Shell.svelte
+msgid "Rename shell"
+msgstr "Renommer le shell"
+
+#: src/ServiceResources.svelte
+msgid "Copy ZFS dataset"
+msgstr "Copier le jeu de données ZFS"
+
+#: src/AddMount.svelte
+msgid "Mount into <0/> (then <1>Save & Apply</1> to make it live)."
+msgstr "Monter dans <0/> (puis <1>Enregistrer et appliquer</1> pour l'activer)."
+
+#: src/StackDetail.svelte
+msgid "Unsaved changes"
+msgstr "Modifications non enregistrées"
+
+#: src/StackDetail.svelte
+msgid "Save changes and apply them to the running services"
+msgstr "Enregistrer les modifications et les appliquer aux services en cours"
+
+#: src/StackDetail.svelte
+msgid "Save & Apply"
+msgstr "Enregistrer et appliquer"
+
+#. 0: noun
+#: src/JailPackages.svelte
+msgid "Upgrade installed packages inside this {0}"
+msgstr "Mettre à jour les paquets installés dans {0}"
+
+#: src/JailPackages.svelte
+msgid "<0/> Upgrade all…"
+msgstr "<0/> Tout mettre à jour…"
+
+#: src/JailPackages.svelte
+msgid "this package"
+msgstr "ce paquet"
+
+#. 0: confirmInstall.length
+#: src/JailPackages.svelte
+msgid "these {0} packages"
+msgstr "ces {0} paquets"
+
+#. 0: stackName
+#: src/JailPackages.svelte
+msgid "Install <0/> in {0}?"
+msgstr "Installer <0/> dans {0} ?"
+
+#. 0: confirmInstall.length === 1 ? 'this package' \\: `these ${confirmInstall.length} packages`
+#: src/JailPackages.svelte
+msgid "Downloads and installs {0} and required dependencies."
+msgstr "Télécharge et installe {0} ainsi que ses dépendances."
+
+#. 0: stackName
+#: src/JailPackages.svelte
+msgid "Upgrade all packages in {0}?"
+msgstr "Mettre à jour tous les paquets dans {0} ?"
+
+#: src/JailPackages.svelte
+#: src/StackDetail.svelte
+msgid "Upgrade"
+msgstr "Mettre à jour"
+
+#: src/JailPackages.svelte
+msgid "Package output"
+msgstr "Sortie du gestionnaire de paquets"
+
+#: src/JailPackages.svelte
+msgid "Running package manager…"
+msgstr "Exécution du gestionnaire de paquets…"
+
+#. 0: filteredPackages.length; 1: packages.length
+#: src/JailPackages.svelte
+msgid "{0} of {1} packages"
+msgstr "{0} sur {1} paquets"
+
+#. 0: packages.length; 1: packages.length === 1 ? '' \\: 's'
+#: src/JailPackages.svelte
+msgid "{0} user-installed package{1}"
+msgstr "{0} paquet installé par l'utilisateur{1}"
+
+#: src/JailPackages.svelte
+msgid "Filter installed packages…"
+msgstr "Filtrer les paquets installés…"
+
+#. 0: filter.trim()
+#: src/JailPackages.svelte
+msgid "No installed packages match \"{0}\"."
+msgstr "Aucun paquet installé ne correspond à « {0} »."
+
+#: src/JailPackages.svelte
+msgid "Remove with unused deps?"
+msgstr "Supprimer avec les dépendances inutilisées ?"
+
+#: src/JailPackages.svelte
+msgid "Remove…"
+msgstr "Supprimer…"
+
+#: src/CreateJail.svelte
+msgid "Unpacked once from a base image and yours from then on: its root filesystem, packages, and services stay intact across restarts and updates."
+msgstr "Décompressé une seule fois depuis une image de base puis entièrement à vous : son système de fichiers racine, ses paquets et ses services restent intacts après les redémarrages et mises à jour."
+
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
+msgid "Upgrade packages in place (never replaces /)"
+msgstr "Mettre à jour les paquets sur place (ne remplace jamais /)"
+
+#. 0: start; 1: end; 2: noun
+#: src/KeepUpToDate.svelte
+msgid "Between {0} and {1}, fjord saves a ZFS restore point (when enabled) and upgrades installed packages in place while running. The base image was unpacked once at creation and is never pulled again: this {2} is yours."
+msgstr "Entre {0} et {1}, fjord enregistre un point de restauration ZFS (si activé) et met à jour les paquets installés à chaud. L'image de base a été décompressée une seule fois à la création et n'est plus jamais téléchargée : cet environnement ({2}) est à vous."
+
+#. 0: start; 1: end
+#: src/KeepUpToDate.svelte
+msgid "The base image was unpacked once at creation and is yours from then on (fjord never pulls a new base image over it). Turning this on upgrades installed packages in place between {0} and {1} while running."
+msgstr "L'image de base a été décompressée une seule fois à la création et vous appartient depuis (fjord ne télécharge plus jamais de nouvelle image par-dessus). Activer ceci met à jour les paquets installés à chaud entre {0} et {1}."
+
+#: src/JailPackages.svelte
+msgid "Upgrades installed packages in place (never pulls a new base image) after saving a restore point when enabled."
+msgstr "Met à jour les paquets installés sur place (ne télécharge jamais une nouvelle image de base) après avoir enregistré un point de restauration si activé."
+
+#: src/ServiceResources.svelte
+msgid "created from"
+msgstr "créé depuis"
+
+#. 0: jailNoun
+#: src/StackDetail.svelte
+msgid "Upgrade packages in place inside this {0} (never replaces /)"
+msgstr "Mettre à jour les paquets sur place dans {0} (ne remplace jamais /)"
+
+#: src/StackDetail.svelte
+msgid "<0/> Upgrade packages…"
+msgstr "<0/> Mettre à jour les paquets…"
+
+#. 0.0: label(stack)
+#: src/StackDetail.svelte
+msgid "<0>Upgrade packages in {0}?</0> Upgrades installed packages in place after saving a restore point when enabled. The base image is never pulled again and your root filesystem stays intact."
+msgstr "<0>Mettre à jour les paquets dans {0} ?</0> Met à jour les paquets installés sur place après un point de restauration si activé. L'image de base n'est plus jamais téléchargée et le système racine reste intact."
+
+#: src/Settings.svelte
+msgid "Existing jails"
+msgstr "Jails existantes"
+
+#: src/Settings.svelte
+msgid "Existing containers"
+msgstr "Conteneurs existants"
+
+#: src/Settings.svelte
+msgid "Jails"
+msgstr "Jails"
+
+#: src/Settings.svelte
+msgid "Persistent containers"
+msgstr "Conteneurs persistants"
+
+#. 0: about?.os === 'freebsd' ? 'Jails' \\: 'Persistent containers'; 1: about?.os === 'freebsd' ? "jail's" \\: "container's"; 2: au?.jailsOn ?? 0; 3: au?.jailsTotal ?? 0
+#: src/Settings.svelte
+msgid "{0} are set individually in each {1} Settings tab: {2} of {3} on."
+msgstr "{0} se règlent individuellement dans l'onglet Paramètres de chaque {1} : {2} sur {3} activés."
+
+#: src/SetupReady.svelte
+msgid "optional"
+msgstr "facultatif"
+
+#: src/SetupReady.svelte
+msgid "Run Linux container images and distros via Linuxulator. You can also turn this on later in Settings → Extensions."
+msgstr "Exécutez des images et distributions Linux via Linuxulator. Vous pourrez aussi activer cela plus tard dans Paramètres → Extensions."
+
+#: src/SetupReady.svelte
+msgid "Pick podman or AppJail above to enable Linux containers."
+msgstr "Choisissez podman ou AppJail ci-dessus pour activer les conteneurs Linux."
+
+#: src/Settings.svelte
+msgid "Pull and run Linux container images via Linuxulator, and show Linux catalogs in Settings → Catalogs."
+msgstr "Récupérez et exécutez des images Linux via Linuxulator, et affichez les catalogues Linux dans Paramètres → Catalogues."
+
+#: src/JailDaemons.svelte
+msgid "Starting"
+msgstr "Démarrage"
+
+#: src/JailDaemons.svelte
+msgid "Stopping"
+msgstr "Arrêt"
+
+#: src/JailDaemons.svelte
+msgid "Restarting"
+msgstr "Redémarrage"
+
+#: src/JailDaemons.svelte
+msgid "Enabling"
+msgstr "Activation"
+
+#: src/JailDaemons.svelte
+msgid "Disabling"
+msgstr "Désactivation"
+
+#: src/JailDaemons.svelte
+msgid "Started"
+msgstr "Démarré"
+
+#: src/JailDaemons.svelte
+msgid "Restarted"
+msgstr "Redémarré"
+
+#: src/JailDaemons.svelte
+msgid "Enabled at boot:"
+msgstr "Activé au démarrage :"
+
+#: src/JailDaemons.svelte
+msgid "Disabled at boot:"
+msgstr "Désactivé au démarrage :"
+
+#. 0: filteredServices.length; 1: services.length
+#: src/JailDaemons.svelte
+msgid "{0} of {1} services"
+msgstr "{0} sur {1} services"
+
+#. 0: runningCount; 1: services.length; 2: services.length === 1 ? '' \\: 's'
+#: src/JailDaemons.svelte
+msgid "{0} running of {1} service{2}"
+msgstr "{0} actif sur {1} service{2}"
+
+#: src/JailDaemons.svelte
+msgid "Service failed:"
+msgstr "Échec du service :"
+
+#: src/JailDaemons.svelte
+msgid "Last service output:"
+msgstr "Dernière sortie du service :"
+
+#: src/JailDaemons.svelte
+msgid "Running service command…"
+msgstr "Exécution de la commande de service…"
+
+#: src/JailDaemons.svelte
+msgid "Disabling…"
+msgstr "Désactivation…"
+
+#: src/DirPicker.svelte
+msgid "root (/)"
+msgstr "racine (/)"
+
+#: src/DirPicker.svelte
+msgid "<0/> does not exist yet. Click <1>Create & select</1> below or pick another folder."
+msgstr "<0/> n'existe pas encore. Cliquez sur <1>Créer et choisir</1> ci-dessous ou choisissez un autre dossier."
+
+#: src/DirPicker.svelte
+msgid "No sub-directories yet. Create one below or select this folder."
+msgstr "Aucun sous-dossier pour l'instant. Créez-en un ci-dessous ou choisissez ce dossier."
+
+#: src/DirPicker.svelte
+msgid "New folder name (e.g. containers or media/movies)"
+msgstr "Nom du nouveau dossier (ex. containers ou media/movies)"
+
+#. 0: targetNewPath
+#: src/DirPicker.svelte
+msgid "Create {0} and open it"
+msgstr "Créer {0} et l'ouvrir"
+
+#: src/DirPicker.svelte
+msgid "Open"
+msgstr "Ouvrir"
+
+#: src/DirPicker.svelte
+msgid "Open a folder or type a new folder name above."
+msgstr "Ouvrez un dossier ou saisissez un nouveau nom ci-dessus."
+
+#. 0: targetNewPath
+#. 0: path
+#. 0: targetNewPath
+#. 0: path
+#: src/DirPicker.svelte
+#: src/DirPicker.svelte
+#: src/DirPicker.svelte
+#: src/DirPicker.svelte
+msgid "Select {0}"
+msgstr "Choisir {0}"
+
+#. 0: targetNewPath
+#: src/DirPicker.svelte
+msgid "Create and select {0}"
+msgstr "Créer et choisir {0}"
+
+#. 0: targetNewPath
+#: src/DirPicker.svelte
+msgid "Create & select {0}"
+msgstr "Créer et choisir {0}"
+
+#. 0: fmtBytes(p.availableBytes)
+#. 0: fmtPoolBytes(p.availableBytes)
+#: src/Settings.svelte
+#: src/SetupWizard.svelte
+msgid "· {0} free"
+msgstr "· {0} libres"
+
+#: src/Settings.svelte
+#: src/SetupWizard.svelte
+msgid "Pool"
+msgstr "Pool"
+
+#: src/SetupWizard.svelte
+msgid "Creates <0/> so every new app gets its own dataset and restore points (existing folders in <1/> stay untouched)."
+msgstr "Crée <0/> afin que chaque nouvelle application ait son propre jeu de données et ses points de restauration (les dossiers existants dans <1/> restent intacts)."
+
+#: src/SetupWizard.svelte
+msgid "Disabled while Linux containers are off (<0>Welcome</0>)."
+msgstr "Désactivé tant que les conteneurs Linux sont arrêtés (<0>Bienvenue</0>)."
+
+#: src/CreateJail.svelte
+msgid "Relabel host folder so containers can access it under SELinux (:z)"
+msgstr "Réétiqueter le dossier hôte pour que les conteneurs puissent y accéder sous SELinux (:z)"
+
+#: src/CreateJail.svelte
+msgid "SELinux (:z)"
+msgstr "SELinux (:z)"
+
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
+msgid "Linux image via FreeBSD Linuxulator"
+msgstr "Image Linux via FreeBSD Linuxulator"
+
+#: src/CreateJail.svelte
+msgid "Recommended"
+msgstr "Recommandé"
+
+#. 0: msg
+#. 0: msg
+#: src/Shell.svelte
+#: src/Shell.svelte
+msgid "Could not rename shell: {0}"
+msgstr "Impossible de renommer le shell : {0}"
+
+#: src/Shell.svelte
+#: src/Shell.svelte
+msgid "Could not rename shell"
+msgstr "Impossible de renommer le shell"
+
+#. 0: s.rootStorage.writableMore ? 'more than ' \\: ''; 1: humanBytes(s.rootStorage.writableBytes); 2: humanBytes(s.rootStorage.totalBytes)
+#: src/ServiceResources.svelte
+msgid "{0}{1} persistent · {2} total"
+msgstr "{0}{1} persistants · {2} au total"
+
+#. 0: s.rootStorage.writableMore ? 'more than ' \\: ''; 1: humanBytes(s.rootStorage.totalBytes)
+#: src/ServiceResources.svelte
+msgid "{0}{1} used"
+msgstr "{0}{1} utilisés"
+
+#. 0: s.rootStorage.writableMore ? 'more than ' \\: ''; 1: humanBytes(s.rootStorage.writableBytes)
+#: src/ServiceResources.svelte
+msgid "{0}{1} persistent"
+msgstr "{0}{1} persistants"
+
+#: src/ServiceResources.svelte
+msgid "Disk usage"
+msgstr "Espace disque"
+
+#. 0: humanBytes(s.rootStorage.writableBytes); 1: humanBytes(s.rootStorage.totalBytes)
+#: src/ServiceResources.svelte
+msgid "{0} persistent (added here) · {1} total with shared base"
+msgstr "{0} persistants (ajoutés ici) · {1} au total avec la base partagée"
+
+#: src/ServiceResources.svelte
+msgid "About persistent disk usage"
+msgstr "À propos de l'espace disque persistant"
+
+#: src/ServiceResources.svelte
+msgid "Persistent is the packages and files added here. Total includes the shared base image."
+msgstr "Persistant correspond aux paquets et fichiers ajoutés ici. Le total inclut l'image de base partagée."
+
+#: src/ServiceResources.svelte
+msgid "Persistent is the packages and files added here on top of the base image."
+msgstr "Persistant correspond aux paquets et fichiers ajoutés ici par-dessus l'image de base."
+
+#: src/SetupWizard.svelte
+msgid "UFS (no ZFS)"
+msgstr "UFS (sans ZFS)"
+
+#: src/SetupWizard.svelte
+msgid "Running FreeBSD on UFS without ZFS"
+msgstr "FreeBSD s'exécute sur UFS sans ZFS"
+
+#: src/SetupWizard.svelte
+msgid "Recheck pools"
+msgstr "Revérifier les pools"
+
+#: src/SetupWizard.svelte
+msgid "Automatic pre-update data snapshots and 1-click data rollbacks are unavailable."
+msgstr "Les instantanés automatiques avant mise à jour et les restaurations en 1 clic ne sont pas disponibles."
+
+#~ msgid "Podman uses full-copy <0>vfs</0> layers instead of instant copy-on-write ZFS clones."
+#~ msgstr "Podman utilise des couches <0>vfs</0> en copie complète au lieu de clones ZFS instantanés."
+
+#: src/SetupWizard.svelte
+msgid "Without a ZFS pool:"
+msgstr "Sans pool ZFS :"
+
+#: src/SetupWizard.svelte
+msgid "I understand, use UFS plain folders on this host"
+msgstr "Je comprends, utiliser des dossiers UFS simples sur cet hôte"
+
+#: src/SetupWizard.svelte
+msgid "No ZFS pool detected; app data will use plain folders on the host filesystem."
+msgstr "Aucun pool ZFS détecté ; les données des applications utiliseront des dossiers simples."
+
+#: src/SetupWizard.svelte
+msgid "Continue on UFS"
+msgstr "Continuer sur UFS"
+
+#: src/SetupWizard.svelte
+msgid "Continue"
+msgstr "Continuer"
+
+#: src/SetupWizard.svelte
+#: src/SetupWizard.svelte
+msgid "Continue anyway"
+msgstr "Continuer quand même"
+
+#: src/SetupWizard.svelte
+msgid "Host setup is not finished"
+msgstr "La configuration de l'hôte n'est pas terminée"
+
+#. 0: setupPending; 1: setupPending === 1 ? '' \\: 's'
+#: src/SetupWizard.svelte
+msgid "{0} setup step{1} still need to run. Apps may fail to start until you finish them here or later in System → Checks."
+msgstr "{0} étape{1} de configuration doivent encore être exécutées. Les applications risquent de ne pas démarrer tant qu'elles ne sont pas terminées ici ou plus tard dans Système → Vérifications."
+
+#: src/SetupWizard.svelte
+#: src/SetupWizard.svelte
+msgid "Host setup"
+msgstr "Configuration de l'hôte"
+
+#: src/SetupWizard.svelte
+msgid "Pick the engines you want and let fjord get this host ready to run apps."
+msgstr "Choisissez les moteurs souhaités et laissez fjord préparer cet hôte à exécuter des applications."
+
+#: src/SetupWizard.svelte
+msgid "Each app update copies every image file instead of sharing unchanged files, so installs are slower and use more disk space."
+msgstr "Chaque mise à jour d'application copie tous les fichiers de l'image au lieu de partager les fichiers inchangés, ce qui ralentit les installations et utilise plus d'espace disque."
+
+#: src/Sidebar.svelte
+msgid "No stacks match."
+msgstr "Aucune pile ne correspond."
+
+#: src/Sidebar.svelte
+msgid "No stacks yet."
+msgstr "Aucune pile pour l'instant."
+
+#: src/Settings.svelte
+msgid "24-hour"
+msgstr "24 heures"
+
+#: src/Settings.svelte
+msgid "12-hour"
+msgstr "12 heures"
+
+#: src/Settings.svelte
+msgid "ISO 8601"
+msgstr "ISO 8601"
+
+#. 0: ' '
+#: src/StackDetail.svelte
+msgid "{0}at <0/>"
+msgstr "{0}à <0/>"
+
+#. 0: ' '; 1: rs.writableMore ? 'more than ' \\: ''; 2: fmtBytes(rs.writableBytes)
+#: src/StackDetail.svelte
+msgid "{0}({1}{2} writable<0/>)"
+msgstr "{0}({1}{2} persistants<0/>)"

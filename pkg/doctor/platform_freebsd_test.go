@@ -259,7 +259,7 @@ func TestAppjailPfPlannedBeforeAppjailInstalled(t *testing.T) {
 
 func TestLinuxulatorCheckMetadata(t *testing.T) {
 	c := linuxulatorCheck()
-	if c.ID != "linuxulator" || !c.Optional || !c.HostOnly || c.Engine != "podman" {
+	if c.ID != "linuxulator" || !c.Optional || !c.HostOnly || c.Engine != "" {
 		t.Fatalf("unexpected linuxulator metadata: %+v", c)
 	}
 	if c.Install == nil || c.Action == "" {

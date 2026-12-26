@@ -260,20 +260,23 @@ func (s *server) provisionBindDirsCreated(st *stack.Stack, env map[string]string
 	enforcing := selinuxEnforcingFn()
 	for _, b := range composepkg.BindMounts(st.Compose, env) {
 		clean := filepath.Clean(b.Source)
-		if !anywhere && !strings.HasPrefix(clean, root) {
+		canCreate := anywhere || strings.HasPrefix(clean, root)
+		if !canCreate && !enforcing {
 			continue // jailed fjordd: outside the managed root is not ours to create
 		}
 		// A file mounted on its own (one config file) is there already:
 		// only missing folders are made.
 		created := false
-		if fi, err := os.Stat(clean); err != nil || fi.IsDir() {
-			// Never through a link a container could have planted (review
-			// 1.3): a dangling one in its data folder made fjord create and
-			// chown the folder it named, wherever that was.
-			created, err = manifest.MkdirOwned(clean, 0o755, uid, gid)
-			if err != nil {
-				problems = append(problems, fmt.Sprintf("bind mount %s: cannot create: %v", clean, err))
-				continue
+		if canCreate {
+			if fi, err := os.Stat(clean); err != nil || fi.IsDir() {
+				// Never through a link a container could have planted (review
+				// 1.3): a dangling one in its data folder made fjord create and
+				// chown the folder it named, wherever that was.
+				created, err = manifest.MkdirOwned(clean, 0o755, uid, gid)
+				if err != nil {
+					problems = append(problems, fmt.Sprintf("bind mount %s: cannot create: %v", clean, err))
+					continue
+				}
 			}
 		}
 		if created {

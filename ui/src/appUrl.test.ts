@@ -133,3 +133,23 @@ describe('safeHttpUrl', () => {
     expect(safeHttpUrl(undefined)).toBe('');
   });
 });
+
+describe('persistent jails without web UI', () => {
+  it('omits Open URL on a bare persistent jail on its own LAN IP unless a web port is configured', () => {
+    const bareJail = {
+      compose: 'services:\n  runtime:\n    image: ghcr.io/freebsd/freebsd-runtime:15.2\n',
+      ownAddress: true,
+      linkHost: '192.168.1.50',
+      state: { persistent_jail: true, origin: { type: 'jail' } },
+    };
+    expect(appUrl(bareJail)).toBe('');
+
+    const webJail = {
+      ...bareJail,
+      compose:
+        'x-fjord:\n  info:\n    web_port: 8080\nservices:\n  runtime:\n    image: ghcr.io/freebsd/freebsd-runtime:15.2\n    ports:\n      - "8080:8080"\n',
+      state: { persistent_jail: true, origin: { type: 'jail' } },
+    };
+    expect(appUrl(webJail)).toBe('http://192.168.1.50:8080');
+  });
+});

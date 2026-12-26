@@ -318,10 +318,35 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 			cleanAllow = append(cleanAllow, a)
 		}
 	}
-	cleanMounts, merr := engine.ValidateJailMounts(req.Mounts, s.fjordRoot)
-	if merr != nil {
-		http.Error(w, merr.Error(), http.StatusBadRequest)
+	engName, be, pj, ok := s.persistentJailBackend(req.Engine)
+	if !ok {
+		http.Error(w, "no enabled engine supports persistent jails on this host", http.StatusBadRequest)
 		return
+	}
+	caps := be.Capabilities()
+	hostOS := s.effectiveOS()
+
+	var cleanMounts []string
+	seenDst := map[string]bool{}
+	for _, m := range req.Mounts {
+		if strings.TrimSpace(m) == "" {
+			continue
+		}
+		src, dst, ro, selinux, merr := engine.ValidateJailMountWithOptions(m, s.fjordRoot)
+		if merr != nil {
+			http.Error(w, merr.Error(), http.StatusBadRequest)
+			return
+		}
+		if selinux != "" && (hostOS == "freebsd" || caps.DirectorBundles) {
+			http.Error(w, fmt.Sprintf("SELinux mount option :%s is not supported on this host or engine", selinux), http.StatusBadRequest)
+			return
+		}
+		if seenDst[dst] {
+			http.Error(w, fmt.Sprintf("duplicate mount destination %q", dst), http.StatusBadRequest)
+			return
+		}
+		seenDst[dst] = true
+		cleanMounts = append(cleanMounts, src+":"+dst+engine.FormatJailMountOpt(ro, selinux))
 	}
 	var cleanPkgs []string
 	for _, p := range req.Packages {
@@ -338,19 +363,12 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 	req.Allow = cleanAllow
 	req.Mounts = cleanMounts
 
-	engName, be, pj, ok := s.persistentJailBackend(req.Engine)
-	if !ok {
-		http.Error(w, "no enabled engine supports persistent jails on this host", http.StatusBadRequest)
-		return
-	}
-	caps := be.Capabilities()
 	isNativeRel := isNativeFreeBSDReleaseRef(req.Release)
 	if isNativeRel && !caps.NativeReleases {
 		http.Error(w, engName+" does not support native FreeBSD base releases", http.StatusBadRequest)
 		return
 	}
 
-	hostOS := s.effectiveOS()
 	if hostOS == "freebsd" {
 		if strings.HasPrefix(req.Platform, "linux") {
 			if !caps.LinuxCompat || !s.linuxContainersEnabled() {
@@ -459,6 +477,12 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 	if err := s.manager.Save(st); err != nil {
 		unlock()
 		http.Error(w, "save stack: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if problems := s.provisionBindDirs(st, nil); len(problems) > 0 {
+		_ = s.manager.Delete(name)
+		unlock()
+		http.Error(w, "pre-flight failed:\n  "+strings.Join(problems, "\n  "), http.StatusConflict)
 		return
 	}
 	_ = s.manager.EnsureState(name)

@@ -3,9 +3,11 @@
   import { auth } from './auth';
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
+  import DistroMark from './DistroMark.svelte';
   import EngineMark from './EngineMark.svelte';
   import { fitMenu } from './fitMenu';
   import { appIcons, iconFor, tile, initial } from './appIcons';
+  import { stackJailDistro } from './jailDistro';
   import { hasActiveNotices } from './failureNotices';
   import {
     behind,
@@ -26,7 +28,8 @@
   export let stacksLoaded = false;
   export let stacksFailed: number | null = null;
   export let selectedStack: Stack | null = null;
-  export let currentView: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt' = 'stacks';
+  export let currentView: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt' | 'jail' = 'stacks';
+  export let hostOS = '';
   export let fleet: Record<string, UpdateInfo> = {};
   export let updatingAll = false;
   export let daemonVersion = '';
@@ -37,17 +40,18 @@
   const dispatch = createEventDispatcher<{
     select: Stack;
     navigate: {
-      view: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt';
+      view: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt' | 'jail';
       settingsTab?: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account';
     };
     new: void;
     'update-all': void;
   }>();
 
+  $: isFreeBSD = hostOS === 'freebsd';
   let search = ''; // sidebar stack filter
-  // The sidebar's + menu: the store, Adopt, or a blank stack.
+  // The sidebar's + menu: the store, Adopt, Create jail/container, or a blank stack.
   let newOpen = false;
-  function addBy(how: 'store' | 'adopt' | 'new') {
+  function addBy(how: 'store' | 'adopt' | 'jail' | 'new') {
     newOpen = false;
     if (how === 'new') {
       dispatch('new');
@@ -272,6 +276,11 @@
             >Take over ones started outside fjord</span
           ></button
         >
+        <button on:click={() => addBy('jail')} class="w-full text-left px-3 py-2 hover:bg-fjord-border/50"
+          ><span class="block text-sm font-medium text-fjord-fg-body">{isFreeBSD ? 'Create a jail' : 'Create a container'}</span><span class="block text-xs text-fjord-fg-muted"
+            >Persistent {isFreeBSD ? 'jail' : 'container'} with its own shell, packages, and services</span
+          ></button
+        >
         <button on:click={() => addBy('new')} class="w-full text-left px-3 py-2 hover:bg-fjord-border/50"
           ><span class="block text-sm font-medium text-fjord-fg-body">New stack</span><span class="block text-xs text-fjord-fg-muted"
             >Write the compose file yourself</span
@@ -392,10 +401,15 @@
               <span class="w-2 h-2 rounded-full shrink-0 {dot(stack.status)}"></span>
               {#if iconFor($appIcons, stack)}
                 <img src={iconFor($appIcons, stack)} alt="" draggable="false" class="w-4 h-4 rounded shrink-0 object-contain" />
+              {:else if stack.state?.persistent_jail}
+                <DistroMark distro={stackJailDistro(stack, hostOS)} size={18} rounded="rounded" />
               {:else}
                 <span class="w-4 h-4 rounded shrink-0 flex items-center justify-center text-[9px] font-bold text-fjord-fg" style="background:{tile(label(stack))}">{initial(label(stack))}</span>
               {/if}
               <span class="truncate">{label(stack)}</span>
+              {#if stack.state?.persistent_jail}
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-inset border border-fjord-border text-fjord-fg-muted shrink-0">{isFreeBSD ? 'Jail' : 'Container'}</span>
+              {/if}
               <span class="ml-auto flex items-center gap-1.5 shrink-0">
                 {#if hasActiveNotices(stack.state?.failure_notices)}
                   <span class="text-fjord-danger" data-stack-notice-mark title="Ongoing background failure"><Icon name="alert" size={12} /></span>
@@ -435,7 +449,11 @@
     {#if !stacksLoaded}
       <p class="px-4 py-2 text-xs text-fjord-fg-faint italic">{stacksFailed !== null ? 'Stacks did not load.' : 'Loading…'}</p>
     {:else if filtered.length === 0}
-      <p class="px-4 py-2 text-xs text-fjord-fg-faint italic">No stacks{search || stackFilter !== 'all' ? ' match' : ' yet'}.</p>
+      {#if search || stackFilter !== 'all'}
+        <p class="px-4 py-2 text-xs text-fjord-fg-faint italic">No stacks match.</p>
+      {:else}
+        <p class="px-4 py-2 text-xs text-fjord-fg-faint italic">No stacks yet.</p>
+      {/if}
     {/if}
   </div>
 

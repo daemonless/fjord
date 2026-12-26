@@ -20,23 +20,45 @@
   let checks: Check[] = [];
   let loading = true;
   let loadedOnce = false;
+  let jailed = false;
+  let wantLinux = false;
   // Bound by the wizard to hold its buttons.
   export let running = false;
+  // Bound by the wizard so Continue steps back while setup items remain.
+  export let pendingCount = 0;
   let selected: string[] = [];
 
   $: names = engines.map((e) => e.name);
-  $: p = plan(checks, selected, names) as Plan;
+  $: anyEnginePicked = selected.length > 0;
+  $: includeExtras = wantLinux && anyEnginePicked ? ['linuxulator'] : [];
+  $: p = plan(checks, selected, names, includeExtras) as Plan;
+  $: pendingCount = loadedOnce && !loading ? p.auto.length + p.manual.length : 0;
   $: engineChoice = names.find((n) => selected.includes(n)) || '';
   const label = (n: string) => (n === 'appjail' ? 'AppJail' : n);
+
+  async function syncLinuxSetting(enabled: boolean) {
+    try {
+      await fetch('/api/settings/linux-containers', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+    } catch {}
+  }
 
   async function load() {
     loading = true;
     try {
       const r = await fetch('/api/engine');
-      if (r.ok) engines = (await r.json()).engines || [];
-      // Start with what is already installed ticked, and nothing else:
-      // fjord has no favourite.
-      if (!loadedOnce) selected = engines.filter((e) => e.enabled).map((e) => e.name);
+      if (r.ok) {
+        const d = await r.json();
+        engines = d.engines || [];
+        jailed = Boolean(d.jailed);
+        if (!loadedOnce) {
+          selected = engines.filter((e) => e.enabled).map((e) => e.name);
+          wantLinux = Boolean(d.allowLinuxContainers);
+        }
+      }
       loadedOnce = true;
       checks = selected.length ? (await fetchChecks(selected)).checks : [];
     } catch (e: any) {
@@ -50,6 +72,15 @@
     ran = [];
     term = '';
     await load();
+  }
+  async function toggleLinux() {
+    if (running || !anyEnginePicked) return;
+    wantLinux = !wantLinux;
+    ran = [];
+    term = '';
+    if (engines.some((e) => e.enabled)) {
+      await syncLinuxSetting(wantLinux);
+    }
   }
 
   // What this run did keeps its tick after the re-check drops it from the plan.
@@ -92,6 +123,9 @@
     if (termStatus !== 'error') termStatus = 'idle';
     running = false;
     await load();
+    if (anyEnginePicked && engines.some((e) => e.enabled)) {
+      await syncLinuxSetting(wantLinux);
+    }
   }
 
   let rechecking = false;
@@ -111,7 +145,7 @@
   <p class="text-sm text-fjord-fg-body mb-3">
     {#if names.includes('appjail')}Apps run in FreeBSD jails, with podman, AppJail, or both. Pick what you want:{:else}Apps run in containers, with podman:{/if}
   </p>
-  <div class="grid sm:grid-cols-2 gap-2 mb-6">
+  <div class="grid sm:grid-cols-2 gap-2 {names.includes('appjail') && names.includes('podman') && !jailed ? 'mb-2.5' : 'mb-6'}">
     {#each engines as e (e.name)}
       <label
         class="flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors {selected.includes(e.name)
@@ -127,6 +161,37 @@
       </label>
     {/each}
   </div>
+  {#if names.includes('appjail') && !jailed}
+    <label
+      data-setup-linux-optin
+      class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border mb-6 transition-colors {anyEnginePicked
+        ? wantLinux
+          ? 'border-fjord-accent bg-fjord-accent/10 cursor-pointer'
+          : 'border-fjord-border hover:border-fjord-neutral cursor-pointer'
+        : 'border-fjord-border/60 opacity-60 cursor-not-allowed'}"
+    >
+      <input
+        type="checkbox"
+        checked={wantLinux && anyEnginePicked}
+        disabled={running || !anyEnginePicked}
+        on:change={toggleLinux}
+        class="accent-fjord-accent"
+      />
+      <span class="min-w-0 flex-1">
+        <span class="flex items-center gap-2 flex-wrap">
+          <span class="text-sm font-medium text-fjord-fg">Allow Linux containers (Linuxulator)</span>
+          <span class="text-[10px] font-medium uppercase tracking-wide px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">optional</span>
+        </span>
+        <span class="block text-xs text-fjord-fg-muted">
+          {#if anyEnginePicked}
+            Run Linux container images and distros via Linuxulator. You can also turn this on later in Settings → Extensions.
+          {:else}
+            Pick podman or AppJail above to enable Linux containers.
+          {/if}
+        </span>
+      </span>
+    </label>
+  {/if}
 
   {#if !selected.length}
     <p class="text-sm text-fjord-fg-dim">Pick at least one.</p>

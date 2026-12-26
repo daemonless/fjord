@@ -19,6 +19,17 @@ func TestContainerAddressesTakesPodmansReport(t *testing.T) {
 	if got := containerAddress(c); got != "10.89.0.2" {
 		t.Errorf("address %q", got)
 	}
+
+	multi := libpodContainer{
+		ID:       "def",
+		State:    "running",
+		Networks: []string{"podman", "lan2"},
+		reported: map[string]string{"podman": "10.88.0.4", "lan2": "192.168.86.201"},
+	}
+	addrs := containerAddresses(multi)
+	if addrs["bridge"] != "10.88.0.4" || addrs["lan2"] != "192.168.86.201" {
+		t.Errorf("expected default bridge mapped to 'bridge' alongside 'lan2', got %v", addrs)
+	}
 }
 
 // podman folds consecutive ports into one entry with a range; each port is
