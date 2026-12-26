@@ -26,6 +26,11 @@ async function settle(page, name, secs = 300) {
 async function setupAndSystem(page) {
   await page.goto(BASE + '/?t=' + Date.now() + '#/setup', { waitUntil: 'load' });
   await sleep(2000);
+  const cont = page.getByRole('button', { name: /^Continue/ });
+  if (await cont.isVisible().catch(() => false)) {
+    await cont.click();
+    await sleep(1000);
+  }
   const setup = await page.locator('body').innerText();
   note('Setup: podman only, no AppJail', /Apps run in containers, with podman/.test(setup) && !/AppJail/.test(setup), (setup.split('\n').find((l) => l.startsWith('Apps run')) || '(no heading)'));
   await page.goto(BASE + '/?t=' + Date.now() + '#/system', { waitUntil: 'load' });
