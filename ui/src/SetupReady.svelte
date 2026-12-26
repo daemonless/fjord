@@ -305,10 +305,14 @@
     {#if showAll}
       <div class="mt-2 border border-fjord-border rounded-lg divide-y divide-fjord-border">
         {#each p.all as c (c.id)}
-          <div class="flex items-center gap-2 px-3 py-1.5 text-xs">
-            <Icon name={c.status === 'ok' ? 'check' : 'alert'} size={12} class="shrink-0 {c.status === 'ok' ? 'text-fjord-success' : c.optional ? 'text-fjord-fg-dim' : 'text-fjord-warning'}" />
-            <span class="text-fjord-fg-body">{c.name}</span>
-            <span class="text-fjord-fg-dim truncate">{c.detail || ''}</span>
+          <div class="flex items-start gap-2.5 px-3 py-2 text-xs">
+            <Icon name={c.status === 'ok' ? 'check' : 'alert'} size={13} class="shrink-0 mt-0.5 {c.status === 'ok' ? 'text-fjord-success' : c.optional ? 'text-fjord-fg-dim' : 'text-fjord-warning'}" />
+            <div class="min-w-0 flex-1">
+              <div class="font-medium text-fjord-fg-body">{c.name}</div>
+              {#if c.detail}
+                <div class="text-fjord-fg-dim break-words mt-0.5">{c.detail}</div>
+              {/if}
+            </div>
           </div>
         {/each}
       </div>

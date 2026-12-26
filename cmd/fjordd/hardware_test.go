@@ -212,3 +212,127 @@ func TestStackGPUPersistsStateAndCompose(t *testing.T) {
 		t.Fatalf("expected state.json on disk: %v", err)
 	}
 }
+
+func TestSetDirectorGPUCreatesOCIBlockAndCleansLegacyTopLevelEnv(t *testing.T) {
+	// OCI service with container option but no initial oci: block.
+	base := `services:
+  app:
+    name: app
+    options:
+      - container: 'args:--pull'
+`
+	on, err := setDirectorGPU(base, nil, true, []string{"/dev/dri/renderD128", "/dev/drm/128"}, []int{44}, nil)
+	if err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	var parsed struct {
+		Services map[string]struct {
+			Environment []map[string]string `yaml:"environment"`
+			OCI         struct {
+				Environment []map[string]string `yaml:"environment"`
+			} `yaml:"oci"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(on), &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(parsed.Services["app"].Environment) != 0 {
+		t.Fatalf("expected VIDEO_GID under oci.environment, got top-level %+v", parsed.Services["app"].Environment)
+	}
+	if len(parsed.Services["app"].OCI.Environment) != 1 || parsed.Services["app"].OCI.Environment[0]["VIDEO_GID"] != "44" {
+		t.Fatalf("expected VIDEO_GID under oci.environment, got %+v", parsed.Services["app"].OCI.Environment)
+	}
+
+	// Disabling removes empty oci: mapping cleanly.
+	off, err := setDirectorGPU(on, nil, false, []string{"/dev/dri/renderD128", "/dev/drm/128"}, []int{44}, nil)
+	if err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if strings.Contains(off, "oci:") || strings.Contains(off, "VIDEO_GID") {
+		t.Fatalf("expected empty oci block and VIDEO_GID removed:\n%s", off)
+	}
+
+	// Legacy top-level environment entry is also cleaned on disable.
+	legacy := `services:
+  app:
+    name: app
+    options:
+      - container: 'args:--pull'
+      - device: path dri unhide mode 0755
+    environment:
+      - VIDEO_GID: "44"
+`
+	cleaned, err := setDirectorGPU(legacy, nil, false, nil, []int{44}, nil)
+	if err != nil {
+		t.Fatalf("clean legacy: %v", err)
+	}
+	if strings.Contains(cleaned, "VIDEO_GID") || strings.Contains(cleaned, "path dri") {
+		t.Fatalf("legacy GPU config not cleaned:\n%s", cleaned)
+	}
+}
+
+func TestStackGPUNativeDirectorAndPersistentJailGuard(t *testing.T) {
+	origDetect := detectGPUFn
+	t.Cleanup(func() { detectGPUFn = origDetect })
+	detectGPUFn = func() doctor.GPUInfo {
+		return doctor.GPUInfo{
+			Available: true,
+			Hardware:  true,
+			Vendor:    "Intel",
+			Devices:   []string{"/dev/dri/renderD128", "/dev/drm/128"},
+			GIDs:      []int{44},
+		}
+	}
+
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	s := &server{manager: mgr, fjordRoot: root}
+
+	// Native AppJail stack (empty Compose, non-empty Director) succeeds atomically.
+	native := &stack.Stack{
+		Name: "native-gpu",
+		Director: `services:
+  app:
+    name: app
+    options:
+      - container: 'args:--pull'
+`,
+	}
+	if err := mgr.Save(native); err != nil {
+		t.Fatalf("save native: %v", err)
+	}
+	if err := mgr.SaveState("native-gpu", &stack.State{GPU: &stack.GPUConfig{Mode: "optional"}}); err != nil {
+		t.Fatalf("save state: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/stacks/native-gpu/gpu", bytes.NewReader([]byte(`{"enabled":true}`)))
+	rr := httptest.NewRecorder()
+	s.stackGPU(rr, req, "native-gpu")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("native director gpu enable: status=%d body=%q", rr.Code, rr.Body.String())
+	}
+	reloaded, err := mgr.Get("native-gpu")
+	if err != nil {
+		t.Fatalf("reload native: %v", err)
+	}
+	if !strings.Contains(reloaded.Director, "path drm/128 unhide mode 0660 group 44") || !strings.Contains(reloaded.Director, "VIDEO_GID") {
+		t.Fatalf("native director not updated:\n%s", reloaded.Director)
+	}
+	if reloaded.State == nil || !reloaded.State.GPUEnabled {
+		t.Fatalf("native state not persisted: %+v", reloaded.State)
+	}
+
+	// Persistent jail rejects GPU toggle with 400.
+	pj := &stack.Stack{Name: "devbox", Compose: "services:\n  devbox:\n    image: alpine\n"}
+	if err := mgr.Save(pj); err != nil {
+		t.Fatalf("save pj: %v", err)
+	}
+	if err := mgr.SaveState("devbox", &stack.State{PersistentJail: true}); err != nil {
+		t.Fatalf("save pj state: %v", err)
+	}
+	req2 := httptest.NewRequest(http.MethodPost, "/api/stacks/devbox/gpu", bytes.NewReader([]byte(`{"enabled":true}`)))
+	rr2 := httptest.NewRecorder()
+	s.stackGPU(rr2, req2, "devbox")
+	if rr2.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on persistent jail gpu toggle, got %d body=%q", rr2.Code, rr2.Body.String())
+	}
+}

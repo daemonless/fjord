@@ -334,6 +334,8 @@
 
   let name = '';
   let pendingIcon: PendingIconSelection | null = null;
+  let pendingIconBroken = false;
+  $: if (pendingIcon?.previewUrl) pendingIconBroken = false;
   let showIconPicker = false;
   let jailType: 'thin' | 'thick' = 'thin';
   let network = 'bridge';
@@ -828,8 +830,8 @@
                 aria-label="Choose icon"
                 class="w-9 h-9 rounded-lg border border-fjord-border bg-fjord-inset hover:border-fjord-accent flex items-center justify-center shrink-0 overflow-hidden transition-colors cursor-pointer"
               >
-                {#if pendingIcon}
-                  <img src={pendingIcon.previewUrl} alt="" class="w-6 h-6 object-contain" />
+                {#if pendingIcon && !pendingIconBroken}
+                  <img src={pendingIcon.previewUrl} alt="" class="w-6 h-6 object-contain" on:error={() => (pendingIconBroken = true)} />
                 {:else if isNativeRelease}
                   <DistroMark distro={detectJailDistro(selectedReleaseVer || '15.0-RELEASE')} size={20} tile={false} />
                 {:else if selectedBase}

@@ -31,4 +31,14 @@ vgapci0@pci0:1:0:0:	class=0x030000 rev=0xa1 hdr=0x00 vendor=0x0000 device=0x2684
 			t.Fatalf("got %q, want NVIDIA", got)
 		}
 	})
+
+	t.Run("bhyve virtual framebuffer is ignored", func(t *testing.T) {
+		out := `vgapci0@pci0:0:4:0:	class=0x030000 rev=0x00 hdr=0x00 vendor=0xfb5d device=0x40fb subvendor=0x0000 subdevice=0x0000
+    class      = display
+    subclass   = VGA
+`
+		if got := vendorFromPCIConf(out); got != "" {
+			t.Fatalf("expected bhyve virtual framebuffer to be ignored, got %q", got)
+		}
+	})
 }

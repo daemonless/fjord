@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { TILE } from './appIcons';
 
 function srgbToLinear(c: number): number {
   const s = c / 255;
@@ -51,6 +52,9 @@ describe('P0 UX and accessibility regressions', () => {
     expect(contrastRatio(light['--color-fjord-fg-faint'], light['--color-fjord-bg'])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(light['--color-fjord-accent-text'], light['--color-fjord-bg'])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(light['--color-fjord-accent-text'], light['--color-fjord-card'])).toBeGreaterThanOrEqual(4.5);
+    for (const c of TILE) {
+      expect(contrastRatio('#ffffff', c), `TILE ${c} vs white`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('contains zero em-dashes in active French and English .po entries', () => {

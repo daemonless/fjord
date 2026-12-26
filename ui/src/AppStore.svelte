@@ -200,15 +200,10 @@
     }
   }
 
-  // Inline placeholder: no third-party request (works offline, leaks nothing),
-  // and it can't fail again and loop.
-  const FALLBACK_ICON =
-    'data:image/svg+xml;utf8,' +
-    encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 12h8M12 8v8"/></svg>');
-  function handleImgError(e: Event) {
-    const img = e.target as HTMLImageElement;
-    if (img.src === FALLBACK_ICON) return;
-    img.src = FALLBACK_ICON;
+  let brokenIcons: Record<string, boolean> = {};
+  function markIconBroken(url?: string) {
+    if (!url || brokenIcons[url]) return;
+    brokenIcons = { ...brokenIcons, [url]: true };
   }
 
   function handleDeploy(e: CustomEvent<Record<string, any> & { name?: string }>) {
@@ -396,8 +391,8 @@
           >
             <div class="relative shrink-0">
               <div class="w-9 h-9 rounded-lg bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden">
-                {#if app.icon}
-                  <img src={app.icon} alt={app.name} class="w-6 h-6 object-contain" on:error={handleImgError} />
+                {#if app.icon && !brokenIcons[app.icon]}
+                  <img src={app.icon} alt={app.name} class="w-6 h-6 object-contain" on:error={() => markIconBroken(app.icon)} />
                 {:else}
                   <span class="w-full h-full flex items-center justify-center text-sm font-bold tracking-tight text-white" style="background:{tile(app.name)}">{initial(app.name)}</span>
                 {/if}
@@ -476,8 +471,8 @@
             <div class="flex items-start gap-4 mb-4">
                 <div class="relative shrink-0">
                     <div class="w-12 h-12 rounded-lg bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden">
-                        {#if app.icon}
-                            <img src={app.icon} alt={app.name} class="w-8 h-8 object-contain" on:error={handleImgError} />
+                        {#if app.icon && !brokenIcons[app.icon]}
+                            <img src={app.icon} alt={app.name} class="w-8 h-8 object-contain" on:error={() => markIconBroken(app.icon)} />
                         {:else}
                             <span class="w-full h-full flex items-center justify-center text-base font-bold tracking-tight text-white" style="background:{tile(app.name)}">{initial(app.name)}</span>
                         {/if}
@@ -563,8 +558,8 @@
       <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-xl p-7">
         <div class="flex items-start gap-5">
           <div class="w-16 h-16 rounded-xl bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden shrink-0">
-            {#if detailApp.icon}
-              <img src={detailApp.icon} alt={detailApp.name} class="w-11 h-11 object-contain" on:error={handleImgError} />
+            {#if detailApp.icon && !brokenIcons[detailApp.icon]}
+              <img src={detailApp.icon} alt={detailApp.name} class="w-11 h-11 object-contain" on:error={() => markIconBroken(detailApp?.icon)} />
             {:else}
               <span class="w-full h-full flex items-center justify-center text-xl font-bold tracking-tight text-white" style="background:{tile(detailApp.name)}">{initial(detailApp.name)}</span>
             {/if}
