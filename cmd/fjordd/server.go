@@ -239,6 +239,7 @@ func (s *server) namedEngineMissing(r *http.Request) string {
 func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/catalog/", s.handleCatalogFiles)
 	mux.HandleFunc("/api/catalog/refresh", s.handleCatalogRefresh)
+	mux.HandleFunc("/api/dashboard-icons", s.handleDashboardIcons)
 	mux.HandleFunc("/api/registry/versions", s.handleRegistryVersions)
 	mux.HandleFunc("/api/registry/rolling", s.handleRegistryRolling)
 	mux.HandleFunc("/api/registry/platforms", s.handleRegistryPlatforms)

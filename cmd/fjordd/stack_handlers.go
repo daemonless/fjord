@@ -192,6 +192,19 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(parts) == 2 && parts[1] == "icon" {
+		switch r.Method {
+		case http.MethodGet:
+			s.stackIcon(w, r, parts[0])
+		case http.MethodPut:
+			s.stackIconPut(w, r, parts[0])
+		case http.MethodDelete:
+			s.stackIconDelete(w, r, parts[0])
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
 	if r.Method == http.MethodGet && len(parts) == 2 {
 		switch parts[1] {
 		case "update-check":
@@ -199,9 +212,6 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		case "changes":
 			s.stackChanges(w, r, parts[0])
-			return
-		case "icon":
-			s.stackIcon(w, r, parts[0])
 			return
 		case "exec":
 			s.stackExec(w, r, parts[0])

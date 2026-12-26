@@ -478,7 +478,9 @@ func (p *provider) send(ctx context.Context, method, path string, body io.Reader
 		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+p.key)
-	req.Header.Set("Content-Type", contentType)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	resp, err := p.client().Do(req)
 	if err != nil {
 		var certErr *tls.CertificateVerificationError
@@ -895,14 +897,31 @@ func stackIcon(st *stack.Stack) string {
 
 // sendIcon gives the provider the app's icon for one name, so its list of
 // names shows the same picture fjord does. Only when the provider has no
-// icon or another one for it; best effort: the name works without it, and
-// a provider that predates icons answers 404 or 405 and is left alone.
+// icon or another one for it; clears the provider's icon via DELETE when path
+// is empty and the provider currently has one. Best effort: the name works
+// without it, and a provider that predates icons or icon deletion answers 404
+// or 405 and is left alone.
 func (p *provider) sendIcon(ctx context.Context, h *providerHost, path string) {
 	if path == "" {
+		if h.Icon == "" {
+			return
+		}
+		code, err := p.send(ctx, http.MethodDelete, "/api/v1/hosts/"+url.PathEscape(h.ID)+"/icon", nil, "", nil)
+		switch {
+		case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
+		case err != nil:
+			log.Printf("[names] %s: its icon was not cleared: %v", h.Name, err)
+		default:
+			h.Icon = ""
+		}
 		return
 	}
 	b, err := os.ReadFile(path)
-	if err != nil || len(b) == 0 || len(b) > 256<<10 {
+	if err != nil || len(b) == 0 {
+		return
+	}
+	if len(b) > 256<<10 {
+		log.Printf("[names] %s: icon exceeds 256 KB limit, skipped", h.Name)
 		return
 	}
 	sum := sha256.Sum256(b)

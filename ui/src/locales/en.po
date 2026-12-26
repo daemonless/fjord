@@ -28,6 +28,7 @@ msgstr "{0} and {1}"
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
 #: src/HistoryList.svelte
+#: src/IconPickerModal.svelte
 #: src/InstallWizard.svelte
 #: src/JailPackages.svelte
 #: src/JailPackages.svelte
@@ -397,6 +398,7 @@ msgid "Stack"
 msgstr "Stack"
 
 #: src/AppStore.svelte
+#: src/IconPickerModal.svelte
 #: src/InstallWizard.svelte
 #: src/Shortcuts.svelte
 msgid "Close"
@@ -2907,6 +2909,7 @@ msgstr "Apps run in FreeBSD jails, with podman, AppJail, or both. Pick what you 
 #~ msgid "Welcome"
 #~ msgstr "Welcome"
 
+#: src/IconPickerModal.svelte
 #: src/InstallWizard.svelte
 #: src/SetupWizard.svelte
 #: src/SetupWizard.svelte
@@ -8403,3 +8406,117 @@ msgstr "{0}at <0/>"
 #: src/StackDetail.svelte
 msgid "{0}({1}{2} writable<0/>)"
 msgstr "{0}({1}{2} writable<0/>)"
+
+#: src/App.svelte
+#: src/App.svelte
+msgid "Installed, but could not save the chosen icon."
+msgstr "Installed, but could not save the chosen icon."
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+msgid "Created, but could not save the chosen icon."
+msgstr "Created, but could not save the chosen icon."
+
+#. 0: pendingIcon.label
+#. 0: pendingIcon.label
+#: src/CreateJail.svelte
+#: src/InstallWizard.svelte
+msgid "Icon: {0} (click to change)"
+msgstr "Icon: {0} (click to change)"
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+#: src/InstallWizard.svelte
+#: src/InstallWizard.svelte
+msgid "Choose icon"
+msgstr "Choose icon"
+
+#: src/IconPickerModal.svelte
+msgid "Could not load the icon index."
+msgstr "Could not load the icon index."
+
+#: src/IconPickerModal.svelte
+msgid "Could not update icon"
+msgstr "Could not update icon"
+
+#: src/IconPickerModal.svelte
+msgid "Choose an SVG or PNG file."
+msgstr "Choose an SVG or PNG file."
+
+#: src/IconPickerModal.svelte
+msgid "Icon must be 512 KB or smaller."
+msgstr "Icon must be 512 KB or smaller."
+
+#: src/IconPickerModal.svelte
+msgid "Could not read that file."
+msgstr "Could not read that file."
+
+#: src/IconPickerModal.svelte
+#: src/StackDetail.svelte
+msgid "Could not reset icon"
+msgstr "Could not reset icon"
+
+#. 0: stackDisplayName
+#. 0: stackDisplayName
+#: src/IconPickerModal.svelte
+#: src/IconPickerModal.svelte
+msgid "Choose icon for {0}"
+msgstr "Choose icon for {0}"
+
+#: src/IconPickerModal.svelte
+#: src/IconPickerModal.svelte
+msgid "Search icons"
+msgstr "Search icons"
+
+#: src/IconPickerModal.svelte
+msgid "<0/> Upload SVG or PNG"
+msgstr "<0/> Upload SVG or PNG"
+
+#: src/IconPickerModal.svelte
+msgid "OS Icons"
+msgstr "OS Icons"
+
+#: src/IconPickerModal.svelte
+msgid "<0/> Loading icon index…"
+msgstr "<0/> Loading icon index…"
+
+#. 0: dashboardItems.length
+#: src/IconPickerModal.svelte
+msgid "Type to search {0} icons."
+msgstr "Type to search {0} icons."
+
+#: src/IconPickerModal.svelte
+msgid "No dashboard icons match that search."
+msgstr "No dashboard icons match that search."
+
+#: src/IconPickerModal.svelte
+msgid "Dashboard Icons"
+msgstr "Dashboard Icons"
+
+#: src/IconPickerModal.svelte
+msgid "Reset to default"
+msgstr "Reset to default"
+
+#: src/IconPickerModal.svelte
+msgid "<0/> Saving…"
+msgstr "<0/> Saving…"
+
+#: src/StackDetail.svelte
+msgid "Click to change icon"
+msgstr "Click to change icon"
+
+#: src/StackDetail.svelte
+msgid "Change icon"
+msgstr "Change icon"
+
+#: src/StackDetail.svelte
+msgid "Reset"
+msgstr "Reset"
+
+#: src/StackDetail.svelte
+msgid "Change…"
+msgstr "Change…"
+
+#: src/StackDetail.svelte
+msgid "Icon"
+msgstr "Icon"

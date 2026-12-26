@@ -1386,6 +1386,8 @@
     freshData?: boolean;
     /** Bring the stack up after creating it (defaults to true). */
     start?: boolean;
+    /** Custom icon chosen in the install wizard before the stack existed. */
+    pendingIcon?: { request: Record<string, unknown>; previewUrl: string; label: string };
     accepted?: () => void;
     refused?: (msg: string) => void;
   }>) {
@@ -1416,6 +1418,23 @@
         return;
       }
       e.detail.accepted?.();
+      if (e.detail.pendingIcon && id) {
+        fetch(`/api/stacks/${encodeURIComponent(id)}/icon`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(e.detail.pendingIcon.request),
+        })
+          .then((ir) => {
+            if (!ir.ok) {
+              toast('Installed, but could not save the chosen icon.', { kind: 'error' });
+              return;
+            }
+            loadStacks();
+          })
+          .catch(() => {
+            toast('Installed, but could not save the chosen icon.', { kind: 'error' });
+          });
+      }
       // The stack is on disk now: a names provider's row and Open learn its
       // setup link at once (loadNames keeps looking while it comes up),
       // not after the install's stay-up check a minute later.

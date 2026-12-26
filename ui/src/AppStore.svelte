@@ -595,6 +595,7 @@
       sources={installingApp.sources ?? [{ catalog: installingApp.catalog ?? '', catalog_name: installingApp.catalog_name ?? '', manifest_url: installingApp.manifest_url, version: installingApp.version, os: installingApp.os, variants: installingApp.variants }]}
       appName={installingApp.name}
       appId={installingApp.id}
+      appIcon={installingApp.icon || ''}
       appClass={installingApp.class}
       initialName={installName}
       busy={installBusy}

@@ -1,12 +1,14 @@
 // App icons for stack rows: catalog id -> icon URL, loaded once and shared by
 // the sidebar and the stack list so both show the same picture, plus the
 // deterministic letter-tile colour used when an app has no icon.
-import { writable, get } from 'svelte/store';
+import { writable } from 'svelte/store';
+import type { CatalogIconItem } from './iconPicker';
 
 export const appIcons = writable<Record<string, string>>({});
 // The same icons by image repo, for a stack's services: each of
 // crafting-apps' ten is an app of its own in the catalog.
 export const imageIcons = writable<Record<string, string>>({});
+export const catalogIconItems = writable<CatalogIconItem[]>([]);
 
 let loaded = false;
 export async function loadAppIcons() {
@@ -16,10 +18,23 @@ export async function loadAppIcons() {
     const r = await fetch('/catalog/catalog.json');
     if (r.ok) {
       const d = await r.json();
+      const apps = d.apps || [];
       const m: Record<string, string> = {};
-      for (const a of d.apps || []) m[a.id] = a.icon;
+      const entries: CatalogIconItem[] = [];
+      for (const a of apps) {
+        m[a.id] = a.icon;
+        if (a.icon) {
+          entries.push({
+            id: a.id,
+            name: a.name || a.id,
+            icon: a.icon,
+            catalog: a.catalog,
+          });
+        }
+      }
       appIcons.set(m);
-      imageIcons.set(iconsByImage(d.apps || []));
+      imageIcons.set(iconsByImage(apps));
+      catalogIconItems.set(entries);
     }
   } catch {
     loaded = false; // let a later caller retry
@@ -32,9 +47,9 @@ export async function loadAppIcons() {
 // "" = none, show a letter tile.
 export function iconFor(
   icons: Record<string, string>,
-  s: { name: string; icon?: string; displayName?: string; state?: { origin?: { app_id?: string } } },
+  s: { name: string; icon?: string; iconRev?: string; displayName?: string; state?: { origin?: { app_id?: string } } },
 ): string {
-  if (s.icon) return `/api/stacks/${encodeURIComponent(s.name)}/icon?v=${encodeURIComponent(s.icon)}`;
+  if (s.icon) return `/api/stacks/${encodeURIComponent(s.name)}/icon?v=${encodeURIComponent(s.iconRev || s.icon)}`;
   return icons[s.state?.origin?.app_id ?? ''] || icons[(s.displayName ?? '').toLowerCase()] || '';
 }
 

@@ -3,6 +3,7 @@
     stack?: string;
     appId?: string;
     icon?: string;
+    iconRev?: string;
     displayName?: string;
     container: string;
     service?: string;
@@ -73,6 +74,7 @@
     return iconFor(icons, {
       name: r.stack || r.appId || '',
       icon: r.icon,
+      iconRev: r.iconRev,
       displayName: r.displayName,
       state: r.appId ? { origin: { app_id: r.appId } } : undefined,
     });
@@ -195,6 +197,7 @@
     stack?: string;
     appId?: string;
     icon?: string;
+    iconRev?: string;
     label: string;
     state: string;
     engine: string;
@@ -214,6 +217,7 @@
           stack: r.stack,
           appId: r.appId,
           icon: r.icon,
+          iconRev: r.iconRev,
           label: r.displayName || r.stack || r.container,
           state: r.state,
           engine: r.engine,
@@ -570,6 +574,7 @@
           ? iconFor($appIcons, {
               name: g.stack || g.appId || '',
               icon: g.icon,
+              iconRev: g.iconRev,
               displayName: g.label,
               state: g.appId ? { origin: { app_id: g.appId } } : undefined,
             })
