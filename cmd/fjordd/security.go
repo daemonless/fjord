@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 // Pre-auth hardening. fjordd runs as root and has no login yet, so the one
@@ -22,6 +23,32 @@ import (
 // sameOrigin reports whether a request's Origin/Referer, when present, names
 // this server. Absent headers pass: that's curl, not a browser.
 func sameOrigin(r *http.Request) bool {
+	return sameOriginForTLS(r, r.TLS != nil, r.TLS != nil)
+}
+
+func normalizeOriginHost(scheme, host string) string {
+	h, p, err := net.SplitHostPort(host)
+	if err != nil {
+		h = strings.Trim(host, "[]")
+		p = ""
+	} else {
+		h = strings.Trim(h, "[]")
+	}
+	h = strings.TrimSuffix(strings.ToLower(h), ".")
+	if p == "" {
+		if strings.EqualFold(scheme, "https") {
+			p = "443"
+		} else if strings.EqualFold(scheme, "http") {
+			p = "80"
+		}
+	}
+	if p == "" {
+		return h
+	}
+	return net.JoinHostPort(h, p)
+}
+
+func sameOriginForTLS(r *http.Request, overTLS, enforceScheme bool) bool {
 	if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "none" {
 		return false
 	}
@@ -34,10 +61,10 @@ func sameOrigin(r *http.Request) bool {
 		if scheme != "http" && scheme != "https" {
 			return false
 		}
-		if r.TLS != nil && scheme != "https" {
+		if enforceScheme && overTLS && scheme != "https" {
 			return false
 		}
-		return strings.EqualFold(u.Host, r.Host)
+		return normalizeOriginHost(u.Scheme, u.Host) == normalizeOriginHost(u.Scheme, r.Host)
 	}
 	// "null" is an opaque origin -- a sandboxed iframe, a file:// page, a
 	// data: URL -- not an absent one. Falling through to the Referer check
@@ -64,6 +91,10 @@ const maxBody = 8 << 20
 // HTML form can't do that, which is the point), and no body may exceed
 // maxBody.
 func guardMutations(next http.Handler) http.Handler {
+	return guardMutationsWith(nil, next)
+}
+
+func guardMutationsWith(overTLSFn func(*http.Request) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
@@ -72,7 +103,11 @@ func guardMutations(next http.Handler) http.Handler {
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-			if !sameOrigin(r) {
+			okOrigin := sameOrigin(r)
+			if overTLSFn != nil {
+				okOrigin = sameOriginForTLS(r, overTLSFn(r), true)
+			}
+			if !okOrigin {
 				http.Error(w, "cross-origin request refused", http.StatusForbidden)
 				return
 			}
@@ -123,8 +158,66 @@ func decodeNonNullJSON(r io.Reader, dst any) error {
 // .local or under the resolver's search domains), or a name the operator
 // listed for a reverse proxy.
 
+// hostChecker reports whether a Host header names this host.
+type hostChecker interface {
+	allows(host string) bool
+}
+
 // hostAllow is the set of names fjord answers to.
 type hostAllow map[string]bool
+
+// dynamicHostAllow wraps a static hostAllow with runtime-updated hostnames
+// (such as SelfHTTPS.Hostname) without requiring a daemon restart.
+type dynamicHostAllow struct {
+	mu      sync.RWMutex
+	base    hostAllow
+	dynamic map[string]bool
+}
+
+func newDynamicHostAllow(base hostAllow, initial ...string) *dynamicHostAllow {
+	d := &dynamicHostAllow{base: base, dynamic: map[string]bool{}}
+	d.setDynamic(initial...)
+	return d
+}
+
+func normalizeHostHeader(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+}
+
+func (d *dynamicHostAllow) setDynamic(names ...string) {
+	if d == nil {
+		return
+	}
+	next := map[string]bool{}
+	for _, n := range names {
+		if norm := normalizeHostHeader(n); norm != "" {
+			next[norm] = true
+		}
+	}
+	d.mu.Lock()
+	d.dynamic = next
+	d.mu.Unlock()
+}
+
+func (d *dynamicHostAllow) allows(host string) bool {
+	if d == nil {
+		return false
+	}
+	if d.base.allows(host) {
+		return true
+	}
+	norm := normalizeHostHeader(host)
+	if norm == "" {
+		return false
+	}
+	d.mu.RLock()
+	ok := d.dynamic[norm]
+	d.mu.RUnlock()
+	return ok
+}
 
 // newHostAllow builds the set from the machine's name, the resolver's search
 // domains (resolv.conf: "search" and "domain" lines) and extra, a comma list.
@@ -173,7 +266,7 @@ func (a hostAllow) allows(host string) bool {
 // guardHost refuses a request whose Host is not one of ours, saying how to
 // allow it. /healthz stays open: it tells nothing, and a reverse proxy's
 // health check may use any name.
-func guardHost(allow hostAllow, next http.Handler) http.Handler {
+func guardHost(allow hostChecker, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" && !allow.allows(r.Host) {
 			name := r.Host

@@ -52,6 +52,7 @@ type provider struct {
 	pinPath    string
 	pin        *providerPin // nil until the provider is set up and its root is known
 	linked     bool         // linked by hand (Settings, Names), not a stack here
+	stackAddrs []string     // resolved runtime addresses of an installed provider stack
 	// publicRoots verify a provider with public certificates: nil is the
 	// system's. Tests set their own.
 	publicRoots *x509.CertPool
@@ -171,6 +172,7 @@ func (s *server) namesOf(ctx context.Context, st *stack.Stack) *manifest.NamesPr
 // proxy may have dropped since.
 func (s *server) findProvider(ctx context.Context) (*provider, error) {
 	if p := s.linkedProvider(); p != nil {
+		s.syncTrustedProxies(ctx, p)
 		return p, nil
 	}
 	stacks, err := s.manager.List()
@@ -198,11 +200,13 @@ func (s *server) findProvider(ctx context.Context) (*provider, error) {
 		// full: List carries no compose, and the services come from it. No
 		// address yet (just installed, still starting) is the provider with
 		// an error, not no provider: the UI keeps looking until it answers.
-		base, err := s.providerBase(ctx, full, rp.Port)
+		base, addrs, err := s.providerEndpoint(ctx, full, rp.Port)
 		if err != nil {
 			return p, err
 		}
 		p.base = base
+		p.stackAddrs = addrs
+		s.syncTrustedProxies(ctx, p)
 		return p, nil
 	}
 	return nil, nil
@@ -229,14 +233,41 @@ func fillVar(v string, env map[string]string) string {
 // the port itself when the container has an address of its own; else the
 // container's bridge address, reachable from the host the daemon runs on.
 func (s *server) providerBase(ctx context.Context, st *stack.Stack, port int) (string, error) {
+	base, _, err := s.providerEndpoint(ctx, st, port)
+	return base, err
+}
+
+func (s *server) providerEndpoint(ctx context.Context, st *stack.Stack, port int) (string, []string, error) {
 	if port <= 0 || port > 65535 {
-		return "", fmt.Errorf("%s: provides.names.port %d is not a port", st.Name, port)
+		return "", nil, fmt.Errorf("%s: provides.names.port %d is not a port", st.Name, port)
 	}
 	status, err := s.backendFor(st).Status(ctx, st)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	svcs := stackServices(st, status)
+	var stackAddrs []string
+	seenAddr := map[string]bool{}
+	addStackAddr := func(a string) {
+		a = strings.TrimSpace(a)
+		if a != "" && !seenAddr[a] {
+			seenAddr[a] = true
+			stackAddrs = append(stackAddrs, a)
+		}
+	}
+	for _, v := range svcs {
+		if v.HostNet {
+			addStackAddr("127.0.0.1")
+			addStackAddr("::1")
+			for _, ip := range hostIPv4sFn() {
+				addStackAddr(ip)
+			}
+		}
+		addStackAddr(v.Address)
+		for _, ip := range v.Live {
+			addStackAddr(ip)
+		}
+	}
 	published := port
 	host := linkHost(svcs, ownAddress)
 	if host != "" {
@@ -266,9 +297,9 @@ func (s *server) providerBase(ctx context.Context, st *stack.Stack, port int) (s
 		}
 	}
 	if host == "" {
-		return "", fmt.Errorf("%s is not running yet", st.Name)
+		return "", stackAddrs, fmt.Errorf("%s is not running yet", st.Name)
 	}
-	return "https://" + net.JoinHostPort(host, strconv.Itoa(published)), nil
+	return "https://" + net.JoinHostPort(host, strconv.Itoa(published)), stackAddrs, nil
 }
 
 func loadPin(path string) *providerPin {
@@ -720,7 +751,7 @@ func (s *server) handleNames(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		// The address this browser uses is the one a provider should show
 		// as the way back here.
-		if o := requestOrigin(r); o != "" {
+		if o := s.trustedRequestOrigin(r); o != "" {
 			s.helloMu.Lock()
 			s.origin = o
 			s.helloMu.Unlock()
@@ -917,7 +948,14 @@ func (p *provider) sendIcon(ctx context.Context, h *providerHost, path string) {
 		return
 	}
 	b, err := os.ReadFile(path)
-	if err != nil || len(b) == 0 {
+	if err != nil {
+		return
+	}
+	p.sendIconBytes(ctx, h, b)
+}
+
+func (p *provider) sendIconBytes(ctx context.Context, h *providerHost, b []byte) {
+	if len(b) == 0 {
 		return
 	}
 	if len(b) > 256<<10 {
@@ -1131,12 +1169,26 @@ func (p *provider) forget(ctx context.Context, key string) error {
 // forgetNamesAfterDelete is the delete hook: a deleted app's name goes too.
 // Best effort and in the background; the delete has already succeeded.
 func (s *server) forgetNamesAfterDelete(stackName string) {
+	hadPin := false
+	if stackName != "" && !strings.ContainsAny(stackName, `/\`) {
+		if _, err := os.Stat(filepath.Join(s.fjordRoot, "secrets", "names-"+stackName+".json")); err == nil {
+			hadPin = true
+		}
+	}
 	forgetProviderPin(s.fjordRoot, stackName)
+	if hadPin && s.linkedProvider() == nil {
+		s.clearSelfHTTPSLocal()
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := s.forgetName(ctx, stackName); err != nil {
 			log.Printf("[names] %s deleted, but its name stays: %v", stackName, err)
+		}
+		if sh := loadSettings(s.fjordRoot).SelfHTTPS; sh != nil && sh.Enabled && s.linkedProvider() == nil {
+			if p, err := s.findProvider(ctx); err == nil && p == nil {
+				s.clearSelfHTTPSLocal()
+			}
 		}
 	}()
 }

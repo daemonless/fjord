@@ -69,6 +69,9 @@ type savedSettings struct {
 	// reverse proxy on another machine. A stack of this fjord that provides
 	// names wins over it.
 	NamesLink *NamesLink `json:"namesLink,omitempty"`
+	// SelfHTTPS stores Fjord's own HTTPS hostname on the paired reverse proxy
+	// and whether plain HTTP from non-loopback LAN peers is refused.
+	SelfHTTPS *SelfHTTPSSettings `json:"selfHttps,omitempty"`
 	// Automatic ZFS restore points (Settings, Restore points): new-app default
 	// policy (off | updates | daily), age retention in days (7 | 14 | 30 | 90),
 	// and daily schedule time (HH:MM).
@@ -124,6 +127,9 @@ func loadSettings(fjordRoot string) savedSettings {
 		if !hasEbooks && fs.Name == "Books" && fs.Match == "BOOK" {
 			s.FolderSets[i].Name, s.FolderSets[i].Match = "Ebooks", "EBOOK|BOOK"
 		}
+	}
+	if s.SelfHTTPS != nil && (!s.SelfHTTPS.Enabled || s.SelfHTTPS.Hostname == "") {
+		s.SelfHTTPS.RequireHTTPS = false
 	}
 	return s
 }

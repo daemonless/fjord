@@ -17,7 +17,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"golang.org/x/term"
@@ -27,24 +29,25 @@ import (
 )
 
 var cliSubcommands = map[string]bool{
-	"ls":       true,
-	"status":   true,
-	"up":       true,
-	"down":     true,
-	"restart":  true,
-	"update":   true,
-	"logs":     true,
-	"rollback": true,
-	"delete":   true,
-	"install":  true,
-	"history":  true,
-	"checks":   true,
-	"snapshot": true,
-	"validate": true,
-	"catalog":  true,
-	"prune":    true,
-	"exec":     true,
-	"help":     true,
+	"ls":         true,
+	"status":     true,
+	"up":         true,
+	"down":       true,
+	"restart":    true,
+	"update":     true,
+	"logs":       true,
+	"rollback":   true,
+	"delete":     true,
+	"install":    true,
+	"history":    true,
+	"checks":     true,
+	"snapshot":   true,
+	"validate":   true,
+	"catalog":    true,
+	"prune":      true,
+	"exec":       true,
+	"allow-http": true,
+	"help":       true,
 }
 
 // isCLIInvocation reports whether argv invokes the `fjord` CLI rather than the
@@ -257,6 +260,7 @@ Commands:
   catalog refresh                            Re-fetch all configured catalogs
   prune [--engine <engine>] [--all-images]   Reclaim unused container/image disk space
   exec <stack> [svc]                         Open an interactive shell in a service container
+  allow-http [--data-dir DIR] [--stacks-dir DIR]  Turn off Require HTTPS to allow plain HTTP again
   passwd [--user NAME] [--password-stdin]    Set the web UI's user name and password
 
 Install flags:
@@ -334,6 +338,8 @@ func (c *cliClient) run(ctx context.Context, args []string) error {
 		return c.cmdPrune(ctx, rest)
 	case "exec":
 		return c.cmdExec(ctx, rest)
+	case "allow-http":
+		return c.cmdAllowHTTP(ctx, rest)
 	default:
 		return fmt.Errorf("unknown command %q (see `fjord --help`)", cmd)
 	}
@@ -905,6 +911,106 @@ func (c *cliClient) runExecSession(ctx context.Context, stackName, container str
 	}()
 
 	return <-done
+}
+
+func (c *cliClient) cmdAllowHTTP(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("allow-http", flag.ContinueOnError)
+	fs.SetOutput(c.stderr)
+	dataDir := fs.String("data-dir", os.Getenv("FJORD_DATA_DIR"), "fjord data directory (holds settings.json and fjordd.sock)")
+	stacksDir := fs.String("stacks-dir", os.Getenv("FJORD_STACKS_DIR"), "stacks directory (its parent is the data directory)")
+	fs.Usage = func() {
+		fmt.Fprintln(c.stdout, "Usage: fjord allow-http [--data-dir DIR] [--stacks-dir DIR]")
+		fs.SetOutput(c.stdout)
+		fs.PrintDefaults()
+		fs.SetOutput(c.stderr)
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+
+	fjordRoot := filepath.Dir(defaultStacksDir)
+	switch {
+	case strings.TrimSpace(*dataDir) != "":
+		fjordRoot = strings.TrimSpace(*dataDir)
+	case strings.TrimSpace(*stacksDir) != "":
+		fjordRoot = filepath.Dir(strings.TrimSpace(*stacksDir))
+	}
+
+	body := map[string]bool{"require": false}
+	if strings.TrimSpace(os.Getenv("FJORD_URL")) != "" {
+		if err := c.doJSON(ctx, http.MethodPost, "/api/settings/self-https/require", body, nil); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.stdout, "Plain HTTP access allowed again (Require HTTPS is off).")
+		return nil
+	}
+
+	sockPath := envOr("FJORD_SOCKET", filepath.Join(fjordRoot, "fjordd.sock"))
+	sockClient := &cliClient{
+		http: &http.Client{
+			Timeout: 10 * time.Second,
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					var d net.Dialer
+					return d.DialContext(ctx, "unix", sockPath)
+				},
+			},
+		},
+		baseURL: "http://localhost",
+		session: c.session,
+		stdin:   c.stdin,
+		stdout:  c.stdout,
+		stderr:  c.stderr,
+	}
+	req, err := sockClient.newRequest(ctx, http.MethodPost, "/api/settings/self-https/require", body)
+	if err != nil {
+		return err
+	}
+	resp, err := sockClient.http.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return readHTTPError(resp)
+		}
+		fmt.Fprintln(c.stdout, "Plain HTTP access allowed again (Require HTTPS is off).")
+		return nil
+	}
+	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
+		return fmt.Errorf("cannot connect to fjordd socket %s: %w (run as root)", sockPath, err)
+	}
+
+	if _, statErr := os.Stat(fjordRoot); errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("fjordd is not running and data directory %s does not exist (pass --data-dir)", fjordRoot)
+	}
+	raw, readErr := os.ReadFile(settingsPath(fjordRoot))
+	if errors.Is(readErr, os.ErrNotExist) {
+		fmt.Fprintln(c.stdout, "Plain HTTP access is already allowed (no settings.json found).")
+		return nil
+	}
+	if readErr != nil {
+		return readErr
+	}
+	if !json.Valid(raw) {
+		return fmt.Errorf("settings.json at %s is not valid JSON; refusing to overwrite it", settingsPath(fjordRoot))
+	}
+	changed := false
+	if err := updateSettings(fjordRoot, func(st *savedSettings) {
+		if st.SelfHTTPS != nil && st.SelfHTTPS.RequireHTTPS {
+			st.SelfHTTPS.RequireHTTPS = false
+			changed = true
+		}
+	}); err != nil {
+		return err
+	}
+	if !changed {
+		fmt.Fprintln(c.stdout, "Plain HTTP access is already allowed (Require HTTPS is off in settings.json).")
+		return nil
+	}
+	fmt.Fprintln(c.stdout, "Plain HTTP access allowed again in settings.json (fjordd is stopped).")
+	return nil
 }
 
 // parseInterspersedFlags parses flags and positional arguments in any order

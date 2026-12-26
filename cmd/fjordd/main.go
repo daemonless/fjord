@@ -397,7 +397,7 @@ func main() {
 	api := http.NewServeMux()
 	srv.routes(api)
 	gate.routes(api)
-	http.Handle("/api/", guardMutations(api)) // same-origin + JSON on every mutation
+	http.Handle("/api/", guardMutationsWith(srv.overTLS, api)) // same-origin + JSON on every mutation
 	http.Handle("/catalog/", api)
 
 	// Startup diagnostics in the background (the socket probe can block a few
@@ -425,7 +425,9 @@ func main() {
 	fmt.Printf("Web UI listening on %s\n", addr)
 	hostname, _ := os.Hostname()
 	resolv, _ := os.ReadFile("/etc/resolv.conf")
-	handler := guardHost(newHostAllow(hostname, string(resolv), *fAllowedHosts), gate.wrap(http.DefaultServeMux))
+	srv.hostAllow = newDynamicHostAllow(newHostAllow(hostname, string(resolv), *fAllowedHosts))
+	srv.initSelfHTTPS()
+	handler := guardHost(srv.hostAllow, srv.requireHTTPS(gate.wrap(http.DefaultServeMux)))
 	go serveLocalSocket(filepath.Join(fjordRoot, "fjordd.sock"), handler)
 	httpd := &http.Server{
 		Addr:    addr,
