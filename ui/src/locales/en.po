@@ -9136,3 +9136,49 @@ msgstr "<0/> Cleanup is running. Left-over app data will refresh when it finishe
 #: src/System.svelte
 msgid "<0/> Deleting…"
 msgstr "<0/> Deleting…"
+
+#. 0: gpuPlan.vendor
+#. 0: stack.gpu.vendor
+#: src/InstallWizard.svelte
+#: src/StackDetail.svelte
+msgid "{0} GPU detected"
+msgstr "{0} GPU detected"
+
+#: src/InstallWizard.svelte
+#: src/StackDetail.svelte
+msgid "GPU detected"
+msgstr "GPU detected"
+
+#: src/InstallWizard.svelte
+msgid "No GPU detected on this host; running on CPU."
+msgstr "No GPU detected on this host; running on CPU."
+
+#: src/InstallWizard.svelte
+#: src/InstallWizard.svelte
+#: src/StackDetail.svelte
+msgid "Use host GPU"
+msgstr "Use host GPU"
+
+#: src/StackDetail.svelte
+msgid "Confirm your password to enable host GPU access."
+msgstr "Confirm your password to enable host GPU access."
+
+#: src/StackDetail.svelte
+msgid "Host GPU enabled. Click Apply Changes to restart with it."
+msgstr "Host GPU enabled. Click Apply Changes to restart with it."
+
+#: src/StackDetail.svelte
+msgid "Host GPU disabled. Click Apply Changes to restart on CPU."
+msgstr "Host GPU disabled. Click Apply Changes to restart on CPU."
+
+#: src/StackDetail.svelte
+msgid "No GPU currently available"
+msgstr "No GPU currently available"
+
+#: src/StackDetail.svelte
+msgid "Host GPU"
+msgstr "Host GPU"
+
+#: src/InstallWizard.svelte
+msgid "How to set up GPU acceleration"
+msgstr "How to set up GPU acceleration"

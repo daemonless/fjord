@@ -13,6 +13,8 @@
   import RecoveryPolicy from './RecoveryPolicy.svelte';
   import KeepUpToDate from './KeepUpToDate.svelte';
   import RestorePointPolicy from './RestorePointPolicy.svelte';
+  import Switch from './Switch.svelte';
+  import { fetchWithStepUp } from './auth';
   import DirPicker from './DirPicker.svelte';
   import Spinner from './Spinner.svelte';
   import LoginButton from './LoginButton.svelte';
@@ -186,6 +188,32 @@
   // service set: that service alone (the Services tab); unset: the whole
   // single-image stack (the ⋮ menu).
   let changeVersion: { name: string; image: string; suggest?: string; service?: string } | null = null;
+  let gpuBusy = false;
+  async function toggleStackGPU(enabled: boolean) {
+    if (!stack?.gpu || gpuBusy) return;
+    gpuBusy = true;
+    try {
+      const r = await fetchWithStepUp(
+        `/api/stacks/${encodeURIComponent(stack.name)}/gpu`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled }),
+        },
+        'Confirm your password to enable host GPU access.',
+      );
+      if (!r.ok) {
+        toast((await r.text()).trim() || `HTTP ${r.status}`, { kind: 'error' });
+        await onSelectStack({ name: stack.name } as Stack);
+        return;
+      }
+      toast(enabled ? 'Host GPU enabled. Click Apply Changes to restart with it.' : 'Host GPU disabled. Click Apply Changes to restart on CPU.', { kind: 'success' });
+      await onSelectStack({ name: stack.name } as Stack);
+    } finally {
+      gpuBusy = false;
+    }
+  }
+
   let iconPickerOpen = false;
   let resettingIcon = false;
   let iconLoadFailed = false;
@@ -2100,6 +2128,28 @@
                 await onSelectStack({ name: stack.name } as Stack);
               }}
             />
+            {#if stack.gpu && (stack.gpu.available || stack.gpu.enabled)}
+              <span class="text-fjord-fg-muted">Host GPU</span>
+              <div class="flex items-start justify-between gap-3" data-stack-gpu>
+                <div class="flex flex-col gap-0.5">
+                  <span class="text-sm text-fjord-fg-body">
+                    {stack.gpu.available ? (stack.gpu.vendor ? `${stack.gpu.vendor} GPU detected` : 'GPU detected') : 'No GPU currently available'}
+                  </span>
+                  {#if stack.gpu.reason}
+                    <span class="text-xs text-fjord-fg-dim">{stack.gpu.reason}</span>
+                  {/if}
+                  {#if stack.gpu.enabled && stack.gpu.hint}
+                    <span class="text-xs text-fjord-fg-dim">{stack.gpu.hint}</span>
+                  {/if}
+                </div>
+                <Switch
+                  checked={stack.gpu.enabled}
+                  disabled={busyNow || gpuBusy || (!stack.gpu.enabled && !stack.gpu.available) || (stack.gpu.enabled && stack.gpu.mode === 'required')}
+                  label="Use host GPU"
+                  on:change={(ev) => toggleStackGPU(ev.detail)}
+                />
+              </div>
+            {/if}
             <label for="stack-group" class="text-fjord-fg-muted">Group</label>
             <div>
               <input

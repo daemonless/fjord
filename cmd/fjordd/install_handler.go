@@ -19,6 +19,7 @@ import (
 
 	"github.com/daemonless/fjord/pkg/catalog"
 	composepkg "github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/history"
 	"github.com/daemonless/fjord/pkg/manifest"
@@ -218,6 +219,8 @@ type installRequest struct {
 	// immediately; false saves the stack stopped so the user can edit
 	// compose.yaml or .env before the first start.
 	Start *bool `json:"start,omitempty"`
+	// GPU enables host DRM render-node passthrough for apps declaring x-fjord.hardware.gpu.
+	GPU *bool `json:"gpu,omitempty"`
 }
 
 // handleInstall installs a catalog app end-to-end: resolve wizard input,
@@ -289,6 +292,26 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	if miss := s.missingRequirements(r.Context(), reqs, reqEng); len(miss) > 0 {
 		http.Error(w, "not installed: "+formatMissingRequiresError(miss), http.StatusConflict)
 		return
+	}
+	var gpuCfg *stack.GPUConfig
+	gpuEnabled := false
+	var gpuInfo doctor.GPUInfo
+	if m.Hardware != nil && m.Hardware.GPU != nil {
+		gpuCfg = stackGPUFromManifest(m.Hardware.GPU)
+		gpuInfo = doctor.DetectGPU()
+		wantGPU := m.Hardware.GPU.Mode == "required" || (req.GPU != nil && *req.GPU)
+		if m.Hardware.GPU.Mode == "required" && !gpuInfo.Available {
+			http.Error(w, "not installed: required host GPU (/dev/dri/renderD*) is not available on this host", http.StatusConflict)
+			return
+		}
+		vendorOK, vendorReason := gpuVendorMatches(gpuCfg, gpuInfo)
+		if m.Hardware.GPU.Mode == "required" && !vendorOK {
+			http.Error(w, "not installed: "+vendorReason, http.StatusConflict)
+			return
+		}
+		if wantGPU && gpuInfo.Available && vendorOK {
+			gpuEnabled = true
+		}
 	}
 	if req.Values == nil {
 		req.Values = map[string]string{}
@@ -720,6 +743,15 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		composeYAML = updatedCompose
 		st.Compose = updatedCompose
 	}
+	if gpuEnabled && gpuCfg != nil {
+		gpuCompose, gerr := composepkg.SetServiceGPU(st.Compose, gpuCfg.Services, true, gpuInfo.Devices, gpuInfo.GIDs, gpuCfg.Env)
+		if gerr != nil {
+			http.Error(w, "not installed: gpu config: "+gerr.Error(), http.StatusInternalServerError)
+			return
+		}
+		composeYAML = gpuCompose
+		st.Compose = gpuCompose
+	}
 	dirYML := ""
 	if eng == "appjail" && m.Appjail() != nil {
 		if resolvedBundle, berr := withAppjailChoices(m.Appjail(), m.Picked()); berr == nil {
@@ -816,6 +848,13 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "appjail bundle: "+err.Error(), 500)
 			return
 		}
+		if gpuEnabled && gpuCfg != nil {
+			if gerr := updateStackDirectorGPUFile(st.Dir, gpuCfg.Services, true, gpuInfo.Devices, gpuInfo.GIDs, gpuCfg.Env); gerr != nil {
+				_ = s.manager.Delete(id)
+				http.Error(w, "appjail GPU config: "+gerr.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		st.Env = env
 	}
 	// One state.json write with everything install knows, instead of four
@@ -842,6 +881,8 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		RestorePointPolicy: rpPolicy,
 		InstalledAt:        now,
 		UpdatedAt:          now,
+		GPU:                gpuCfg,
+		GPUEnabled:         gpuEnabled,
 	}
 	copyStackIcon(st.Dir, s.cat.AppIconPath(req.AppID)) // keep the icon with the stack
 	if err := s.manager.SaveState(id, st.State); err != nil {

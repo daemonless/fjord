@@ -1397,6 +1397,8 @@
     freshData?: boolean;
     /** Bring the stack up after creating it (defaults to true). */
     start?: boolean;
+    /** Enable host GPU render-node passthrough (when app declares x-fjord.hardware.gpu). */
+    gpu?: boolean;
     /** Custom icon chosen in the install wizard before the stack existed. */
     pendingIcon?: { request: Record<string, unknown>; previewUrl: string; label: string };
     accepted?: () => void;
@@ -1419,7 +1421,7 @@
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, manifest, values, ...(paths ? { paths } : {}), ...(appData ? { appData } : {}), ...(appId ? { app_id: appId } : {}), ...(e.detail.catalog ? { catalog: e.detail.catalog } : {}), ...(engine ? { engine } : {}), ...(tag ? { tag } : {}), ...(network ? { network, ip, ...(mac ? { mac } : {}) } : {}), ...(networkPlan ? { networkPlan } : {}), ...(netList?.length ? { networks: netList } : {}), ...(networkModes ? { networkModes } : {}), ...(choices ? { choices } : {}), ...(e.detail.givenName ? { givenName: e.detail.givenName } : {}), ...(restart ? { restart } : {}), ...(typeof e.detail.keepUpToDate === 'boolean' ? { keepUpToDate: e.detail.keepUpToDate } : {}), ...(e.detail.freshData ? { freshData: true } : {}), ...(e.detail.start === false ? { start: false } : {}) }),
+          body: JSON.stringify({ name, manifest, values, ...(paths ? { paths } : {}), ...(appData ? { appData } : {}), ...(appId ? { app_id: appId } : {}), ...(e.detail.catalog ? { catalog: e.detail.catalog } : {}), ...(engine ? { engine } : {}), ...(tag ? { tag } : {}), ...(network ? { network, ip, ...(mac ? { mac } : {}) } : {}), ...(networkPlan ? { networkPlan } : {}), ...(netList?.length ? { networks: netList } : {}), ...(networkModes ? { networkModes } : {}), ...(choices ? { choices } : {}), ...(e.detail.givenName ? { givenName: e.detail.givenName } : {}), ...(restart ? { restart } : {}), ...(typeof e.detail.keepUpToDate === 'boolean' ? { keepUpToDate: e.detail.keepUpToDate } : {}), ...(e.detail.freshData ? { freshData: true } : {}), ...(e.detail.start === false ? { start: false } : {}), ...(typeof e.detail.gpu === 'boolean' ? { gpu: e.detail.gpu } : {}) }),
         },
         'Confirm your password to install this app with host-level access.',
       );

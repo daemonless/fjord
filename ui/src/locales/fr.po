@@ -9136,3 +9136,49 @@ msgstr "<0/> Le nettoyage est en cours. Les données d'applications restantes s'
 #: src/System.svelte
 msgid "<0/> Deleting…"
 msgstr "<0/> Suppression…"
+
+#. 0: gpuPlan.vendor
+#. 0: stack.gpu.vendor
+#: src/InstallWizard.svelte
+#: src/StackDetail.svelte
+msgid "{0} GPU detected"
+msgstr "GPU {0} détecté"
+
+#: src/InstallWizard.svelte
+#: src/StackDetail.svelte
+msgid "GPU detected"
+msgstr "GPU détecté"
+
+#: src/InstallWizard.svelte
+msgid "No GPU detected on this host; running on CPU."
+msgstr "Aucun GPU détecté sur cet hôte ; exécution sur le CPU."
+
+#: src/InstallWizard.svelte
+#: src/InstallWizard.svelte
+#: src/StackDetail.svelte
+msgid "Use host GPU"
+msgstr "Utiliser le GPU de l'hôte"
+
+#: src/StackDetail.svelte
+msgid "Confirm your password to enable host GPU access."
+msgstr "Confirmez votre mot de passe pour activer l'accès au GPU de l'hôte."
+
+#: src/StackDetail.svelte
+msgid "Host GPU enabled. Click Apply Changes to restart with it."
+msgstr "GPU de l'hôte activé. Cliquez sur Appliquer les modifications pour redémarrer avec."
+
+#: src/StackDetail.svelte
+msgid "Host GPU disabled. Click Apply Changes to restart on CPU."
+msgstr "GPU de l'hôte désactivé. Cliquez sur Appliquer les modifications pour redémarrer sur le CPU."
+
+#: src/StackDetail.svelte
+msgid "No GPU currently available"
+msgstr "Aucun GPU disponible actuellement"
+
+#: src/StackDetail.svelte
+msgid "Host GPU"
+msgstr "GPU de l'hôte"
+
+#: src/InstallWizard.svelte
+msgid "How to set up GPU acceleration"
+msgstr "Comment configurer l'accélération GPU"

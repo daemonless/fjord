@@ -54,6 +54,7 @@ func platform(cfg Config) platformInfo {
 		storageLowCheck(cfg.FjordRoot),
 		fjorddOutdatedCheck("sudo systemctl restart fjordd"),
 		hostnameTakenCheck(),
+		gpuCheck(),
 	}, osChecks(cfg)...)
 	if chk, ok := appDataZFSCheck(context.Background(), cfg.AppData); ok {
 		checks = append(checks, chk)

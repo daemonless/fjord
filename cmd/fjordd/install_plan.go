@@ -46,6 +46,7 @@ type installPlan struct {
 	Interfaces      map[string][]planIface `json:"interfaces,omitempty"`
 	MissingRequires []missingRequire       `json:"missingRequires,omitempty"`
 	LinuxCompat     bool                   `json:"linuxCompat,omitempty"`
+	GPU             *gpuPlan               `json:"gpu,omitempty"`
 }
 
 // handleAppRoutes dispatches /api/apps/<id>/<action>.
@@ -335,6 +336,24 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 		requires = append(requires, "linuxulator")
 	}
 	missingReqs := s.missingRequirements(r.Context(), requires, eng)
+	var gpu *gpuPlan
+	if m.Hardware != nil && m.Hardware.GPU != nil {
+		info := doctor.DetectGPU()
+		gpu = buildGPUPlan(stackGPUFromManifest(m.Hardware.GPU), m.Hardware.GPU.Mode == "required" && info.Available, info)
+		if gpu.Mode == "required" && !gpu.Available {
+			detail := "no GPU render node (/dev/dri/renderD*) is available on this host"
+			if gpu.Mismatch != "" {
+				detail = gpu.Mismatch
+			} else if info.Hardware {
+				detail = "GPU hardware detected, but /dev/dri/renderD* is missing on this host"
+			}
+			missingReqs = append(missingReqs, missingRequire{
+				ID:     "gpu-dri",
+				Name:   "host GPU (/dev/dri)",
+				Detail: detail,
+			})
+		}
+	}
 	plan := installPlan{
 		installRequest: installRequest{
 			KeepUpToDate: &keepUpToDate,
@@ -358,6 +377,7 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 		Interfaces:      interfaces,
 		MissingRequires: missingReqs,
 		LinuxCompat:     linuxCompat,
+		GPU:             gpu,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(plan)

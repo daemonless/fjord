@@ -309,6 +309,8 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 		s.stackRestart(w, r, name)
 	case "recovery-policy":
 		s.stackRecovery(w, r, name)
+	case "gpu":
+		s.stackGPU(w, r, name)
 	case "rollback":
 		s.stackRollback(w, r, name)
 	case "packages":
@@ -374,6 +376,7 @@ func (s *server) stackDetail(w http.ResponseWriter, r *http.Request, name string
 		Restart:         s.restartViewOf(st, loadSettings(s.fjordRoot)),
 		Recovery:        s.recoveryViewOf(st),
 		LinuxCompat:     s.isStackLinuxCompat(st),
+		GPU:             stackGPUView(st),
 	})
 }
 

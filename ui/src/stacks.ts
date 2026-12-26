@@ -81,7 +81,24 @@ export type Stack = {
   restart?: StackRestart;
   recovery?: StackRecovery;
   linuxCompat?: boolean;
+  gpu?: StackGPU;
   listOnly?: boolean;
+};
+
+export type StackGPU = {
+  mode: string;
+  api?: string[];
+  vendors?: string[];
+  reason?: string;
+  hint?: string;
+  services?: string[];
+  available: boolean;
+  hardware: boolean;
+  vendor?: string;
+  mismatch?: string;
+  devices?: string[];
+  gids?: number[];
+  enabled: boolean;
 };
 
 // Fleet-wide update state (server-side cached; refreshed in the background).

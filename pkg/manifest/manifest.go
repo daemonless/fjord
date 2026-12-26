@@ -191,6 +191,22 @@ func (c *Choice) Option(id string) *Option {
 	return nil
 }
 
+// Hardware declares optional or required host device intent (x-fjord.hardware).
+type Hardware struct {
+	GPU *GPUConfig `yaml:"gpu,omitempty" json:"gpu,omitempty"`
+}
+
+// GPUConfig declares how an app uses a host GPU (render nodes only).
+type GPUConfig struct {
+	Mode     string            `yaml:"mode,omitempty" json:"mode,omitempty"`
+	API      []string          `yaml:"api,omitempty" json:"api,omitempty"`
+	Vendors  []string          `yaml:"vendors,omitempty" json:"vendors,omitempty"`
+	Reason   string            `yaml:"reason,omitempty" json:"reason,omitempty"`
+	Hint     string            `yaml:"hint,omitempty" json:"hint,omitempty"`
+	Env      map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Services []string          `yaml:"services,omitempty" json:"services,omitempty"`
+}
+
 // Manifest is a parsed x-fjord manifest: the compose half (x-fjord stripped,
 // ${VAR} placeholders intact) plus the variable declarations. WebPort/WebHTTPS
 // carry the catalog's web-endpoint hint (from the image's cit config) -- may be
@@ -243,6 +259,8 @@ type Manifest struct {
 	// Requires names host doctor check IDs that must pass before installing
 	// this app (e.g. ["linuxulator"]).
 	Requires []string `yaml:"requires,omitempty" json:"requires,omitempty"`
+	// Hardware declares optional or required host device intent (e.g. GPU).
+	Hardware *Hardware `yaml:"hardware,omitempty" json:"hardware,omitempty"`
 	// picked are the options ApplyChoices chose, one per choice.
 	picked []*Option
 }
@@ -397,6 +415,7 @@ func Parse(manifestYAML string) (*Manifest, error) {
 		} `yaml:"info"`
 		Variables  []xfVar           `yaml:"variables"`
 		Requires   []string          `yaml:"requires"`
+		Hardware   *Hardware         `yaml:"hardware"`
 		Appjail    *AppjailBundle    `yaml:"appjail"`
 		Networking map[string]string `yaml:"networking"`
 		Hostnames  map[string]string `yaml:"hostnames"`
@@ -494,6 +513,7 @@ func Parse(manifestYAML string) (*Manifest, error) {
 		NameEnv:    xf.Info.NameEnv,
 		Networking: xf.Networking, Hostnames: xf.Hostnames, Choices: choices, Login: xf.Login,
 		Requires: cleanRequires(xf.Requires),
+		Hardware: cleanHardware(xf.Hardware),
 	}
 	if xf.Provides != nil {
 		m.Names = xf.Provides.Names
@@ -503,6 +523,18 @@ func Parse(manifestYAML string) (*Manifest, error) {
 			return nil, fmt.Errorf("info.name_env: %q is not a variable name", k)
 		}
 	}
+	if m.Hardware != nil && m.Hardware.GPU != nil {
+		switch m.Hardware.GPU.Mode {
+		case "optional", "required":
+		default:
+			return nil, fmt.Errorf("hardware.gpu.mode: %q must be optional or required", m.Hardware.GPU.Mode)
+		}
+		for k := range m.Hardware.GPU.Env {
+			if !EnvName(k) {
+				return nil, fmt.Errorf("hardware.gpu.env: %q is not a variable name", k)
+			}
+		}
+	}
 	return m, nil
 }
 
@@ -510,6 +542,26 @@ var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // EnvName reports whether s can name an environment variable.
 func EnvName(s string) bool { return envNameRe.MatchString(s) }
+
+func cleanHardware(h *Hardware) *Hardware {
+	if h == nil || h.GPU == nil {
+		return nil
+	}
+	g := *h.GPU
+	g.Mode = strings.ToLower(strings.TrimSpace(g.Mode))
+	if g.Mode == "" {
+		g.Mode = "optional"
+	}
+	g.Reason = strings.TrimSpace(g.Reason)
+	g.Hint = strings.TrimSpace(g.Hint)
+	g.Services = cleanRequires(g.Services)
+	g.API = cleanRequires(g.API)
+	g.Vendors = cleanRequires(g.Vendors)
+	for i, v := range g.Vendors {
+		g.Vendors[i] = strings.ToLower(v)
+	}
+	return &Hardware{GPU: &g}
+}
 
 func cleanRequires(raw []string) []string {
 	if len(raw) == 0 {
