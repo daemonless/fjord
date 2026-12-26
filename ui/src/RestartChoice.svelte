@@ -22,7 +22,7 @@
     bind:value={policy}
     on:change
     {disabled}
-    class="flex-1 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent disabled:opacity-50 disabled:cursor-not-allowed"
+    class="min-w-0 flex-1 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent disabled:opacity-50 disabled:cursor-not-allowed"
   >
     {#each choices as c}<option value={c.value}>{c.label}{onExit ? ` (${c.value})` : ''}</option>{/each}
   </select>

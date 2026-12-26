@@ -218,14 +218,14 @@
   <div class="flex items-center justify-between mb-4 shrink-0 flex-wrap gap-2">
     <div>
       <h2 class="text-2xl font-bold text-fjord-fg">Stacks</h2>
-      <div class="text-sm text-fjord-fg-dim">
+      <div class="text-sm text-fjord-fg-dim tabular-nums">
         {#if !loaded}
           {failed !== null ? 'Not loaded' : 'Loading…'}
         {:else if !stacks.length}
           No stacks yet
         {:else if problems.length}
           <span class="text-fjord-danger font-medium">{problems[0].s.displayName || problems[0].s.name} {problems[0].p}</span>
-          — <button on:click={() => dispatch('select', problems[0].s.name)} class="text-fjord-accent hover:underline">View</button>
+          - <button on:click={() => dispatch('select', problems[0].s.name)} class="text-fjord-accent hover:underline">View</button>
           {#if problems.length > 1}<span> · and {problems.length - 1} more</span>{/if}
         {:else}
           <span class="text-fjord-success">All {runningCount} running</span>{#if stoppedByYou}
@@ -263,7 +263,7 @@
           title={availableStacks.length
             ? `Review and update ${availableStacks.map((s) => s.displayName || s.name).join(', ')}`
             : 'Updating in the background'}
-          class="flex items-center gap-2 bg-fjord-warning/15 hover:bg-fjord-warning/25 text-fjord-warning border border-fjord-warning/40 font-medium py-2 px-4 rounded-lg text-sm disabled:opacity-50"
+          class="flex items-center gap-2 bg-fjord-warning/15 hover:bg-fjord-warning/25 text-fjord-warning border border-fjord-warning/40 font-medium py-2 px-4 rounded-lg text-sm tabular-nums disabled:opacity-50"
           ><Icon name="update" size={14} /> {updatingAll || (availableStacks.length === 0 && updatingStacks.length > 0)
             ? 'Updating…'
             : `Update all (${availableStacks.length})`}</button
@@ -517,7 +517,7 @@
                     <Spinner size={11} class="text-fjord-accent" />
                     <span class="truncate">{busyWord(s.busy) || 'Busy…'}</span>
                   {:else}
-                    <span class="w-2 h-2 rounded-full {DOT[label(s.status)]}"></span>
+                    <span class="w-2 h-2 rounded-full {DOT[statusKey(s.status)]}"></span>
                     <span class="capitalize">{label(s.status)}</span>
                   {/if}
                 </div>
@@ -548,7 +548,7 @@
                       <Icon name="external" size={11} /></a
                     >
                     {#if info[s.name]?.more?.length}
-                      <span class="text-[11px] text-fjord-fg-muted shrink-0" title={info[s.name].more?.join('\n')}
+                      <span class="text-[11px] text-fjord-fg-muted shrink-0 tabular-nums" title={info[s.name].more?.join('\n')}
                         >+{(info[s.name].more?.length ?? 1) - 1} more apps</span
                       >
                     {/if}
@@ -610,6 +610,7 @@
                     <button
                       on:click={() => act(s.name, 'down')}
                       disabled={!!s.busy}
+                      aria-label={s.busy ? busyWord(s.busy) : 'Stop'}
                       title={s.busy ? busyWord(s.busy) : 'Stop'}
                       class="w-8 h-8 flex items-center justify-center rounded-lg bg-fjord-bg border border-fjord-border text-fjord-fg-muted hover:bg-fjord-border hover:text-fjord-fg disabled:opacity-40"
                       ><Icon name="stop" size={13} /></button
@@ -618,6 +619,7 @@
                     <button
                       on:click={() => act(s.name, 'up')}
                       disabled={!!s.busy}
+                      aria-label={s.busy ? busyWord(s.busy) : 'Start'}
                       title={s.busy ? busyWord(s.busy) : 'Start'}
                       class="w-8 h-8 flex items-center justify-center rounded-lg bg-fjord-bg border border-fjord-border text-fjord-fg-muted hover:bg-fjord-success/80 hover:text-white disabled:opacity-40"
                       ><Icon name="play" size={13} /></button
@@ -626,6 +628,7 @@
                   <button
                     on:click={() => act(s.name, 'restart')}
                     disabled={!!s.busy}
+                    aria-label={s.busy ? busyWord(s.busy) : 'Restart'}
                     title={s.busy ? busyWord(s.busy) : 'Restart'}
                     class="w-8 h-8 flex items-center justify-center rounded-lg bg-fjord-bg border border-fjord-border text-fjord-fg-muted hover:bg-fjord-border hover:text-fjord-fg disabled:opacity-40"
                     ><Icon name="restart" size={13} /></button
@@ -648,8 +651,18 @@
       <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border bg-fjord-card">
         {#each stacks as s (s.name)}
           {@const u = fleet[s.name]}
-          <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-          <div class="flex items-center gap-2.5 sm:gap-3.5 px-3 sm:px-4 py-3 hover:bg-fjord-border/40 cursor-pointer" on:click={() => dispatch('select', s.name)}>
+          <div
+            role="button"
+            tabindex="0"
+            class="flex items-center gap-2.5 sm:gap-3.5 px-3 sm:px-4 py-3 hover:bg-fjord-border/40 focus:outline-none focus-visible:bg-fjord-border/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-fjord-accent cursor-pointer"
+            on:click={() => dispatch('select', s.name)}
+            on:keydown={(e) => {
+              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                dispatch('select', s.name);
+              }
+            }}
+          >
             <!-- icon, with the engine's mark overlaid -->
             <div class="relative shrink-0">
               {#if iconOf(s)}
@@ -775,7 +788,7 @@
                   <Icon name="external" size={11} /></a
                 >
                 {#if info[s.name]?.more?.length}
-                  <span class="text-[11px] text-fjord-fg-muted" title={info[s.name].more?.join('\n')}
+                  <span class="text-[11px] text-fjord-fg-muted tabular-nums" title={info[s.name].more?.join('\n')}
                     >+{(info[s.name].more?.length ?? 1) - 1} more apps</span
                   >
                 {/if}
@@ -789,11 +802,13 @@
               {/if}
             </div>
             <!-- actions -->
+            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
             <div class="flex gap-1 sm:gap-1.5 shrink-0" on:click|stopPropagation>
               {#if running(s.status)}
                 <button
                   on:click={() => act(s.name, 'down')}
                   disabled={!!s.busy}
+                  aria-label={s.busy ? busyWord(s.busy) : 'Stop'}
                   title={s.busy ? busyWord(s.busy) : 'Stop'}
                   class="w-8 h-8 flex items-center justify-center rounded-lg bg-fjord-bg border border-fjord-border text-fjord-fg-muted hover:bg-fjord-border hover:text-fjord-fg disabled:opacity-40"
                   ><Icon name="stop" size={13} /></button
@@ -802,6 +817,7 @@
                 <button
                   on:click={() => act(s.name, 'up')}
                   disabled={!!s.busy}
+                  aria-label={s.busy ? busyWord(s.busy) : 'Start'}
                   title={s.busy ? busyWord(s.busy) : 'Start'}
                   class="w-8 h-8 flex items-center justify-center rounded-lg bg-fjord-bg border border-fjord-border text-fjord-fg-muted hover:bg-fjord-success/80 hover:text-white disabled:opacity-40"
                   ><Icon name="play" size={13} /></button
@@ -810,6 +826,7 @@
               <button
                 on:click={() => act(s.name, 'restart')}
                 disabled={!!s.busy}
+                aria-label={s.busy ? busyWord(s.busy) : 'Restart'}
                 title={s.busy ? busyWord(s.busy) : 'Restart'}
                 class="w-8 h-8 flex items-center justify-center rounded-lg bg-fjord-bg border border-fjord-border text-fjord-fg-muted hover:bg-fjord-border hover:text-fjord-fg disabled:opacity-40"
                 ><Icon name="restart" size={13} /></button

@@ -641,7 +641,7 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const { restartRequired } = await res.json();
-      if (restartRequired) toast(`${name} installed — restart fjordd to enable it`, { kind: 'success', timeout: 8000 });
+      if (restartRequired) toast(`${name} installed: restart fjordd to enable it`, { kind: 'success', timeout: 8000 });
       else toast(`${name} installed and ready`, { kind: 'success' });
       await loadEngines();
       dispatch('engines-changed');
@@ -1515,44 +1515,65 @@
       </div>
 
       <!-- Storage / Extensions / Catalogs / Advanced tabs -->
-      <div class="flex overflow-x-auto overflow-y-hidden gap-x-1 mt-6 mb-4 border-b border-fjord-border max-w-2xl">
+      <div role="tablist" aria-label="Settings sections" class="flex overflow-x-auto overflow-y-hidden gap-x-1 mt-6 mb-4 border-b border-fjord-border max-w-2xl">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'storage'}
           on:click={() => selectTab('storage')}
           class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'storage'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Storage</button
         >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'extensions'}
           on:click={() => selectTab('extensions')}
           class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'extensions'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Extensions</button
         >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'catalogs'}
           on:click={() => selectTab('catalogs')}
           class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'catalogs'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Catalogs</button
         >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'maintenance'}
           on:click={() => selectTab('maintenance')}
           class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'maintenance'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Maintenance</button
         >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'names'}
           on:click={() => selectTab('names')}
           class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'names'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Names</button
         >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'advanced'}
           on:click={() => selectTab('advanced')}
           class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'advanced'
             ? 'border-fjord-accent text-fjord-fg'
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Advanced</button
         >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'account'}
           on:click={() => selectTab('account')}
           class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'account'
             ? 'border-fjord-accent text-fjord-fg'
@@ -1606,9 +1627,9 @@
               {/if}
               <button on:click={() => (pickAppData = i)} title="Browse" class="shrink-0 px-2 py-1.5 rounded-md text-xs bg-fjord-inset border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg">Browse…</button>
               {#if appData.length > 1}
-                <button on:click={() => moveAppData(i, -1)} disabled={i === 0} title="Move up (the top one is the default)" class="shrink-0 text-fjord-fg-dim hover:text-fjord-fg disabled:opacity-30">↑</button>
-                <button on:click={() => moveAppData(i, 1)} disabled={i === appData.length - 1} title="Move down" class="shrink-0 text-fjord-fg-dim hover:text-fjord-fg disabled:opacity-30">↓</button>
-                <button on:click={() => (appData = appData.filter((_, x) => x !== i))} title="Remove location" class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={15} /></button>
+                <button on:click={() => moveAppData(i, -1)} disabled={i === 0} aria-label="Move location up" title="Move up (the top one is the default)" class="shrink-0 text-fjord-fg-dim hover:text-fjord-fg disabled:opacity-30">↑</button>
+                <button on:click={() => moveAppData(i, 1)} disabled={i === appData.length - 1} aria-label="Move location down" title="Move down" class="shrink-0 text-fjord-fg-dim hover:text-fjord-fg disabled:opacity-30">↓</button>
+                <button on:click={() => (appData = appData.filter((_, x) => x !== i))} aria-label="Remove location" title="Remove location" class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={15} /></button>
               {/if}
             </div>
           {/each}
@@ -1716,10 +1737,10 @@
                   placeholder="Name (Movies)"
                   class="flex-1 min-w-0 bg-fjord-inset border rounded-md px-2 py-1.5 text-sm text-fjord-fg-body focus:outline-none focus:border-fjord-accent {dupSetNames.has(lib.name.trim().toLowerCase()) ? 'border-fjord-danger/60' : 'border-fjord-border'}"
                 />
-                <button on:click={() => removeFolderSet(i)} title="Remove folder set" class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={15} /></button>
+                <button on:click={() => removeFolderSet(i)} aria-label="Remove folder set" title="Remove folder set" class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={15} /></button>
               </div>
               {#if dupSetNames.has(lib.name.trim().toLowerCase())}
-                <p class="text-xs text-fjord-danger mb-2">Another folder set already has this name — rename it or move its folders into the other one.</p>
+                <p class="text-xs text-fjord-danger mb-2">Another folder set already has this name: rename it or move its folders into the other one.</p>
               {/if}
 
               <FolderRows bind:folders={lib.folders} name={lib.name} on:change={touchSets} />
@@ -1754,6 +1775,7 @@
                 <button
                   on:click={() => e.enabled && setDefaultEngine(e.name)}
                   disabled={!e.enabled}
+                  aria-label={e.default ? `${e.name} (default engine)` : `Set ${e.name} as default engine`}
                   title={e.enabled ? (e.default ? 'Default engine' : 'Set as default') : 'Enable this engine first'}
                   class="shrink-0 w-6 h-6 rounded-full border flex items-center justify-center transition-colors {e.default
                     ? 'bg-fjord-accent border-fjord-accent text-white'
@@ -1786,16 +1808,13 @@
                     >{#if installingEngine === e.name}<Spinner size={13} /> Installing…{:else}<Icon name="plus" size={13} /> Install{/if}</button
                   >
                 {:else if e.available}
-                  <!-- enable/disable toggle switch -->
-                  <button
-                    on:click={() => toggleEngine(e.name, !e.enabled)}
+                  <Switch
+                    checked={e.enabled}
                     disabled={togglingEngine === e.name}
                     title={e.enabled ? 'Disable this engine' : 'Enable this engine'}
-                    aria-label={e.enabled ? 'Disable ' + e.name : 'Enable ' + e.name}
-                    class="shrink-0 relative w-11 h-6 rounded-full transition-colors disabled:opacity-50 {e.enabled ? 'bg-fjord-accent' : 'bg-fjord-border'}"
-                  >
-                    <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {e.enabled ? 'translate-x-5' : ''}"></span>
-                  </button>
+                    label={e.enabled ? 'Disable ' + e.name : 'Enable ' + e.name}
+                    on:change={(ev) => toggleEngine(e.name, ev.detail)}
+                  />
                 {/if}
               </div>
             {/each}
@@ -1816,15 +1835,13 @@
                     </div>
                     <div class="text-xs text-fjord-fg-dim">{p.description}</div>
                   </div>
-                  <button
-                    on:click={() => togglePlugin(p.name, !p.enabled)}
+                  <Switch
+                    checked={p.enabled}
                     disabled={togglingPlugin === p.name}
                     title={p.enabled ? `Turn ${p.label} off` : `Turn ${p.label} on`}
-                    aria-label={p.enabled ? 'Disable ' + p.label : 'Enable ' + p.label}
-                    class="shrink-0 relative w-11 h-6 rounded-full transition-colors disabled:opacity-50 {p.enabled ? 'bg-fjord-accent' : 'bg-fjord-border'}"
-                  >
-                    <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {p.enabled ? 'translate-x-5' : ''}"></span>
-                  </button>
+                    label={p.enabled ? 'Disable ' + p.label : 'Enable ' + p.label}
+                    on:change={(ev) => togglePlugin(p.name, ev.detail)}
+                  />
                 </div>
               {/each}
               {#if linuxContainers?.supported}
@@ -1837,15 +1854,13 @@
                       </div>
                       <div class="text-xs text-fjord-fg-dim">Pull and run Linux container images via Linuxulator, and show Linux catalogs in Settings → Catalogs.</div>
                     </div>
-                    <button
-                      on:click={() => linuxContainers && toggleLinuxContainers(!linuxContainers.enabled)}
+                    <Switch
+                      checked={linuxContainers.enabled}
                       disabled={togglingLinuxContainers}
                       title={linuxContainers.enabled ? 'Turn Linux containers off' : 'Turn Linux containers on'}
-                      aria-label={linuxContainers.enabled ? 'Disable Allow Linux containers (Linuxulator)' : 'Enable Allow Linux containers (Linuxulator)'}
-                      class="shrink-0 relative w-11 h-6 rounded-full transition-colors disabled:opacity-50 {linuxContainers.enabled ? 'bg-fjord-accent' : 'bg-fjord-border'}"
-                    >
-                      <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {linuxContainers.enabled ? 'translate-x-5' : ''}"></span>
-                    </button>
+                      label={linuxContainers.enabled ? 'Disable Allow Linux containers (Linuxulator)' : 'Enable Allow Linux containers (Linuxulator)'}
+                      on:change={(ev) => linuxContainers && toggleLinuxContainers(ev.detail)}
+                    />
                   </div>
                   {#if linuxContainers.enabled && !linuxContainers.ready}
                     <div class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 p-3 space-y-2">
@@ -1942,6 +1957,7 @@
                     <button
                       on:click={() => moveCatalog(i, -1)}
                       disabled={i === 0}
+                      aria-label="Move {c.name} higher priority"
                       title="Higher priority"
                       class="text-fjord-fg-dim hover:text-fjord-fg disabled:opacity-30 disabled:hover:text-fjord-fg-dim"
                       ><Icon name="chevron-up" size={14} /></button
@@ -1949,6 +1965,7 @@
                     <button
                       on:click={() => moveCatalog(i, 1)}
                       disabled={i === movableCount - 1}
+                      aria-label="Move {c.name} lower priority"
                       title="Lower priority"
                       class="text-fjord-fg-dim hover:text-fjord-fg disabled:opacity-30 disabled:hover:text-fjord-fg-dim"
                       ><Icon name="chevron-down" size={14} /></button
@@ -2004,18 +2021,17 @@
                   {/if}
                 </div>
                 {#if !c.builtin}
-                  <button
-                    on:click={() => !blockedByLinux && toggleCatalog(c.id, !(c.enabled ?? true))}
+                  <Switch
+                    checked={!blockedByLinux && (c.enabled ?? true)}
                     disabled={blockedByLinux}
                     title={blockedByLinux ? 'Turn on Allow Linux containers in Extensions first' : ((c.enabled ?? true) ? 'Disable: hide its apps from the store' : 'Enable: show its apps in the store')}
-                    aria-label={(c.enabled ?? true) ? 'Disable ' + c.name : 'Enable ' + c.name}
-                    class="shrink-0 relative w-11 h-6 rounded-full transition-colors disabled:opacity-45 disabled:cursor-not-allowed {!blockedByLinux && (c.enabled ?? true) ? 'bg-fjord-accent' : 'bg-fjord-border'}"
-                  >
-                    <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {!blockedByLinux && (c.enabled ?? true) ? 'translate-x-5' : ''}"></span>
-                  </button>
+                    label={(c.enabled ?? true) ? 'Disable ' + c.name : 'Enable ' + c.name}
+                    on:change={(ev) => !blockedByLinux && toggleCatalog(c.id, ev.detail)}
+                  />
                   <button
                     on:click={() => refreshCatalog(c.id)}
                     disabled={busy === c.id}
+                    aria-label="Refresh {c.name}"
                     title="Re-fetch this catalog"
                     class="shrink-0 flex items-center justify-center w-7 h-7 rounded-md text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors disabled:opacity-50"
                     ><Icon name="refresh" size={14} class={busy === c.id ? 'animate-spin' : ''} /></button
@@ -2183,11 +2199,12 @@
                       disabled={blockedByLinux}
                       title={blockedByLinux ? 'Turn on Allow Linux containers in Extensions first' : ((c.enabled ?? true) ? 'Disable base images from this catalog' : 'Enable base images from this catalog')}
                       label={(c.enabled ?? true) ? 'Disable ' + c.name : 'Enable ' + c.name}
-                      on:change={(e) => !blockedByLinux && toggleCatalog(c.id, e.detail)}
+                      on:change={(ev) => !blockedByLinux && toggleCatalog(c.id, ev.detail)}
                     />
                     <button
                       on:click={() => refreshCatalog(c.id)}
                       disabled={busy === c.id}
+                      aria-label="Refresh {c.name}"
                       title="Re-fetch this catalog"
                       class="shrink-0 flex items-center justify-center w-7 h-7 rounded-md text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors disabled:opacity-50"
                       ><Icon name="refresh" size={14} class={busy === c.id ? 'animate-spin' : ''} /></button
@@ -2669,7 +2686,7 @@
                     {:else if readyCount > 0}
                       <span class="rounded-full border border-fjord-success/40 bg-fjord-success/10 px-2 py-0.5 text-[11px] font-medium text-fjord-success">All ready</span>
                     {/if}
-                    <span class="text-xs text-fjord-fg-muted">{datasetsExpanded ? 'Hide' : 'Manage'}</span>
+                    <span class="inline-flex items-center gap-1 text-xs text-fjord-fg-muted">Manage <Icon name={datasetsExpanded ? 'chevron-up' : 'chevron-down'} size={12} /></span>
                   </div>
                 </button>
 
@@ -3085,7 +3102,7 @@
 
     {#if about && activeTab !== 'names' && activeTab !== 'account'}
       <p class="text-xs text-fjord-fg-faint mt-6 max-w-2xl">
-        Everything else comes from the daemon's environment (<code>FJORD_*</code> variables — via rc.conf on FreeBSD,
+        Everything else comes from the daemon's environment (<code>FJORD_*</code> variables, via rc.conf on FreeBSD,
         the systemd unit on Linux, or the container environment). Host readiness checks live on the <b>System</b> page.
       </p>
     {/if}

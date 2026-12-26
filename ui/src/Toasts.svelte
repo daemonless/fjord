@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { toasts, dismissToast } from './toast';
+  import { toasts, dismissToast, pauseToast, resumeToast } from './toast';
   import Icon from './Icon.svelte';
 </script>
 
@@ -11,7 +11,11 @@
           {t.kind === 'error'
           ? 'bg-fjord-card border-fjord-danger/40 text-fjord-fg-strong'
           : 'bg-fjord-card border-fjord-border text-fjord-fg-strong'}"
-        role="status"
+        role={t.kind === 'error' ? 'alert' : 'status'}
+        on:mouseenter={() => pauseToast(t.id)}
+        on:mouseleave={() => resumeToast(t.id)}
+        on:focusin={() => pauseToast(t.id)}
+        on:focusout={() => resumeToast(t.id)}
       >
         {#if t.kind === 'error'}
           <Icon name="alert" size={15} class="text-fjord-danger" />
@@ -32,6 +36,7 @@
         <button
           on:click={() => dismissToast(t.id)}
           class="shrink-0 p-1.5 rounded-full text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors"
+          aria-label="Dismiss"
           title="Dismiss"><Icon name="close" size={13} /></button
         >
       </div>

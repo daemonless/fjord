@@ -145,6 +145,7 @@
   <span class="relative shrink-0 flex {disabled ? 'opacity-40 pointer-events-none' : ''}" bind:this={root}>
     <button
       on:click={() => (open ? close() : (open = true))}
+      aria-label="Open options"
       title="Open by name, or direct without the proxy"
       class={triggerClass}
       >{#if busy}<Spinner size={12} />{:else}▾{/if}</button

@@ -8,7 +8,7 @@
 
   async function copyBlock(text: string) {
     if (await copyText(text.trimEnd() + '\n')) toast('Copied', { kind: 'success', timeout: 1500 });
-    else toast('Could not copy — select the text instead', { kind: 'error' });
+    else toast('Could not copy: select the text instead', { kind: 'error' });
   }
 </script>
 

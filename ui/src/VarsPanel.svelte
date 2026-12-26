@@ -54,7 +54,7 @@
       {vars.length ? (missing ? `${missing} missing` : 'all set') : ''}
     </span>
     <span class="flex-1"></span>
-    <button on:click={() => dispatch('close')} title="Hide variables" class="text-fjord-fg-muted hover:text-fjord-fg"
+    <button on:click={() => dispatch('close')} aria-label="Hide variables" title="Hide variables" class="text-fjord-fg-muted hover:text-fjord-fg"
       ><Icon name="close" size={14} /></button
     >
   </div>

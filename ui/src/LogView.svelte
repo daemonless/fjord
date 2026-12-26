@@ -146,9 +146,9 @@
     <button class="chip" class:on={doHighlight} on:click={() => (doHighlight = !doHighlight)} title="Highlight matches">Highlight</button>
     <span class="w-px h-4 bg-fjord-border"></span>
     <button class="chip" class:on={caseSensitive} on:click={() => (caseSensitive = !caseSensitive)} title="Case sensitive">Aa</button>
-    <button class="chip font-mono" class:on={useRegex} on:click={() => (useRegex = !useRegex)} title="Regular expression">.*</button>
+    <button class="chip font-mono" class:on={useRegex} on:click={() => (useRegex = !useRegex)} aria-label="Regular expression" title="Regular expression">.*</button>
     <span class="w-px h-4 bg-fjord-border"></span>
-    <button class="chip" on:click={copy} title="Copy shown lines"><Icon name={copied ? 'check' : 'copy'} size={12} /></button>
+    <button class="chip" on:click={copy} aria-label="Copy shown lines" title="Copy shown lines"><Icon name={copied ? 'check' : 'copy'} size={12} /></button>
     {#if streaming}<span class="w-1.5 h-1.5 rounded-full bg-fjord-warning animate-pulse shrink-0" title="Live"></span>{/if}
   </div>
 

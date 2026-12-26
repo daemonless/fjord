@@ -229,7 +229,17 @@
     });
   }
 
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && detailApp) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      detailApp = null;
+    }
+  }
 </script>
+
+<svelte:window on:keydown={onWindowKeydown} />
 
 <div class="h-full flex flex-col relative">
   <header class="shrink-0 mb-5">
@@ -275,7 +285,7 @@
             disabled={refreshing || sourceCount === 0}
             title={sourceCount > 0
               ? `Re-fetch ${sourceCount === 1 ? 'the configured catalog' : `all ${sourceCount} catalogs`}`
-              : 'No catalogs configured — add one in Settings'}
+              : 'No catalogs configured, add one in Settings'}
             class="shrink-0 flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium bg-fjord-card border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent/40 transition-colors disabled:opacity-50"
             ><Icon name="refresh" size={13} class={refreshing ? 'animate-spin' : ''} />
             {refreshing ? 'Refreshing…' : 'Refresh'}</button
@@ -304,14 +314,26 @@
     </div>
   {:else if error}
     <div class="flex-1">
-      <EmptyState icon="alert" title="Catalog Unavailable" description={error} />
+      <EmptyState
+        icon="alert"
+        title="Catalog Unavailable"
+        description={error}
+        actionLabel="Retry"
+        secondaryLabel="Catalog settings"
+        on:action={loadCatalog}
+        on:secondary={() => (location.hash = '#/settings/catalogs')}
+      />
     </div>
   {:else if missing && sourceCount === 0}
     <div class="flex-1">
       <EmptyState
         icon="store"
         title="No Catalogs"
-        description="No app catalogs are configured. Add one under Settings — any base URL publishing catalog.json (another fjord instance's /catalog works)."
+        description="No app catalogs are configured. Add one under Settings: any base URL publishing catalog.json (another fjord instance's /catalog works)."
+        actionLabel="Catalog settings"
+        secondaryLabel="Retry"
+        on:action={() => (location.hash = '#/settings/catalogs')}
+        on:secondary={loadCatalog}
       />
     </div>
   {:else if missing && enabledCount === 0}
@@ -320,8 +342,10 @@
         icon="store"
         title="No catalogs are turned on"
         description="Every catalog is switched off, so the store has nothing to show. Turn one on in Settings."
-        actionLabel="Open Catalogs settings"
+        actionLabel="Catalog settings"
+        secondaryLabel="Retry"
         on:action={() => (location.hash = '#/settings/catalogs')}
+        on:secondary={loadCatalog}
       />
     </div>
   {:else if missing}
@@ -331,7 +355,9 @@
         title="Catalogs Not Fetched Yet"
         description="Catalogs are configured but nothing has been fetched yet."
         actionLabel="Fetch Catalogs"
+        secondaryLabel="Catalog settings"
         on:action={refreshCatalog}
+        on:secondary={() => (location.hash = '#/settings/catalogs')}
       />
     </div>
   {:else if catalog && filtered.length === 0}
@@ -339,7 +365,7 @@
       <EmptyState
         icon="search"
         title="No Results Found"
-        description={hiddenUnsupported ? `${hiddenUnsupported} matching app${hiddenUnsupported === 1 ? '' : 's'} hidden — not built for ${hostArch}.` : 'Try a different search or category.'}
+        description={hiddenUnsupported ? `${hiddenUnsupported} matching app${hiddenUnsupported === 1 ? '' : 's'} hidden (not built for ${hostArch}).` : 'Try a different search or category.'}
       />
       {#if hiddenUnsupported}
         <div class="text-center -mt-4"><button on:click={() => (showUnsupported = true)} class="text-xs text-fjord-accent hover:underline">Show them anyway</button></div>
@@ -349,10 +375,10 @@
     {#if hiddenUnsupported || showUnsupported}
       <p class="text-xs text-fjord-fg-dim mb-3">
         {#if showUnsupported}
-          Showing apps not built for <span class="font-mono">{hostArch}</span> too — they can't be installed here.
+          Showing apps not built for <span class="font-mono">{hostArch}</span> too; they can't be installed here.
           <button on:click={() => (showUnsupported = false)} class="ml-1 text-fjord-accent hover:underline">Hide</button>
         {:else}
-          {hiddenUnsupported} app{hiddenUnsupported === 1 ? '' : 's'} hidden — not built for <span class="font-mono">{hostArch}</span>.
+          {hiddenUnsupported} app{hiddenUnsupported === 1 ? '' : 's'} hidden (not built for <span class="font-mono">{hostArch}</span>).
           <button on:click={() => (showUnsupported = true)} class="ml-1 text-fjord-accent hover:underline">Show</button>
         {/if}
       </p>
@@ -378,7 +404,7 @@
               {#if app.catalog_icon}
                 <div
                   class="absolute -bottom-1 -right-1 w-4 h-4 rounded bg-fjord-card border border-fjord-border flex items-center justify-center overflow-hidden shadow"
-                  title={(app.sources?.length ?? 1) > 1 ? `${app.sources?.map((s) => s.catalog_name).join(', ')} — pick one when installing` : `From ${app.catalog_name}`}
+                  title={(app.sources?.length ?? 1) > 1 ? `${app.sources?.map((s) => s.catalog_name).join(', ')} (pick one when installing)` : `From ${app.catalog_name}`}
                 >
                   <img src={app.catalog_icon} alt={app.catalog_name} class="w-3 h-3 object-contain" />
                 </div>
@@ -391,7 +417,7 @@
                   <span class="shrink-0 text-[10px] font-medium bg-fjord-accent/20 text-fjord-accent px-1.5 py-0.5 rounded" title="Multi-service stack">Stack</span>
                 {/if}
                 {#if isAppInstalled(app.id, stackIds)}
-                  <span class="shrink-0 text-[10px] font-medium bg-emerald-500/15 text-emerald-400 px-1.5 py-0.5 rounded">Installed</span>
+                  <span class="shrink-0 text-[10px] font-medium bg-fjord-success/15 text-fjord-success px-1.5 py-0.5 rounded">Installed</span>
                 {/if}
               </div>
               <div class="flex items-center gap-1.5 mt-0.5">
@@ -411,21 +437,30 @@
               <span class="text-xs font-mono text-fjord-fg-muted shrink-0 hidden sm:inline" title={ver(app.version)}>{ver(app.version)}</span>
             {/if}
             {#if !supported(app)}
-              <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-warning/10 border border-fjord-warning/30 text-fjord-warning shrink-0" title="Image is built for {(app.architectures || []).join(', ')} — this host is {hostArch}">{(app.architectures || []).join('/')} only</span>
+              <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-warning/10 border border-fjord-warning/30 text-fjord-warning shrink-0" title="Image is built for {(app.architectures || []).join(', ')}; this host is {hostArch}">{(app.architectures || []).join('/')} only</span>
             {/if}
-            <button
-              on:click|stopPropagation={() => (installingApp = app)}
-              disabled={!supported(app)}
-              title={supported(app) ? '' : `Not built for ${hostArch}`}
-              class="ml-auto shrink-0 bg-fjord-border hover:bg-fjord-accent hover:text-white transition-all px-3 py-1 rounded-md text-xs font-medium shadow-sm disabled:opacity-40 disabled:hover:bg-fjord-border disabled:hover:text-inherit">
-              Install…
-            </button>
+            <div class="ml-auto flex items-center gap-2 shrink-0">
+              {#if isAppInstalled(app.id, stackIds)}
+                <button
+                  type="button"
+                  on:click|stopPropagation={() => dispatch('open', app.id)}
+                  class="px-3 py-1 rounded-md text-xs font-medium bg-fjord-bg border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent/50 transition-colors"
+                >Open</button>
+              {/if}
+              <button
+                on:click|stopPropagation={() => (installingApp = app)}
+                disabled={!supported(app)}
+                title={supported(app) ? '' : `Not built for ${hostArch}`}
+                class="bg-fjord-border hover:bg-fjord-accent hover:text-white transition-all px-3 py-1 rounded-md text-xs font-medium shadow-sm disabled:opacity-40 disabled:hover:bg-fjord-border disabled:hover:text-inherit">
+                Install…
+              </button>
+            </div>
           </div>
         {/each}
       </div>
     {:else}
     <!-- columns from the available width, not the viewport: the sidebar eats a third of it -->
-    <div class="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-6 overflow-y-auto pb-8 pr-2">
+    <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4 md:gap-6 overflow-y-auto pb-8 md:pr-2">
       {#each filtered as app}
         <!-- A card is a button to its details, with real buttons inside it
              (Install), so it cannot be a <button>: a role and a key handler
@@ -433,7 +468,7 @@
         <div
           role="button"
           tabindex="0"
-          class="bg-fjord-card border border-fjord-border rounded-xl p-6 shadow-xl backdrop-blur-sm hover:border-fjord-accent/50 focus:outline-none focus:border-fjord-accent transition-colors flex flex-col group relative cursor-pointer"
+          class="bg-fjord-card border border-fjord-border rounded-xl p-6 hover:border-fjord-accent/50 focus:outline-none focus:border-fjord-accent transition-colors flex flex-col group relative cursor-pointer"
           on:click={() => (detailApp = app)}
           on:keydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); detailApp = app; } }}
         >
@@ -450,18 +485,26 @@
                         <!-- catalog provenance: the source catalog's logo, corner-badged -->
                         <div
                             class="absolute -bottom-1 -right-1 w-5 h-5 rounded-md bg-fjord-card border border-fjord-border flex items-center justify-center overflow-hidden shadow"
-                            title={(app.sources?.length ?? 1) > 1 ? `${app.sources?.map((s) => s.catalog_name).join(', ')} — pick one when installing` : `From ${app.catalog_name}`}
+                            title={(app.sources?.length ?? 1) > 1 ? `${app.sources?.map((s) => s.catalog_name).join(', ')} (pick one when installing)` : `From ${app.catalog_name}`}
                         >
                             <img src={app.catalog_icon} alt={app.catalog_name} class="w-3.5 h-3.5 object-contain" />
                         </div>
                     {/if}
                 </div>
                 <div class="min-w-0 flex-1">
-                    <h3 class="text-xl font-bold text-fjord-fg break-words leading-tight group-hover:text-fjord-accent transition-colors">{app.name}</h3>
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <h3 class="text-xl font-bold text-fjord-fg break-words leading-tight group-hover:text-fjord-accent transition-colors">{app.name}</h3>
+                      {#if app.class === 'stack'}
+                        <span class="shrink-0 text-[10px] font-medium bg-fjord-accent/20 text-fjord-accent px-1.5 py-0.5 rounded" title="Multi-service stack">Stack</span>
+                      {/if}
+                      {#if isAppInstalled(app.id, stackIds)}
+                        <span class="shrink-0 text-[10px] font-medium bg-fjord-success/15 text-fjord-success px-1.5 py-0.5 rounded">Installed</span>
+                      {/if}
+                    </div>
                     <p class="text-xs text-fjord-accent font-medium mt-0.5">{app.category}</p>
                     <div class="flex flex-wrap items-center gap-1 mt-1">
                       {#if (app.sources?.length ?? 1) > 1}
-                        <span class="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted" title="Available from {app.sources?.map((s) => s.catalog_name).join(', ')} — pick one when installing">{app.sources?.length} catalogs</span>
+                        <span class="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted" title="Available from {app.sources?.map((s) => s.catalog_name).join(', ')} (pick one when installing)">{app.sources?.length} catalogs</span>
                       {:else if multiCatalog && app.catalog_name}
                         <span class="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-muted" title="From the {app.catalog_name} catalog">{app.catalog_name}</span>
                       {/if}
@@ -478,18 +521,27 @@
                 <p class="text-[11px] font-mono text-fjord-fg-dim truncate mb-2">{partLabels(app.name, app.parts).join(', ')}</p>
             {/if}
 
-            <div class="mt-auto pt-4 border-t border-fjord-border/50 flex justify-between items-center gap-3">
+            <div class="mt-auto pt-4 border-t border-fjord-border/50 flex justify-between items-center gap-2">
                 {#if ver(app.version)}<span class="text-xs font-mono text-fjord-fg-muted truncate min-w-0" title={ver(app.version)}>{ver(app.version)}</span>{/if}
                 {#if !supported(app)}
-                    <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-warning/10 border border-fjord-warning/30 text-fjord-warning" title="Image is built for {(app.architectures || []).join(', ')} — this host is {hostArch}">{(app.architectures || []).join('/')} only</span>
+                    <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-warning/10 border border-fjord-warning/30 text-fjord-warning" title="Image is built for {(app.architectures || []).join(', ')}; this host is {hostArch}">{(app.architectures || []).join('/')} only</span>
                 {/if}
-                <button
-                    on:click|stopPropagation={() => (installingApp = app)}
-                    disabled={!supported(app)}
-                    title={supported(app) ? '' : `Not built for ${hostArch}`}
-                    class="ml-auto shrink-0 bg-fjord-border hover:bg-fjord-accent hover:text-white transition-all px-4 py-1.5 rounded-md text-sm font-medium shadow-sm disabled:opacity-40 disabled:hover:bg-fjord-border disabled:hover:text-inherit">
-                    Install…
-                </button>
+                <div class="ml-auto flex items-center gap-2 shrink-0">
+                  {#if isAppInstalled(app.id, stackIds)}
+                    <button
+                      type="button"
+                      on:click|stopPropagation={() => dispatch('open', app.id)}
+                      class="px-3 py-1.5 rounded-md text-sm font-medium bg-fjord-bg border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent/50 transition-colors"
+                    >Open</button>
+                  {/if}
+                  <button
+                      on:click|stopPropagation={() => (installingApp = app)}
+                      disabled={!supported(app)}
+                      title={supported(app) ? '' : `Not built for ${hostArch}`}
+                      class="bg-fjord-border hover:bg-fjord-accent hover:text-white transition-all px-4 py-1.5 rounded-md text-sm font-medium shadow-sm disabled:opacity-40 disabled:hover:bg-fjord-border disabled:hover:text-inherit">
+                      Install…
+                  </button>
+                </div>
             </div>
         </div>
       {/each}
@@ -517,10 +569,13 @@
             {/if}
           </div>
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
               <h3 class="text-2xl font-bold text-fjord-fg truncate">{detailApp.name}</h3>
               {#if detailApp.class === 'stack'}
                 <span class="shrink-0 text-[11px] font-medium bg-fjord-accent/20 text-fjord-accent px-1.5 py-0.5 rounded" title="Multi-service stack">Stack</span>
+              {/if}
+              {#if isAppInstalled(detailApp.id, stackIds)}
+                <span class="shrink-0 text-[11px] font-medium bg-fjord-success/15 text-fjord-success px-1.5 py-0.5 rounded">Installed</span>
               {/if}
               {#if isLinuxCompat(detailApp)}
                 <LinuxulatorBadge />
@@ -533,6 +588,7 @@
           </div>
           <button
             on:click={() => (detailApp = null)}
+            aria-label="Close"
             title="Close"
             class="p-1.5 rounded-full text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border shrink-0"
             ><Icon name="close" size={16} /></button
@@ -562,7 +618,7 @@
           </div>
         {/if}
 
-        <div class="flex items-center gap-4 mt-6 pt-5 border-t border-fjord-border">
+        <div class="flex items-center flex-wrap gap-3 mt-6 pt-5 border-t border-fjord-border">
           {#if safeHttpUrl(detailApp.web_url)}
             <a
               href={safeHttpUrl(detailApp.web_url)}
@@ -582,9 +638,21 @@
             >
           {/if}
           <div class="flex-1"></div>
+          {#if !supported(detailApp)}
+            <span class="text-xs font-medium px-2 py-1 rounded bg-fjord-warning/10 border border-fjord-warning/30 text-fjord-warning" title="Image is built for {(detailApp.architectures || []).join(', ')}; this host is {hostArch}">Not built for {hostArch} ({(detailApp.architectures || []).join('/')} only)</span>
+          {/if}
+          {#if isAppInstalled(detailApp.id, stackIds)}
+            <button
+              type="button"
+              on:click={() => { const id = detailApp?.id; detailApp = null; if (id) dispatch('open', id); }}
+              class="px-4 py-2 rounded-md text-sm font-medium bg-fjord-bg border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent/50 transition-colors"
+            >Open</button>
+          {/if}
           <button
             on:click={() => { installingApp = detailApp; detailApp = null; }}
-            class="bg-fjord-accent hover:bg-fjord-accent-hover text-white px-6 py-2 rounded-md font-medium shadow-lg">Install…</button>
+            disabled={!supported(detailApp)}
+            title={supported(detailApp) ? '' : `Not built for ${hostArch}`}
+            class="bg-fjord-accent hover:bg-fjord-accent-hover text-white px-6 py-2 rounded-md font-medium shadow-lg disabled:opacity-40 disabled:hover:bg-fjord-accent disabled:cursor-not-allowed">Install…</button>
         </div>
       </div>
     </div>

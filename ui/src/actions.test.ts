@@ -50,9 +50,9 @@ describe('actions helpers', () => {
   it('decodes multi-byte UTF-8 characters split across stream chunks', async () => {
     const tracker = createRunTracker();
     const mine = tracker.newRun('radarr');
-    const bytes = new TextEncoder().encode('Checking — ok 🚀\n');
-    // Split inside both the em-dash (3 bytes) and the rocket emoji (4 bytes).
-    const parts = [bytes.slice(0, 10), bytes.slice(10, 16), bytes.slice(16)];
+    const bytes = new TextEncoder().encode('Checking · ok 🚀\n');
+    // Split inside both the middle dot (2 bytes) and the rocket emoji (4 bytes).
+    const parts = [bytes.slice(0, 10), bytes.slice(10, 15), bytes.slice(15)];
     let idx = 0;
     const res = new Response(
       new ReadableStream<Uint8Array>({
@@ -67,7 +67,7 @@ describe('actions helpers', () => {
       out += chunk;
     });
     expect(ok).toBe(true);
-    expect(out).toBe('Checking — ok 🚀\n');
+    expect(out).toBe('Checking · ok 🚀\n');
   });
 
   it('reads streamed action chunks and fires onWatchStart once when stay-up watch begins', async () => {
@@ -163,7 +163,7 @@ describe('actions helpers', () => {
 
     const failedInstall = 'Installing radarr...\n[error] up failed: port 7878 is in use\n';
     expect(hasErrorLine(failedInstall)).toBe(true);
-    expect(actionOutcome(failedInstall, 'Failed — see Output')).toEqual({
+    expect(actionOutcome(failedInstall, 'Failed: see Output')).toEqual({
       status: 'error',
       message: 'up failed: port 7878 is in use',
     });

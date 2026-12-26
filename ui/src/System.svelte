@@ -550,18 +550,18 @@
         </label>
         {/if}
         {#if caps.allImages}
-        <label class="flex items-center gap-1.5 text-sm text-fjord-fg-secondary cursor-pointer select-none" title="Removes every image not used by a container — they re-pull when next needed">
+        <label class="flex items-center gap-1.5 text-sm text-fjord-fg-secondary cursor-pointer select-none" title="Removes every image not used by a container; they re-pull when next needed">
           <input type="checkbox" bind:checked={pruneOpts.allImages} class="accent-fjord-accent" /> All unused images
         </label>
         {/if}
         {#if caps.volumes}
-        <label class="flex items-center gap-1.5 text-sm cursor-pointer select-none {pruneOpts.volumes ? 'text-fjord-warning' : 'text-fjord-fg-secondary'}" title="Deletes volumes not attached to any container — this can destroy data">
+        <label class="flex items-center gap-1.5 text-sm cursor-pointer select-none {pruneOpts.volumes ? 'text-fjord-warning' : 'text-fjord-fg-secondary'}" title="Deletes volumes not attached to any container; this can destroy data">
           <input type="checkbox" bind:checked={pruneOpts.volumes} class="accent-fjord-accent" /> Unused volumes
         </label>
         {/if}
       </div>
       {#if caps.volumes && pruneOpts.volumes}
-        <p class="text-xs text-fjord-warning mb-3 max-w-2xl">⚠ Unused volumes may hold real data — anything not currently mounted by a container will be deleted.</p>
+        <p class="text-xs text-fjord-warning mb-3 max-w-2xl">⚠ Unused volumes may hold real data; anything not currently mounted by a container will be deleted.</p>
       {/if}
 
       {#if confirmPrune}
@@ -594,7 +594,7 @@
       {:else if !leftovers}
         <div class="flex items-center gap-2 text-fjord-fg-dim text-sm"><Spinner size={14} /> Looking…</div>
       {:else if !leftovers.folders.length}
-        <p class="text-sm text-fjord-fg-dim">None — every folder there is in use.</p>
+        <p class="text-sm text-fjord-fg-dim">None: every folder there is in use.</p>
       {:else}
         <div class="text-xs text-fjord-fg-dim mb-2">
           {leftovers.folders.length} folder{leftovers.folders.length === 1 ? '' : 's'}, {fmtBytes(leftoverTotal)}
@@ -647,6 +647,7 @@
                 <button
                   on:click={() => (confirmLeftover = f.path)}
                   disabled={removingLeftover === f.path}
+                  aria-label="Remove {f.path}"
                   title="Remove this folder"
                   class="shrink-0 p-1.5 rounded-lg text-fjord-fg-muted hover:bg-fjord-danger hover:text-white transition-colors disabled:opacity-40"
                   >{#if removingLeftover === f.path}<Spinner size={14} />{:else}<Icon name="trash" size={14} />{/if}</button

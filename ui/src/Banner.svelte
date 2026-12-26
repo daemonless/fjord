@@ -128,14 +128,14 @@
       {/if}
     </span>
 
-    <div class="min-w-0 flex-1">
+    <div class="min-w-[min(calc(100%-2rem),13rem)] flex-1">
       {#if $$slots.body}
         <slot name="body" />
       {:else}
         <div class="flex items-center gap-2 flex-wrap">
           <span class="font-semibold text-fjord-fg">{title}</span>
           {#if meta}
-            <span class="font-mono text-[11px] text-fjord-fg-muted">{meta}</span>
+            <span class="font-mono text-[11px] text-fjord-fg-muted tabular-nums">{meta}</span>
           {/if}
         </div>
         {#if detail}
@@ -144,7 +144,7 @@
       {/if}
     </div>
 
-    <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+    <div class="flex items-center gap-1.5 min-w-0 max-w-full flex-wrap">
       <slot name="actions" />
 
       {#if detailsLabel}
@@ -196,7 +196,7 @@
             }}
             class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-fjord-fg bg-fjord-card border border-fjord-border hover:bg-fjord-border/40 transition-colors"
           >
-            <span>+{extraCount} more</span>
+            <span class="tabular-nums">+{extraCount} more</span>
             <Icon name={queueOpen ? 'chevron-up' : 'chevron-down'} size={11} />
           </button>
           {#if queueOpen}
