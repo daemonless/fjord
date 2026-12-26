@@ -278,7 +278,7 @@ func (s *server) handleLeftovers(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	switch r.Method {
 	case http.MethodGet:
-		found, err := s.listLeftovers(ctx, false)
+		found, err := s.findLeftovers(ctx)
 		if err != nil {
 			http.Error(w, "could not work out what is in use: "+err.Error(), 500)
 			return
