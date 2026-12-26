@@ -961,6 +961,17 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 		http.Error(w, "not saved: "+strings.Join(c, "; "), 409)
 		return
 	}
+	stackDir := st.Dir
+	if stackDir == "" && s.stacksDir != "" {
+		stackDir = filepath.Join(s.stacksDir, name)
+	}
+	prevSpec := elevatedSpec{Compose: oldCompose, Env: parseCapabilityEnv(oldEnv), Director: oldDirector, StackDir: stackDir}
+	nextSpec := elevatedSpec{Compose: st.Compose, Env: parseCapabilityEnv(st.Env), Director: st.Director, StackDir: stackDir}
+	if added := newElevatedCapabilities(prevSpec, nextSpec, s.elevatedCapConfig()); len(added) > 0 {
+		if !s.requireStepUp(w, r) {
+			return
+		}
+	}
 	save := s.manager.Save
 	if !created {
 		// The address check and the network plan above take time; a rollback,

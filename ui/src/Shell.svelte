@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { checkSession } from './auth';
+  import { checkSession, fetchWithStepUp, requestStepUp, STEP_UP_CANCELLED, stepUpStatus } from './auth';
   import Icon from './Icon.svelte';
   import InstallCheckButton from './InstallCheckButton.svelte';
   import { toast } from './toast';
@@ -212,6 +212,10 @@
     staleDetail = '';
     attempts = 0;
     state = 'connecting';
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     term?.reset();
     connect({ id: currentId });
   }
@@ -254,6 +258,24 @@
   async function closeCurrentShell() {
     const id = currentId;
     if (!id) return;
+    try {
+      const r = await fetchWithStepUp(
+        `/api/stacks/${encodeURIComponent(stack)}/shells/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        'Confirm your password to close this shell.',
+      );
+      if (!r.ok && r.status !== 404) {
+        const msg = (await r.text().catch(() => '')).trim();
+        if (msg && msg !== STEP_UP_CANCELLED) {
+          toast(msg, { kind: 'error' });
+        }
+        return;
+      }
+    } catch {
+      toast('Could not close shell', { kind: 'error' });
+      return;
+    }
+    if (destroyed || currentId !== id) return;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -262,10 +284,15 @@
     ws = null;
     prev?.close();
     try {
-      await fetch(`/api/stacks/${encodeURIComponent(stack)}/shells/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      });
-    } catch {}
+      await fetchWithStepUp(
+        `/api/stacks/${encodeURIComponent(stack)}/shells/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        'Confirm your password to close this shell.',
+      );
+    } catch (e) {
+      if (e instanceof Error && e.message === STEP_UP_CANCELLED) return;
+      toast('Could not close shell', { kind: 'error' });
+    }
     if (destroyed || currentId !== id) return;
     const rem = (await refreshShells()).filter((s) => s.id !== id);
     if (destroyed || currentId !== id) return;
@@ -290,9 +317,37 @@
   let attempts = 0;
   let lastAutoRespawnAt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let connectSeq = 0;
   const MAX_ATTEMPTS = 8;
 
-  function connect(opts: { id?: string; forceNew?: boolean; name?: string } = {}) {
+  async function connect(opts: { id?: string; forceNew?: boolean; name?: string } = {}) {
+    const seq = ++connectSeq;
+    const status = await stepUpStatus();
+    if (destroyed || seq !== connectSeq) return;
+    if (status === 'signed-out') {
+      state = 'closed';
+      return;
+    }
+    if (status === 'error') {
+      if (attempts < MAX_ATTEMPTS) {
+        attempts++;
+        state = 'connecting';
+        reconnectTimer = setTimeout(() => connect(opts), Math.min(500 * attempts, 3000));
+      } else {
+        state = 'closed';
+        term?.write('\r\n\x1b[90m[disconnected - click Reconnect to reattach]\x1b[0m\r\n');
+      }
+      return;
+    }
+    if (status === 'inactive') {
+      const confirmed = await requestStepUp('Confirm your password to open a shell.');
+      if (destroyed || seq !== connectSeq) return;
+      if (!confirmed) {
+        state = 'closed';
+        term?.write('\r\n\x1b[90m[password confirmation cancelled - click Reconnect to try again]\x1b[0m\r\n');
+        return;
+      }
+    }
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const q = new URLSearchParams({ container, persist: '1' });
     if (opts.forceNew) {

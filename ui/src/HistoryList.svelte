@@ -866,7 +866,7 @@
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                 <span class={e.result === 'failed' ? 'text-fjord-danger font-medium' : 'text-fjord-fg font-medium'}>
-                  {#if !stack}<span class="font-semibold">{e.stack}</span>{': '}{/if}{historyTitle(e)}
+                  {#if !stack}<span class="font-semibold">{e.stack}</span>{': '}{/if}{#if e.action === 'exec'}{#if e.result === 'failed'}{e.trigger === 'cli' ? 'Shell failed from the command line' : 'Shell failed'}{:else}{e.trigger === 'cli' ? 'Opened shell from the command line' : 'Opened shell'}{/if}{:else}{historyTitle(e)}{/if}
                 </span>
                 {#if changes.length === 1}
                   <span class="text-xs text-fjord-fg-muted font-mono">{changes[0]}</span>

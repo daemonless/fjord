@@ -13,7 +13,10 @@ export type AuthState = {
 // null until the first answer; 'unreachable' when fjordd did not answer.
 export const auth = writable<AuthState | null | 'unreachable'>(null);
 
-const plainFetch = window.fetch.bind(window);
+const plainFetch: typeof fetch =
+  typeof window !== 'undefined' && typeof window.fetch === 'function'
+    ? window.fetch.bind(window)
+    : (input, init) => globalThis.fetch(input, init);
 
 export async function loadAuth(): Promise<void> {
   try {
@@ -50,6 +53,84 @@ export function checkSession(): void {
 
 // Fired after signing in again over an open page, so it reloads what failed.
 export const SIGNED_IN = 'fjord:signed-in';
+
+export type StepUpPrompt = {
+  reason: string;
+  resolve: (confirmed: boolean) => void;
+};
+
+export const stepUpPrompt = writable<StepUpPrompt | null>(null);
+
+export function isStepUpError(status: number, body: unknown): boolean {
+  if (status !== 403) return false;
+  if (typeof body === 'string') {
+    try {
+      const parsed = JSON.parse(body);
+      return parsed?.code === 'step_up_required';
+    } catch {
+      return false;
+    }
+  }
+  return !!body && typeof body === 'object' && (body as { code?: unknown }).code === 'step_up_required';
+}
+
+export type StepUpStatus = 'active' | 'inactive' | 'signed-out' | 'error';
+
+export async function stepUpStatus(): Promise<StepUpStatus> {
+  try {
+    const r = await plainFetch('/api/auth/step-up', { cache: 'no-store' });
+    if (r.status === 401) {
+      auth.update((s) => (s && s !== 'unreachable' ? { ...s, signedIn: false } : s));
+      return 'signed-out';
+    }
+    if (!r.ok) return 'error';
+    const d = await r.json();
+    return d?.active ? 'active' : 'inactive';
+  } catch {
+    return 'error';
+  }
+}
+
+export async function checkStepUp(): Promise<boolean> {
+  return (await stepUpStatus()) === 'active';
+}
+
+export function requestStepUp(reason = ''): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    stepUpPrompt.update((cur) => {
+      if (cur) cur.resolve(false);
+      return { reason, resolve };
+    });
+  });
+}
+
+export async function ensureStepUp(reason = ''): Promise<boolean> {
+  const status = await stepUpStatus();
+  if (status === 'active') return true;
+  if (status !== 'inactive') return false;
+  return requestStepUp(reason);
+}
+
+export const STEP_UP_CANCELLED = 'Password confirmation cancelled';
+
+export async function fetchWithStepUp(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  reason = '',
+): Promise<Response> {
+  const res = await fetch(input, init);
+  if (res.status !== 403) return res;
+  const text = await res.clone().text().catch(() => '');
+  if (!isStepUpError(res.status, text)) return res;
+  const confirmed = await requestStepUp(reason);
+  if (!confirmed) {
+    return new Response(STEP_UP_CANCELLED, {
+      status: 403,
+      headers: { 'Content-Type': 'text/plain' },
+    });
+  }
+  return fetch(input, init);
+}
 
 export async function postJSON(path: string, body: unknown): Promise<{ ok: boolean; status: number; error: string }> {
   try {

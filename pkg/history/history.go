@@ -33,6 +33,7 @@ const (
 	Snapshot = "snapshot"
 	Delete   = "delete"
 	Recovery = "recovery"
+	Exec     = "exec"
 )
 
 // Triggers: who or what started an action.

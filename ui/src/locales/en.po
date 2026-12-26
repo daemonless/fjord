@@ -57,6 +57,7 @@ msgstr "{0} and {1}"
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
+#: src/StepUpModal.svelte
 #: src/System.svelte
 #: src/System.svelte
 #: src/Volumes.svelte
@@ -1318,6 +1319,7 @@ msgid "Are you sure?"
 msgstr "Are you sure?"
 
 #: src/ConfirmDialog.svelte
+#: src/StepUpModal.svelte
 msgid "Confirm"
 msgstr "Confirm"
 
@@ -2167,6 +2169,7 @@ msgstr "User"
 #: src/LoginButton.svelte
 #: src/RemoteFolderForm.svelte
 #: src/SignIn.svelte
+#: src/StepUpModal.svelte
 #: src/Volumes.svelte
 msgid "Password"
 msgstr "Password"
@@ -8524,6 +8527,86 @@ msgstr "Change…"
 #: src/StackDetail.svelte
 msgid "Icon"
 msgstr "Icon"
+
+#: src/Account.svelte
+msgid "Password check turned on"
+msgstr "Password check turned on"
+
+#: src/Account.svelte
+msgid "Password check turned off"
+msgstr "Password check turned off"
+
+#. 0: (e as Error).message || e
+#: src/Account.svelte
+msgid "Could not update setting: {0}"
+msgstr "Could not update setting: {0}"
+
+#: src/Account.svelte
+#: src/Account.svelte
+msgid "Confirm password for Shell and host access"
+msgstr "Confirm password for Shell and host access"
+
+#: src/Account.svelte
+msgid "Off by default. Turn on to re-check your password every hour before opening a shell or adding host mounts."
+msgstr "Off by default. Turn on to re-check your password every hour before opening a shell or adding host mounts."
+
+#: src/Account.svelte
+msgid "Security"
+msgstr "Security"
+
+#: src/App.svelte
+msgid "Confirm your password to save host-level changes."
+msgstr "Confirm your password to save host-level changes."
+
+#: src/App.svelte
+msgid "Confirm your password to install this app with host-level access."
+msgstr "Confirm your password to install this app with host-level access."
+
+#: src/HistoryList.svelte
+msgid "Shell failed from the command line"
+msgstr "Shell failed from the command line"
+
+#: src/HistoryList.svelte
+msgid "Shell failed"
+msgstr "Shell failed"
+
+#: src/HistoryList.svelte
+msgid "Opened shell from the command line"
+msgstr "Opened shell from the command line"
+
+#: src/HistoryList.svelte
+msgid "Opened shell"
+msgstr "Opened shell"
+
+#: src/Shell.svelte
+#: src/Shell.svelte
+msgid "Confirm your password to close this shell."
+msgstr "Confirm your password to close this shell."
+
+#: src/Shell.svelte
+#: src/Shell.svelte
+msgid "Could not close shell"
+msgstr "Could not close shell"
+
+#: src/Shell.svelte
+msgid "Confirm your password to open a shell."
+msgstr "Confirm your password to open a shell."
+
+#: src/StepUpModal.svelte
+msgid "Confirm your password to continue."
+msgstr "Confirm your password to continue."
+
+#: src/StepUpModal.svelte
+msgid "Confirm your password"
+msgstr "Confirm your password"
+
+#: src/StepUpModal.svelte
+msgid "Confirming…"
+msgstr "Confirming…"
+
+#: src/StepUpModal.svelte
+msgid "Turn off in Settings → Account"
+msgstr "Turn off in Settings → Account"
 
 #. 0: st.hostname
 #: src/Settings.svelte

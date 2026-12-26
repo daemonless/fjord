@@ -436,13 +436,21 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 	case "", "bridge":
 		// default bridge
 	case "host":
-		if m, err := composepkg.HostNetwork(composeYAML); err == nil {
-			composeYAML = m
+		m, err := composepkg.HostNetwork(composeYAML)
+		if err != nil {
+			unlock()
+			http.Error(w, "host network: "+err.Error(), http.StatusInternalServerError)
+			return
 		}
+		composeYAML = m
 	case "none":
-		if m, err := composepkg.DisableNetwork(composeYAML); err == nil {
-			composeYAML = m
+		m, err := composepkg.DisableNetwork(composeYAML)
+		if err != nil {
+			unlock()
+			http.Error(w, "disable network: "+err.Error(), http.StatusInternalServerError)
+			return
 		}
+		composeYAML = m
 	default:
 		if msg := s.networkUnusable(r.Context(), engName, req.Network); msg != "" {
 			unlock()
@@ -459,15 +467,25 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, msg, http.StatusBadRequest)
 			return
 		}
-		if inj, err := composepkg.InjectNetworks(composeYAML, []composepkg.Attachment{att}); err == nil {
-			composeYAML = inj
+		inj, err := composepkg.InjectNetworks(composeYAML, []composepkg.Attachment{att})
+		if err != nil {
+			unlock()
+			http.Error(w, "network attach: "+err.Error(), http.StatusInternalServerError)
+			return
 		}
+		composeYAML = inj
 	}
 
 	st := &stack.Stack{
 		Name:        name,
 		DisplayName: displayName,
 		Compose:     composeYAML,
+	}
+	if elevated := elevatedCapabilities(elevatedSpec{Compose: composeYAML}, s.elevatedCapConfig()); len(elevated) > 0 {
+		if !s.requireStepUp(w, r) {
+			unlock()
+			return
+		}
 	}
 	if c := clashes(st, s.takenAddresses(r.Context(), name), fixInWizard); len(c) > 0 {
 		unlock()

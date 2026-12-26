@@ -7,7 +7,7 @@ import { defineConfig, defaultHeuristic, pofile } from 'wuchale'
 // them (e.key === 'Escape', CodeMirror's 'Mod-s', a header name).
 const notText = new Set([
   'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'Enter', 'Escape',
-  'AbortError', 'Mod-s', 'X-Fjord-Stack-Id',
+  'AbortError', 'Content-Type', 'Mod-s', 'X-Fjord-Stack-Id',
   'Esc', 'Ctrl F', // key names the shortcut table matches on
 ])
 /** @param {(txt: any, file: string) => any} base */

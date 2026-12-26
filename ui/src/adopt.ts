@@ -1,3 +1,5 @@
+import { fetchWithStepUp } from './auth';
+
 // Adopting a container someone started outside fjord: one call creates the
 // stack from the container's run line (and, with replace, removes the old
 // container); a second starts the stack. Shared by the setup wizard and the
@@ -31,12 +33,16 @@ export async function listCandidates(): Promise<Candidate[]> {
 // removed it must not leave the start to this page. Throws with a
 // user-facing message.
 export async function adoptContainer(c: Candidate, replace: boolean): Promise<{ id: string; started: boolean }> {
-  const r = await fetch('/api/adopt', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    // A project by its id: a plain container may share the project's name.
-    body: JSON.stringify({ container: isProject(c) ? c.id : c.name, engine: c.engine, replace }),
-  });
+  const r = await fetchWithStepUp(
+    '/api/adopt',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // A project by its id: a plain container may share the project's name.
+      body: JSON.stringify({ container: isProject(c) ? c.id : c.name, engine: c.engine, replace }),
+    },
+    'Confirm your password to adopt this container with host-level access.',
+  );
   if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
   const out = await r.json();
   return { id: out.id, started: !!out.started };

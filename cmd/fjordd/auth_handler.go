@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -263,6 +264,7 @@ func (g *authGate) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/auth/logout", g.handleLogout)
 	mux.HandleFunc("/api/auth/account", g.handleAccount)
 	mux.HandleFunc("/api/auth/password", g.handlePassword)
+	mux.HandleFunc("/api/auth/step-up", g.handleStepUp)
 	mux.HandleFunc("/api/auth/sessions/", g.handleSessionEnd)
 	mux.HandleFunc("/api/auth/sessions", g.handleSessionsEndAll)
 }
@@ -509,8 +511,131 @@ func (g *authGate) handlePassword(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	_, _, _ = g.store.touchStepUp(g.sessionOf(r))
 	log.Printf("auth: password changed from %s; other sessions ended", addr)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeStepUpRequired(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	json.NewEncoder(w).Encode(map[string]string{
+		"error": "Confirm your password to continue",
+		"code":  "step_up_required",
+	})
+}
+
+func (g *authGate) stepUpEnabled() bool {
+	if g == nil || g.off || g.store == nil {
+		return false
+	}
+	return loadSettings(filepath.Dir(g.store.path)).RequireStepUp
+}
+
+func (g *authGate) isStepUpActive(r *http.Request) (bool, time.Time) {
+	if g == nil || g.off || isLocalSocket(r) || !g.stepUpEnabled() {
+		return true, time.Time{}
+	}
+	sid := authSessionFromContext(r.Context())
+	if sid == "" {
+		sid = g.sessionOf(r)
+	}
+	return g.store.stepUpStatus(sid)
+}
+
+func (g *authGate) requireStepUp(w http.ResponseWriter, r *http.Request) bool {
+	if g == nil || g.off || isLocalSocket(r) || !g.stepUpEnabled() {
+		return true
+	}
+	if active, _ := g.isStepUpActive(r); active {
+		return true
+	}
+	writeStepUpRequired(w)
+	return false
+}
+
+func (s *server) requireStepUp(w http.ResponseWriter, r *http.Request) bool {
+	if s == nil || s.auth == nil {
+		return true
+	}
+	return s.auth.requireStepUp(w, r)
+}
+
+// handleStepUp reports or refreshes the current session's 1-hour password
+// confirmation window.
+func (g *authGate) handleStepUp(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		enabled := g.stepUpEnabled()
+		active, exp := g.isStepUpActive(r)
+		resp := map[string]any{"active": active, "enabled": enabled}
+		if active && !exp.IsZero() {
+			resp["expiresAt"] = exp.UTC().Format(time.RFC3339)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	case http.MethodPut:
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+			writeAuthError(w, http.StatusBadRequest, "bad request: "+err.Error())
+			return
+		}
+		if err := updateSettings(filepath.Dir(g.store.path), func(st *savedSettings) {
+			st.RequireStepUp = req.Enabled
+		}); err != nil {
+			writeAuthError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		active, exp := g.isStepUpActive(r)
+		resp := map[string]any{"active": active, "enabled": req.Enabled}
+		if active && !exp.IsZero() {
+			resp["expiresAt"] = exp.UTC().Format(time.RFC3339)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	case http.MethodPost:
+		if g.off || isLocalSocket(r) {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"active": true})
+			return
+		}
+		var req struct {
+			Password string `json:"password"`
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		addr := g.clientAddr(r)
+		if !g.recheck(w, addr, req.Password) {
+			return
+		}
+		sid := authSessionFromContext(r.Context())
+		if sid == "" {
+			sid = g.sessionOf(r)
+		}
+		if sid == "" {
+			writeAuthError(w, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		exp, ok, err := g.store.touchStepUp(sid)
+		if err != nil {
+			writeAuthError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !ok {
+			writeAuthError(w, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"active":    true,
+			"expiresAt": exp.UTC().Format(time.RFC3339),
+		})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 // recheck asks for the password again before a change that locks people out.
