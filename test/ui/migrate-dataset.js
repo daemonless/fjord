@@ -38,7 +38,7 @@ async function waitJobsIdle(page, kind) {
     if (hit && hit.status !== 'running') return hit;
     if (hit) sawRunning = true;
     // Clean done jobs are auto-dismissed from /api/jobs by GlobalBanner.
-    if (!hit && (sawRunning || i >= 4)) return { kind, status: 'done', summary: 'completed (auto-dismissed)' };
+    if (!hit && sawRunning) return { kind, status: 'done', summary: 'completed (auto-dismissed)' };
     await sleep(1500);
   }
   return null;
