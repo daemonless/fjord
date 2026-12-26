@@ -720,6 +720,19 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		composeYAML = updatedCompose
 		st.Compose = updatedCompose
 	}
+	dirYML := ""
+	if eng == "appjail" && m.Appjail() != nil {
+		if resolvedBundle, berr := withAppjailChoices(m.Appjail(), m.Picked()); berr == nil {
+			dirYML = resolvedBundle.Director
+		} else {
+			dirYML = m.Appjail().Director
+		}
+	}
+	if elevated := elevatedCapabilities(elevatedSpec{Compose: st.Compose, Env: res.Env, Director: dirYML}, s.elevatedCapConfig()); len(elevated) > 0 {
+		if !s.requireStepUp(w, r) {
+			return
+		}
+	}
 	// Only now, as the folders are made: a refusal above moves nothing.
 	asideNote := ""
 	if req.FreshData {

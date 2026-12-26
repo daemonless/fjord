@@ -2,6 +2,7 @@
   import { isoDateTime } from './when';
   import { onMount } from 'svelte';
   import Spinner from './Spinner.svelte';
+  import Switch from './Switch.svelte';
   import { auth, loadAuth, postJSON } from './auth';
   import { toast } from './toast';
   import PasswordStrength from './PasswordStrength.svelte';
@@ -17,21 +18,52 @@
   let user = '';
   let sessions: Session[] = [];
   let activity: Event[] = [];
+  let stepUpEnabled = false;
+  let savingStepUp = false;
 
   async function load() {
     try {
-      const r = await fetch('/api/auth/account');
+      const [r, sr] = await Promise.all([
+        fetch('/api/auth/account'),
+        fetch('/api/auth/step-up'),
+      ]);
       if (!r.ok) throw new Error((await r.text()).trim() || String(r.status));
       const a = await r.json();
       user = a.user;
       newUser = a.user;
       sessions = a.sessions ?? [];
       activity = a.activity ?? [];
+      if (sr.ok) {
+        const s = await sr.json();
+        stepUpEnabled = !!s.enabled;
+      }
       error = '';
     } catch (e) {
       error = String((e as Error).message ?? e);
     }
     loading = false;
+  }
+
+  async function toggleStepUp(next: boolean) {
+    savingStepUp = true;
+    const prev = stepUpEnabled;
+    stepUpEnabled = next;
+    try {
+      const r = await fetch('/api/auth/step-up', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const d = await r.json();
+      stepUpEnabled = !!d.enabled;
+      toast(stepUpEnabled ? 'Password check turned on' : 'Password check turned off', { kind: 'success' });
+    } catch (e) {
+      stepUpEnabled = prev;
+      toast(`Could not update setting: ${(e as Error).message || e}`, { kind: 'error' });
+    } finally {
+      savingStepUp = false;
+    }
   }
   onMount(load);
 
@@ -164,6 +196,17 @@
         {:else if strength(password).level === 1 && weakOk === password}<span class="text-sm text-fjord-warning" role="alert">This password is weak: {strength(password).why.toLowerCase().replace(/\.$/, '')}. Anyone who can open this page could guess it.</span>{/if}
       </div>
     </form>
+
+    <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-2">Security</h3>
+    <div class="border border-fjord-border rounded-xl px-4 py-3 flex items-center gap-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-sm font-medium text-fjord-fg">Confirm password for Shell and host access</div>
+        <div class="text-xs text-fjord-fg-dim">
+          Off by default. Turn on to re-check your password every hour before opening a shell or adding host mounts.
+        </div>
+      </div>
+      <Switch checked={stepUpEnabled} disabled={savingStepUp} label="Confirm password for Shell and host access" on:change={(e) => toggleStepUp(e.detail)} />
+    </div>
 
     <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Recent sign-in activity</h3>
     {#if activity.length}

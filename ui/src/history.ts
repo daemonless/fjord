@@ -36,6 +36,7 @@ const done: Record<string, string> = {
   rollback: 'Rolled back',
   snapshot: 'Saved restore point',
   delete: 'Deleted',
+  exec: 'Opened shell',
 };
 
 const failed: Record<string, string> = {
@@ -49,6 +50,7 @@ const failed: Record<string, string> = {
   rollback: 'Roll back failed',
   snapshot: 'Saving restore point failed',
   delete: 'Delete failed',
+  exec: 'Shell failed',
 };
 
 const by: Record<string, string> = {

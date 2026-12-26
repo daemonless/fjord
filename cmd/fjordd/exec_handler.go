@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/history"
 	"github.com/daemonless/fjord/pkg/stack"
 )
 
@@ -31,6 +33,9 @@ var wsUpgrader = websocket.Upgrader{
 // Client framing: first byte '0' = input keystrokes, '1' = resize JSON
 // {Cols,Rows}.
 func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) {
+	if !s.requireStepUp(w, r) {
+		return
+	}
 	container := r.URL.Query().Get("container")
 	if container == "" {
 		http.Error(w, "container required", 400)
@@ -49,10 +54,12 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 		http.Error(w, "cannot list this stack's containers", 500)
 		return
 	}
+	svc := ""
 	ok := false
 	for _, c := range status.Containers {
 		if c.Name == container {
 			ok = true
+			svc = c.Service
 			break
 		}
 	}
@@ -61,7 +68,7 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 		return
 	}
 	if r.URL.Query().Get("persist") == "1" {
-		s.stackExecPersistent(w, r, name, container, st)
+		s.stackExecPersistent(w, r, name, container, svc, st)
 		return
 	}
 	conn, err := wsUpgrader.Upgrade(w, r, nil)
@@ -83,6 +90,7 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 		conn.WriteMessage(websocket.TextMessage, []byte(execHint(r.Context(), err)))
 		return
 	}
+	s.recordExecHistory(name, container, svc, r)
 	defer sess.Close()
 	sid := authSessionFromContext(r.Context())
 	defer trackStackShellSession(sess, name, sid, func() { _ = conn.Close() })()
@@ -220,6 +228,9 @@ func (s *server) stackShellsGet(w http.ResponseWriter, r *http.Request, name str
 
 // stackShellsDelete closes and reaps one daemon-held persistent shell.
 func (s *server) stackShellsDelete(w http.ResponseWriter, r *http.Request, name, id string) {
+	if !s.requireStepUp(w, r) {
+		return
+	}
 	if _, err := s.manager.Get(name); err != nil {
 		http.Error(w, "Stack not found", http.StatusNotFound)
 		return
@@ -264,7 +275,7 @@ func (s *server) stackShellsPatch(w http.ResponseWriter, r *http.Request, name, 
 	json.NewEncoder(w).Encode(info)
 }
 
-func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, name, container string, st *stack.Stack) {
+func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, name, container, service string, st *stack.Stack) {
 	conn, err := wsUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -296,6 +307,9 @@ func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, nam
 		}
 		conn.WriteMessage(websocket.TextMessage, []byte(execHint(r.Context(), err)))
 		return
+	}
+	if !reattached {
+		s.recordExecHistory(name, container, service, r)
 	}
 
 	replay, sub, ok := ps.subscribe(sid, func() { _ = conn.Close() })
@@ -470,4 +484,36 @@ func execHint(ctx context.Context, err error) string {
 	}
 	return "\r\npodman's API service is out of date: " + r.Detail + ".\r\nFix, as root:\r\n  " +
 		strings.ReplaceAll(r.Fix, "\n", "\r\n  ") + "\r\n"
+}
+
+func (s *server) requestClientAddr(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if s.auth != nil {
+		return s.auth.clientAddr(r)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func (s *server) recordExecHistory(name, container, service string, r *http.Request) {
+	if s.hist == nil {
+		return
+	}
+	target := service
+	if target == "" {
+		target = container
+	}
+	note := newNote(history.Exec, triggerOf(r), target)
+	addr := s.requestClientAddr(r)
+	if !isLocalSocket(r) && addr != "" {
+		note.detail = fmt.Sprintf("%s from %s", container, addr)
+	} else {
+		note.detail = container
+	}
+	s.writeHistory(name, note, false, "")
 }

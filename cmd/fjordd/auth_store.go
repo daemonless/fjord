@@ -26,6 +26,7 @@ import (
 const (
 	sessionTTL     = 30 * 24 * time.Hour
 	sessionTouch   = time.Hour // last-used is written at most this often
+	stepUpTTL      = time.Hour // password re-confirmation window for privileged actions
 	maxPasswordLen = 72        // bcrypt reads no further
 	activityKeep   = 50
 	seenAddrsKeep  = 100
@@ -39,6 +40,7 @@ type authSession struct {
 	Addr     string    `json:"addr"`
 	Created  time.Time `json:"created"`
 	LastUsed time.Time `json:"lastUsed"`
+	StepUpAt time.Time `json:"stepUpAt,omitempty"`
 }
 
 // authEvent is one line of the Account page's sign-in activity.
@@ -269,7 +271,7 @@ func (a *authStore) newSession(browser, addr string) (string, error) {
 				delete(f.Sessions, id)
 			}
 		}
-		f.Sessions[sessionID(token)] = &authSession{Browser: trimBrowser(browser), Addr: addr, Created: now, LastUsed: now}
+		f.Sessions[sessionID(token)] = &authSession{Browser: trimBrowser(browser), Addr: addr, Created: now, LastUsed: now, StepUpAt: now}
 		if !slices.Contains(f.SeenAddrs, addr) {
 			if len(f.SeenAddrs) > 0 {
 				f.addEvent(authEvent{Time: now, Kind: "new-address", Addr: addr, Text: "Signed in from an address not seen before"})
@@ -309,6 +311,48 @@ func (a *authStore) session(token string) string {
 		})
 	}
 	return id
+}
+
+// stepUpStatus reports whether session id has a password confirmation within
+// stepUpTTL and returns when that confirmation expires.
+func (a *authStore) stepUpStatus(id string) (bool, time.Time) {
+	if id == "" {
+		return false, time.Time{}
+	}
+	f, err := a.read()
+	if err != nil {
+		return false, time.Time{}
+	}
+	s := f.Sessions[id]
+	if s == nil || s.StepUpAt.IsZero() {
+		return false, time.Time{}
+	}
+	exp := s.StepUpAt.Add(stepUpTTL)
+	if !a.now().Before(exp) {
+		return false, exp
+	}
+	return true, exp
+}
+
+// touchStepUp records a fresh password confirmation on session id and returns
+// its expiry and whether the session still existed.
+func (a *authStore) touchStepUp(id string) (time.Time, bool, error) {
+	if id == "" {
+		return time.Time{}, false, nil
+	}
+	now := a.now()
+	found := false
+	err := a.change(func(f *authFile) error {
+		if s := f.Sessions[id]; s != nil {
+			s.StepUpAt = now
+			found = true
+		}
+		return nil
+	})
+	if err != nil || !found {
+		return time.Time{}, found, err
+	}
+	return now.Add(stepUpTTL), true, nil
 }
 
 // endSessions ends the given sessions; all of them except keep when ids is nil.

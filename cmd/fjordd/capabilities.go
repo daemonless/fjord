@@ -1,0 +1,986 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+type elevatedSpec struct {
+	Compose  string
+	Env      map[string]string
+	Director string
+	StackDir string
+}
+
+type elevatedConfig struct {
+	AppDataLocations []string
+	FolderSets       []FolderSet
+}
+
+func (s *server) elevatedCapConfig() elevatedConfig {
+	return elevatedConfig{
+		AppDataLocations: s.appDataLocations(),
+		FolderSets:       loadSettings(s.fjordRoot).FolderSets,
+	}
+}
+
+func (cfg elevatedConfig) allowedRoots() []string {
+	roots := make([]string, 0, len(cfg.AppDataLocations)+len(cfg.FolderSets))
+	roots = append(roots, cfg.AppDataLocations...)
+	for _, fs := range cfg.FolderSets {
+		roots = append(roots, fs.Folders...)
+	}
+	return roots
+}
+
+var stackControlNames = map[string]bool{
+	"compose.yaml":         true,
+	"compose.yml":          true,
+	"docker-compose.yaml":  true,
+	"docker-compose.yml":   true,
+	".env":                 true,
+	"state.json":           true,
+	"appjail-director.yml": true,
+	"makejail":             true,
+	"template.conf":        true,
+}
+
+// parseCapabilityEnv reads KEY=VALUE lines from .env text, stripping optional
+// export prefixes, matching outer quotes, and unquoted inline comments so
+// quoted or exported paths cannot evade capability checks.
+func parseCapabilityEnv(env string) map[string]string {
+	var out map[string]string
+	for _, line := range strings.Split(env, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if after, ok := cutExportPrefix(line); ok {
+			line = after
+		}
+		eq := strings.IndexByte(line, '=')
+		if eq <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:eq])
+		if key == "" {
+			continue
+		}
+		val := strings.TrimSpace(line[eq+1:])
+		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') {
+			q := val[0]
+			if end := findClosingQuote(val, q); end > 0 {
+				inner := val[1:end]
+				if q == '"' {
+					inner = unescapeDoubleQuoted(inner)
+				}
+				val = inner
+			}
+		} else if idx := strings.Index(val, " #"); idx >= 0 {
+			val = strings.TrimSpace(val[:idx])
+		} else if idx := strings.Index(val, "\t#"); idx >= 0 {
+			val = strings.TrimSpace(val[:idx])
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[key] = val
+	}
+	return out
+}
+
+func cutExportPrefix(line string) (string, bool) {
+	if !strings.HasPrefix(line, "export") || len(line) <= 6 {
+		return "", false
+	}
+	if line[6] != ' ' && line[6] != '\t' {
+		return "", false
+	}
+	return strings.TrimSpace(line[6:]), true
+}
+
+func findClosingQuote(s string, q byte) int {
+	for i := 1; i < len(s); i++ {
+		if q == '"' && s[i] == '\\' && i+1 < len(s) {
+			i++
+			continue
+		}
+		if s[i] == q {
+			rest := strings.TrimSpace(s[i+1:])
+			if rest == "" || strings.HasPrefix(rest, "#") {
+				return i
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
+func unescapeDoubleQuoted(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			switch s[i] {
+			case '"', '\\', '$':
+				b.WriteByte(s[i])
+			case 'n':
+				b.WriteByte('\n')
+			case 'r':
+				b.WriteByte('\r')
+			case 't':
+				b.WriteByte('\t')
+			default:
+				b.WriteByte('\\')
+				b.WriteByte(s[i])
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+const dollarPlaceholder = "\x00DOLLAR\x00"
+
+// expandComposeEnv expands $VAR and ${VAR...} references (including :-, -, :=,
+// =, :+, +, :?, ? and nested defaults) iteratively against env while keeping $$
+// literal.
+func expandComposeEnv(s string, env map[string]string) string {
+	if !strings.ContainsRune(s, '$') || len(env) == 0 && !strings.Contains(s, "${") && !strings.Contains(s, "$$") {
+		return s
+	}
+	cur := strings.ReplaceAll(s, "$$", dollarPlaceholder)
+	for pass := 0; pass < 4; pass++ {
+		if !strings.ContainsRune(cur, '$') {
+			break
+		}
+		next := expandVarsOnce(cur, env)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	return strings.ReplaceAll(cur, dollarPlaceholder, "$")
+}
+
+func expandVarsOnce(s string, env map[string]string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '$' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		if s[i+1] == '{' {
+			end := matchClosingBrace(s, i+1)
+			if end < 0 {
+				b.WriteByte(s[i])
+				continue
+			}
+			expr := s[i+2 : end]
+			b.WriteString(evalBraceExpr(expr, env))
+			i = end
+			continue
+		}
+		if isVarStart(s[i+1]) {
+			j := i + 2
+			for j < len(s) && isVarChar(s[j]) {
+				j++
+			}
+			name := s[i+1 : j]
+			b.WriteString(env[name])
+			i = j - 1
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func matchClosingBrace(s string, openIdx int) int {
+	depth := 0
+	for i := openIdx; i < len(s); i++ {
+		if s[i] == '{' {
+			depth++
+		} else if s[i] == '}' {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func isVarStart(c byte) bool {
+	return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+func isVarChar(c byte) bool {
+	return isVarStart(c) || (c >= '0' && c <= '9')
+}
+
+func evalBraceExpr(expr string, env map[string]string) string {
+	end := 0
+	for end < len(expr) && isVarChar(expr[end]) {
+		end++
+	}
+	if end == 0 {
+		return ""
+	}
+	name := expr[:end]
+	rest := expr[end:]
+	val, exists := env[name]
+	if rest == "" {
+		return val
+	}
+	switch {
+	case strings.HasPrefix(rest, ":-"), strings.HasPrefix(rest, ":="):
+		if val != "" {
+			return val
+		}
+		return expandVarsOnce(rest[2:], env)
+	case strings.HasPrefix(rest, "-"), strings.HasPrefix(rest, "="):
+		if exists {
+			return val
+		}
+		return expandVarsOnce(rest[1:], env)
+	case strings.HasPrefix(rest, ":+"):
+		if val != "" {
+			return expandVarsOnce(rest[2:], env)
+		}
+		return ""
+	case strings.HasPrefix(rest, "+"):
+		if exists {
+			return expandVarsOnce(rest[1:], env)
+		}
+		return ""
+	case strings.HasPrefix(rest, ":?"), strings.HasPrefix(rest, "?"):
+		return val
+	default:
+		return val
+	}
+}
+
+func yamlMappingEntriesMerged(m *yaml.Node) []namedYamlNode {
+	return yamlMappingEntriesMergedSeen(m, map[*yaml.Node]bool{})
+}
+
+func yamlMappingEntriesMergedSeen(m *yaml.Node, seen map[*yaml.Node]bool) []namedYamlNode {
+	m = yamlDeref(m)
+	if m == nil || m.Kind != yaml.MappingNode || seen[m] {
+		return nil
+	}
+	seen[m] = true
+	defer delete(seen, m)
+
+	var out []namedYamlNode
+	idxByName := map[string]int{}
+	add := func(name string, node *yaml.Node) {
+		if _, ok := idxByName[name]; ok {
+			return
+		}
+		idxByName[name] = len(out)
+		out = append(out, namedYamlNode{name: name, node: yamlDeref(node)})
+	}
+
+	var merges []*yaml.Node
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k := m.Content[i].Value
+		v := yamlDeref(m.Content[i+1])
+		if k == "<<" {
+			merges = append(merges, v)
+			continue
+		}
+		add(k, v)
+	}
+	for _, mv := range merges {
+		if mv == nil {
+			continue
+		}
+		switch mv.Kind {
+		case yaml.MappingNode:
+			for _, e := range yamlMappingEntriesMergedSeen(mv, seen) {
+				add(e.name, e.node)
+			}
+		case yaml.SequenceNode:
+			for _, item := range mv.Content {
+				item = yamlDeref(item)
+				if item != nil && item.Kind == yaml.MappingNode {
+					for _, e := range yamlMappingEntriesMergedSeen(item, seen) {
+						add(e.name, e.node)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func yamlMapChildMerged(m *yaml.Node, key string) *yaml.Node {
+	for _, e := range yamlMappingEntriesMerged(m) {
+		if e.name == key {
+			return e.node
+		}
+	}
+	return nil
+}
+
+// elevatedCapabilities inspects a stack's compose and director specs against
+// its resolved env for host-level access or unmanaged host bind-mounts outside
+// configured AppData locations, FolderSets, /etc/localtime, and clean relative
+// subpaths inside StackDir.
+func elevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) []string {
+	allowedRoots := cfg.allowedRoots()
+	seen := map[string]bool{}
+	var found []string
+	add := func(tok string) {
+		if tok != "" && !seen[tok] {
+			seen[tok] = true
+			found = append(found, tok)
+		}
+	}
+
+	expandStr := func(s string) string {
+		return strings.TrimSpace(expandComposeEnv(s, spec.Env))
+	}
+	expandMode := func(n *yaml.Node) string {
+		if n == nil || n.Tag == "!!null" {
+			return ""
+		}
+		return strings.ToLower(stripOuterQuotes(expandStr(n.Value)))
+	}
+
+	checkMount := func(rawSource string, forceBind bool) {
+		rawSource = strings.TrimSpace(rawSource)
+		if rawSource == "" {
+			if forceBind {
+				add("bind:")
+			}
+			return
+		}
+		if hasRemotePrefix(rawSource) {
+			return
+		}
+		expanded := expandStr(rawSource)
+		if expanded == "" {
+			if forceBind {
+				add("bind:" + rawSource)
+			}
+			return
+		}
+		if hasRemotePrefix(expanded) {
+			return
+		}
+		isHostBind := forceBind ||
+			strings.HasPrefix(expanded, "/") ||
+			strings.HasPrefix(expanded, "./") ||
+			strings.HasPrefix(expanded, "../") ||
+			strings.HasPrefix(expanded, "~/") ||
+			expanded == "." ||
+			expanded == ".." ||
+			expanded == "~" ||
+			hasDotDotSegment(expanded) ||
+			hasDotDotSegment(rawSource)
+		if !isHostBind {
+			return
+		}
+		norm := normalizePosixPath(expanded)
+		if norm == "" {
+			norm = rawSource
+		}
+		if strings.HasPrefix(expanded, "/") {
+			if hasDotDotSegment(rawSource) || hasDotDotSegment(expanded) || !isAllowedHostPath(expanded, allowedRoots) {
+				add("bind:" + norm)
+			}
+			return
+		}
+		if expanded == "~" || strings.HasPrefix(expanded, "~/") {
+			add("bind:" + norm)
+			return
+		}
+		if !hasDotDotSegment(rawSource) && !hasDotDotSegment(expanded) &&
+			spec.StackDir != "" && isSafeRelativeStackPath(norm, spec.StackDir, allowedRoots) {
+			return
+		}
+		add("bind:" + norm)
+	}
+
+	if strings.TrimSpace(spec.Compose) != "" {
+		svcs, vols := collectComposeNodes(spec.Compose, nil, nil)
+		for _, svc := range svcs {
+			if svc.node == nil || svc.node.Kind != yaml.MappingNode {
+				continue
+			}
+			if privNode := yamlMapChildMerged(svc.node, "privileged"); privNode != nil && privNode.Tag != "!!null" {
+				if privNode.Kind == yaml.ScalarNode {
+					if isTruthyYamlBool(expandStr(privNode.Value)) {
+						add("privileged")
+					}
+				} else {
+					var privVal any
+					if privNode.Decode(&privVal) == nil && isTruthyYamlBool(privVal) {
+						add("privileged")
+					}
+				}
+			}
+			if capNode := yamlMapChildMerged(svc.node, "cap_add"); capNode != nil && capNode.Kind == yaml.SequenceNode {
+				for _, item := range capNode.Content {
+					item = yamlDeref(item)
+					if item == nil {
+						continue
+					}
+					if c := strings.ToUpper(expandStr(item.Value)); c != "" {
+						add("cap_add:" + c)
+					}
+				}
+			}
+			if devNode := yamlMapChildMerged(svc.node, "devices"); devNode != nil && devNode.Kind == yaml.SequenceNode {
+				for _, item := range devNode.Content {
+					item = yamlDeref(item)
+					if item == nil {
+						continue
+					}
+					var s string
+					switch item.Kind {
+					case yaml.ScalarNode:
+						s = expandStr(item.Value)
+					case yaml.MappingNode:
+						srcNode := yamlMapChildMerged(item, "source")
+						if srcNode == nil || srcNode.Tag == "!!null" {
+							srcNode = yamlMapChildMerged(item, "host")
+						}
+						if srcNode != nil && srcNode.Tag != "!!null" {
+							s = expandStr(srcNode.Value)
+						}
+					}
+					if s == "" {
+						continue
+					}
+					src, _, _ := strings.Cut(s, ":")
+					src = strings.TrimSpace(src)
+					if src == "" {
+						src = s
+					}
+					add("device:" + src)
+				}
+			}
+			for _, group := range []struct {
+				tok  string
+				keys []string
+			}{
+				{tok: "pid:host", keys: []string{"pid", "pid_mode"}},
+				{tok: "ipc:host", keys: []string{"ipc", "ipc_mode"}},
+				{tok: "userns_mode:host", keys: []string{"userns_mode", "userns"}},
+				{tok: "network_mode:host", keys: []string{"network_mode"}},
+				{tok: "cgroup:host", keys: []string{"cgroup", "cgroup_mode", "cgroupns", "cgroupns_mode"}},
+				{tok: "uts:host", keys: []string{"uts", "uts_mode"}},
+			} {
+				for _, key := range group.keys {
+					if expandMode(yamlMapChildMerged(svc.node, key)) == "host" {
+						add(group.tok)
+						break
+					}
+				}
+			}
+			for _, opt := range extractElevatedSecurityOpts(yamlMapChildMerged(svc.node, "security_opt"), spec.Env) {
+				add("security_opt:" + opt)
+			}
+			for _, tok := range extractElevatedJailAnnotations(yamlMapChildMerged(svc.node, "annotations"), spec.Env) {
+				add(tok)
+			}
+			for _, m := range extractServiceVolumeSources(yamlMapChildMerged(svc.node, "volumes"), spec.Env) {
+				checkMount(m.source, m.forceBind)
+			}
+		}
+
+		for _, vol := range vols {
+			if vol.node == nil || vol.node.Kind != yaml.MappingNode {
+				continue
+			}
+			opts := yamlMapChildMerged(vol.node, "driver_opts")
+			if opts == nil || opts.Kind != yaml.MappingNode {
+				continue
+			}
+			devNode := yamlMapChildMerged(opts, "device")
+			if devNode == nil || devNode.Tag == "!!null" {
+				devNode = yamlMapChildMerged(opts, "source")
+			}
+			rawDevice := ""
+			if devNode != nil && devNode.Tag != "!!null" {
+				rawDevice = strings.TrimSpace(devNode.Value)
+			}
+			expandedDevice := expandStr(rawDevice)
+			optO := expandMode(yamlMapChildMerged(opts, "o"))
+			optType := expandMode(yamlMapChildMerged(opts, "type"))
+			hasBindOpt := optType == "none" || optType == "bind"
+			if !hasBindOpt && optO != "" {
+				for _, part := range strings.Split(optO, ",") {
+					p := strings.TrimSpace(part)
+					if p == "bind" || p == "rbind" {
+						hasBindOpt = true
+						break
+					}
+				}
+			}
+			if rawDevice != "" {
+				if !hasBindOpt && (optType == "nfs" ||
+					optType == "cifs" ||
+					hasRemotePrefix(expandedDevice) ||
+					strings.HasPrefix(expandedDevice, ":/") ||
+					strings.HasPrefix(expandedDevice, "//")) {
+					continue
+				}
+				if expandedDevice == "" && hasBindOpt {
+					add("bind:" + vol.name)
+					continue
+				}
+				checkMount(rawDevice, hasBindOpt)
+			} else if hasBindOpt {
+				add("bind:" + vol.name)
+			}
+		}
+	}
+
+	if strings.TrimSpace(spec.Director) != "" {
+		inspectDirectorElevated(spec.Director, spec.Env, checkMount, add)
+	}
+
+	sort.Strings(found)
+	return found
+}
+
+// newElevatedCapabilities returns elevated capabilities or unmanaged mounts
+// present in next that were not already present in prev.
+func newElevatedCapabilities(prev, next elevatedSpec, cfg elevatedConfig) []string {
+	oldCaps := elevatedCapabilities(prev, cfg)
+	newCaps := elevatedCapabilities(next, cfg)
+	if len(newCaps) == 0 {
+		return nil
+	}
+	var added []string
+	for _, c := range newCaps {
+		if !slices.Contains(oldCaps, c) {
+			added = append(added, c)
+		}
+	}
+	return added
+}
+
+type volumeSource struct {
+	source    string
+	forceBind bool
+}
+
+func extractServiceVolumeSources(volNode *yaml.Node, env map[string]string) []volumeSource {
+	volNode = yamlDeref(volNode)
+	if volNode == nil || volNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+	var out []volumeSource
+	for _, item := range volNode.Content {
+		item = yamlDeref(item)
+		if item == nil {
+			continue
+		}
+		switch item.Kind {
+		case yaml.ScalarNode:
+			s := strings.TrimSpace(item.Value)
+			if s == "" || hasRemotePrefix(s) {
+				continue
+			}
+			src, ok := splitShortVolumeSource(s)
+			if !ok {
+				expanded := strings.TrimSpace(expandComposeEnv(s, env))
+				if expanded == "" || hasRemotePrefix(expanded) {
+					continue
+				}
+				src, ok = splitShortVolumeSource(expanded)
+				if !ok {
+					continue
+				}
+			}
+			out = append(out, volumeSource{source: src})
+		case yaml.MappingNode:
+			typeNode := yamlMapChildMerged(item, "type")
+			volType := ""
+			if typeNode != nil && typeNode.Tag != "!!null" {
+				volType = strings.ToLower(stripOuterQuotes(expandComposeEnv(typeNode.Value, env)))
+			}
+			if volType != "" && volType != "bind" {
+				continue
+			}
+			srcNode := yamlMapChildMerged(item, "source")
+			src := ""
+			if srcNode != nil && srcNode.Tag != "!!null" {
+				src = strings.TrimSpace(srcNode.Value)
+			}
+			if src != "" || volType == "bind" {
+				out = append(out, volumeSource{source: src, forceBind: volType == "bind"})
+			}
+		}
+	}
+	return out
+}
+
+func splitShortVolumeSource(s string) (string, bool) {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if depth == 0 {
+				if i == 0 {
+					return "", false
+				}
+				return strings.TrimSpace(s[:i]), true
+			}
+		}
+	}
+	return "", false
+}
+
+func extractElevatedSecurityOpts(secNode *yaml.Node, env map[string]string) []string {
+	secNode = yamlDeref(secNode)
+	if secNode == nil || secNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+	var out []string
+	for _, item := range secNode.Content {
+		item = yamlDeref(item)
+		if item == nil {
+			continue
+		}
+		raw := strings.ToLower(stripOuterQuotes(expandComposeEnv(item.Value, env)))
+		if raw == "" {
+			continue
+		}
+		key, val, ok := cutOptionPair(raw)
+		if !ok {
+			continue
+		}
+		switch key {
+		case "seccomp", "apparmor", "systempaths":
+			if val == "unconfined" {
+				out = append(out, key+"="+val)
+			}
+		case "label":
+			if val == "disable" {
+				out = append(out, key+"="+val)
+			}
+		case "unmask":
+			if val != "" {
+				out = append(out, key+"="+val)
+			}
+		}
+	}
+	return out
+}
+
+func cutOptionPair(s string) (key, val string, ok bool) {
+	eq := strings.IndexByte(s, '=')
+	colon := strings.IndexByte(s, ':')
+	sep := -1
+	if eq >= 0 && (colon < 0 || eq < colon) {
+		sep = eq
+	} else if colon >= 0 {
+		sep = colon
+	}
+	if sep < 0 {
+		return "", "", false
+	}
+	return strings.TrimSpace(stripOuterQuotes(s[:sep])), strings.TrimSpace(stripOuterQuotes(s[sep+1:])), true
+}
+
+func isAllowedHostPath(hostPath string, allowedRoots []string) bool {
+	if !isWithinAllowedPath(hostPath, allowedRoots) {
+		return false
+	}
+	norm := normalizePosixPath(hostPath)
+	realPath, ok := evalNearestSymlinks(norm)
+	if !ok {
+		return true
+	}
+	if norm == "/etc/localtime" {
+		return realPath == "/etc/localtime" || strings.HasPrefix(realPath, "/usr/share/zoneinfo/")
+	}
+	realRoots := resolveExistingRoots(allowedRoots)
+	return isWithinAllowedPath(realPath, realRoots)
+}
+
+func isSafeRelativeStackPath(norm, stackDir string, allowedRoots []string) bool {
+	if norm == "" || norm == "." || norm == ".." || strings.HasPrefix(norm, "../") {
+		return false
+	}
+	cleanStack := filepath.Clean(stackDir)
+	if cleanStack == "" || cleanStack == "." || cleanStack == "/" {
+		return false
+	}
+	firstSeg, _, _ := strings.Cut(norm, "/")
+	if stackControlNames[strings.ToLower(firstSeg)] || stackControlNames[strings.ToLower(filepath.Base(norm))] {
+		return false
+	}
+	joined := filepath.Clean(filepath.Join(cleanStack, norm))
+	if !strings.HasPrefix(joined, cleanStack+"/") {
+		return false
+	}
+	if realJoined, ok := evalNearestSymlinks(joined); ok {
+		if realStack, ok := evalNearestSymlinks(cleanStack); ok {
+			if strings.HasPrefix(realJoined, realStack+"/") {
+				return true
+			}
+			return isWithinAllowedPath(realJoined, resolveExistingRoots(allowedRoots))
+		}
+		return false
+	}
+	return true
+}
+
+func resolveExistingRoots(roots []string) []string {
+	out := make([]string, 0, len(roots))
+	for _, r := range roots {
+		norm := normalizePosixPath(r)
+		if norm == "" || norm == "/" {
+			continue
+		}
+		if realRoot, ok := evalNearestSymlinks(norm); ok {
+			out = append(out, realRoot)
+		} else {
+			out = append(out, norm)
+		}
+	}
+	return out
+}
+
+// evalNearestSymlinks resolves symlinks for p, or for the deepest existing
+// ancestor of p with the remaining relative suffix reattached. Returns false
+// when p and its ancestors do not exist on disk.
+func evalNearestSymlinks(p string) (string, bool) {
+	cur := filepath.Clean(p)
+	var tail []string
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			realCur, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", false
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				realCur = filepath.Join(realCur, tail[i])
+			}
+			return filepath.Clean(realCur), true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func extractElevatedJailAnnotations(annNode *yaml.Node, env map[string]string) []string {
+	annNode = yamlDeref(annNode)
+	if annNode == nil {
+		return nil
+	}
+	var out []string
+	checkEntry := func(rawKey, rawVal string) {
+		k := stripOuterQuotes(expandComposeEnv(rawKey, env))
+		v := strings.ToLower(stripOuterQuotes(expandComposeEnv(rawVal, env)))
+		if !strings.HasPrefix(k, "org.freebsd.jail.") {
+			return
+		}
+		short := strings.TrimPrefix(k, "org.freebsd.jail.")
+		switch short {
+		case "vnet":
+			switch v {
+			case "", "new", "true", "1", "yes", "on":
+			case "inherit", "false", "0", "no", "off":
+				out = append(out, "network_mode:host")
+			default:
+				out = append(out, "jail_option:vnet="+v)
+			}
+		case "enforce_statfs":
+			if v != "2" {
+				out = append(out, "jail_option:enforce_statfs="+v)
+			}
+		case "devfs_ruleset":
+			if v != "" {
+				out = append(out, "jail_option:devfs_ruleset="+v)
+			}
+		default:
+			if v != "false" && v != "0" && v != "no" && v != "off" {
+				out = append(out, "jail_option:"+short)
+			}
+		}
+	}
+	switch annNode.Kind {
+	case yaml.SequenceNode:
+		for _, item := range annNode.Content {
+			item = yamlDeref(item)
+			if item == nil {
+				continue
+			}
+			s := strings.TrimSpace(expandComposeEnv(item.Value, env))
+			if s == "" {
+				continue
+			}
+			if key, val, ok := cutOptionPair(s); ok {
+				checkEntry(key, val)
+			} else {
+				checkEntry(s, "true")
+			}
+		}
+	case yaml.MappingNode:
+		for _, e := range yamlMappingEntriesMerged(annNode) {
+			val := ""
+			if e.node != nil && e.node.Tag != "!!null" {
+				val = e.node.Value
+			}
+			checkEntry(e.name, val)
+		}
+	}
+	return out
+}
+
+func inspectDirectorOptions(directorYML string, env map[string]string, add func(string)) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(directorYML), &doc); err != nil || len(doc.Content) == 0 {
+		return
+	}
+	root := yamlDeref(doc.Content[0])
+	if root == nil || root.Kind != yaml.MappingNode {
+		return
+	}
+	checkOptions := func(opts *yaml.Node) {
+		opts = yamlDeref(opts)
+		if opts == nil || opts.Kind != yaml.SequenceNode {
+			return
+		}
+		for _, item := range opts.Content {
+			item = yamlDeref(item)
+			if item == nil {
+				continue
+			}
+			var key, val string
+			switch item.Kind {
+			case yaml.ScalarNode:
+				s := strings.TrimSpace(expandComposeEnv(item.Value, env))
+				if k, v, ok := strings.Cut(s, "="); ok {
+					key, val = strings.TrimSpace(k), strings.TrimSpace(v)
+				} else {
+					key = s
+				}
+			case yaml.MappingNode:
+				if len(item.Content) >= 2 {
+					key = strings.TrimSpace(expandComposeEnv(item.Content[0].Value, env))
+					if item.Content[1].Tag != "!!null" {
+						val = strings.TrimSpace(expandComposeEnv(item.Content[1].Value, env))
+					}
+				}
+			}
+			if key == "" {
+				continue
+			}
+			lowVal := strings.ToLower(stripOuterQuotes(val))
+			switch {
+			case key == "ip4_inherit" || key == "ip6_inherit":
+				if lowVal != "false" && lowVal != "0" && lowVal != "no" && lowVal != "off" {
+					add("network_mode:host")
+				}
+			case key == "enforce_statfs":
+				if lowVal != "2" {
+					add("jail_option:enforce_statfs=" + lowVal)
+				}
+			case key == "devfs_ruleset":
+				if lowVal != "" {
+					add("jail_option:devfs_ruleset=" + lowVal)
+				}
+			case strings.HasPrefix(key, "allow."):
+				if lowVal != "false" && lowVal != "0" && lowVal != "no" && lowVal != "off" {
+					add("jail_option:" + key)
+				}
+			}
+		}
+	}
+
+	checkOptions(yamlMapChildMerged(root, "options"))
+	for _, svc := range yamlMappingEntriesMerged(yamlMapChildMerged(root, "services")) {
+		if svc.node != nil && svc.node.Kind == yaml.MappingNode {
+			checkOptions(yamlMapChildMerged(svc.node, "options"))
+		}
+	}
+}
+
+func inspectDirectorElevated(directorYML string, env map[string]string, checkMount func(string, bool), add func(string)) {
+	inspectDirectorOptions(directorYML, env, add)
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(directorYML), &doc); err != nil || len(doc.Content) == 0 {
+		return
+	}
+	root := yamlDeref(doc.Content[0])
+	if root == nil || root.Kind != yaml.MappingNode {
+		return
+	}
+	for _, vol := range yamlMappingEntriesMerged(yamlMapChildMerged(root, "volumes")) {
+		if vol.node == nil || vol.node.Kind != yaml.MappingNode {
+			continue
+		}
+		dev := yamlMapChildMerged(vol.node, "device")
+		if dev == nil || dev.Tag == "!!null" {
+			dev = yamlMapChildMerged(vol.node, "source")
+		}
+		if dev != nil && dev.Tag != "!!null" {
+			checkMount(dev.Value, false)
+		}
+	}
+	for _, svc := range yamlMappingEntriesMerged(yamlMapChildMerged(root, "services")) {
+		if svc.node == nil || svc.node.Kind != yaml.MappingNode {
+			continue
+		}
+		vols := yamlMapChildMerged(svc.node, "volumes")
+		if vols == nil || vols.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range vols.Content {
+			item = yamlDeref(item)
+			if item == nil {
+				continue
+			}
+			var src string
+			switch item.Kind {
+			case yaml.ScalarNode:
+				var ok bool
+				src, ok = splitShortVolumeSource(item.Value)
+				if !ok {
+					src, _ = splitShortVolumeSource(expandComposeEnv(item.Value, env))
+				}
+			case yaml.MappingNode:
+				if len(item.Content) >= 2 {
+					src = strings.TrimSpace(item.Content[0].Value)
+				}
+			}
+			expanded := strings.TrimSpace(expandComposeEnv(src, env))
+			if strings.HasPrefix(expanded, "/") || strings.HasPrefix(expanded, "./") ||
+				strings.HasPrefix(expanded, "../") || strings.HasPrefix(expanded, "~/") ||
+				hasDotDotSegment(src) || hasDotDotSegment(expanded) {
+				checkMount(src, false)
+			}
+		}
+	}
+}

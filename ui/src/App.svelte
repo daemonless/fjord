@@ -10,7 +10,8 @@
   import Adopt from './Adopt.svelte';
   import System from './System.svelte';
   import Settings from './Settings.svelte';
-  import { checkSession, SIGNED_IN } from './auth';
+  import { checkSession, fetchWithStepUp, SIGNED_IN } from './auth';
+  import StepUpModal from './StepUpModal.svelte';
   import SetupWizard from './SetupWizard.svelte';
   import Dashboard from './Dashboard.svelte';
   import GlobalBanner from './GlobalBanner.svelte';
@@ -943,11 +944,15 @@
         body.volumePath = volPath.trim();
         body.volumeRO = volRO;
       }
-      const res = await fetch(`/api/stacks/${savedName}/save`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
+      const res = await fetchWithStepUp(
+        `/api/stacks/${savedName}/save`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        'Confirm your password to save host-level changes.',
+      );
       if (res.ok) {
         saveConflict = '';
         const saved = await res.json().catch(() => ({}));
@@ -1403,11 +1408,15 @@
     let handed = false;
     let mine = () => true; // this install's run, once it has a stack to write to
     try {
-      const res = await fetch('/api/apps/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, manifest, values, ...(paths ? { paths } : {}), ...(appData ? { appData } : {}), ...(appId ? { app_id: appId } : {}), ...(e.detail.catalog ? { catalog: e.detail.catalog } : {}), ...(engine ? { engine } : {}), ...(tag ? { tag } : {}), ...(network ? { network, ip, ...(mac ? { mac } : {}) } : {}), ...(networkPlan ? { networkPlan } : {}), ...(netList?.length ? { networks: netList } : {}), ...(networkModes ? { networkModes } : {}), ...(choices ? { choices } : {}), ...(e.detail.givenName ? { givenName: e.detail.givenName } : {}), ...(restart ? { restart } : {}), ...(typeof e.detail.keepUpToDate === 'boolean' ? { keepUpToDate: e.detail.keepUpToDate } : {}), ...(e.detail.freshData ? { freshData: true } : {}), ...(e.detail.start === false ? { start: false } : {}) }),
-      });
+      const res = await fetchWithStepUp(
+        '/api/apps/install',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, manifest, values, ...(paths ? { paths } : {}), ...(appData ? { appData } : {}), ...(appId ? { app_id: appId } : {}), ...(e.detail.catalog ? { catalog: e.detail.catalog } : {}), ...(engine ? { engine } : {}), ...(tag ? { tag } : {}), ...(network ? { network, ip, ...(mac ? { mac } : {}) } : {}), ...(networkPlan ? { networkPlan } : {}), ...(netList?.length ? { networks: netList } : {}), ...(networkModes ? { networkModes } : {}), ...(choices ? { choices } : {}), ...(e.detail.givenName ? { givenName: e.detail.givenName } : {}), ...(restart ? { restart } : {}), ...(typeof e.detail.keepUpToDate === 'boolean' ? { keepUpToDate: e.detail.keepUpToDate } : {}), ...(e.detail.freshData ? { freshData: true } : {}), ...(e.detail.start === false ? { start: false } : {}) }),
+        },
+        'Confirm your password to install this app with host-level access.',
+      );
       // The server sends the id as soon as the stack exists on disk -- also
       // when it then refuses to start it. So the header, not the status, says
       // whether there is a stack to go to: without one nothing was saved and
@@ -1813,4 +1822,5 @@
   </div>
 {/if}
 
+<StepUpModal />
 <Toasts />

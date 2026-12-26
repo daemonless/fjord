@@ -57,6 +57,7 @@ msgstr "{0} et {1}"
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
+#: src/StepUpModal.svelte
 #: src/System.svelte
 #: src/System.svelte
 #: src/Volumes.svelte
@@ -1318,6 +1319,7 @@ msgid "Are you sure?"
 msgstr "Êtes-vous sûr ?"
 
 #: src/ConfirmDialog.svelte
+#: src/StepUpModal.svelte
 msgid "Confirm"
 msgstr "Confirmer"
 
@@ -2167,6 +2169,7 @@ msgstr "Utilisateur"
 #: src/LoginButton.svelte
 #: src/RemoteFolderForm.svelte
 #: src/SignIn.svelte
+#: src/StepUpModal.svelte
 #: src/Volumes.svelte
 msgid "Password"
 msgstr "Mot de passe"
@@ -8517,6 +8520,86 @@ msgstr "Changer…"
 #: src/StackDetail.svelte
 msgid "Icon"
 msgstr "Icône"
+
+#: src/Account.svelte
+msgid "Password check turned on"
+msgstr "Vérification du mot de passe activée"
+
+#: src/Account.svelte
+msgid "Password check turned off"
+msgstr "Vérification du mot de passe désactivée"
+
+#. 0: (e as Error).message || e
+#: src/Account.svelte
+msgid "Could not update setting: {0}"
+msgstr "Impossible de mettre à jour le réglage : {0}"
+
+#: src/Account.svelte
+#: src/Account.svelte
+msgid "Confirm password for Shell and host access"
+msgstr "Confirmer le mot de passe pour le shell et l'accès hôte"
+
+#: src/Account.svelte
+msgid "Off by default. Turn on to re-check your password every hour before opening a shell or adding host mounts."
+msgstr "Désactivé par défaut. Activez pour revérifier votre mot de passe toutes les heures avant d'ouvrir un shell ou d'ajouter un montage hôte."
+
+#: src/Account.svelte
+msgid "Security"
+msgstr "Sécurité"
+
+#: src/App.svelte
+msgid "Confirm your password to save host-level changes."
+msgstr ""
+
+#: src/App.svelte
+msgid "Confirm your password to install this app with host-level access."
+msgstr ""
+
+#: src/HistoryList.svelte
+msgid "Shell failed from the command line"
+msgstr ""
+
+#: src/HistoryList.svelte
+msgid "Shell failed"
+msgstr ""
+
+#: src/HistoryList.svelte
+msgid "Opened shell from the command line"
+msgstr ""
+
+#: src/HistoryList.svelte
+msgid "Opened shell"
+msgstr ""
+
+#: src/Shell.svelte
+#: src/Shell.svelte
+msgid "Confirm your password to close this shell."
+msgstr ""
+
+#: src/Shell.svelte
+#: src/Shell.svelte
+msgid "Could not close shell"
+msgstr "Impossible de fermer le shell"
+
+#: src/Shell.svelte
+msgid "Confirm your password to open a shell."
+msgstr ""
+
+#: src/StepUpModal.svelte
+msgid "Confirm your password to continue."
+msgstr ""
+
+#: src/StepUpModal.svelte
+msgid "Confirm your password"
+msgstr ""
+
+#: src/StepUpModal.svelte
+msgid "Confirming…"
+msgstr ""
+
+#: src/StepUpModal.svelte
+msgid "Turn off in Settings → Account"
+msgstr "Désactiver dans Réglages → Compte"
 
 #. 0: st.hostname
 #: src/Settings.svelte

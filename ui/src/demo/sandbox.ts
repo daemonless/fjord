@@ -726,6 +726,9 @@ export class DemoSandbox {
     if (path === '/api/auth/password' || path.startsWith('/api/auth/sessions')) {
       return { status: 200, json: { ok: true } };
     }
+    if (path === '/api/auth/step-up') {
+      return { status: 200, json: { active: true } };
+    }
 
     if (method === 'GET' && path === '/api/ports/free') {
       return { status: 200, json: this.checkFreePorts(url.searchParams.get('ports') || '') };

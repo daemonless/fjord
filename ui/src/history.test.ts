@@ -16,6 +16,9 @@ describe('historyTitle', () => {
     expect(historyTitle(e({ action: 'restart', trigger: 'recovery' }))).toBe('Restarted by health recovery');
     expect(historyTitle(e({ action: 'start', trigger: 'boot', result: 'failed' }))).toBe('Start failed when the host started');
     expect(historyTitle(e({ action: 'rollback', trigger: 'cli' }))).toBe('Rolled back from the command line');
+    expect(historyTitle(e({ action: 'exec' }))).toBe('Opened shell');
+    expect(historyTitle(e({ action: 'exec', trigger: 'cli' }))).toBe('Opened shell from the command line');
+    expect(historyTitle(e({ action: 'exec', result: 'failed' }))).toBe('Shell failed');
   });
   it('falls back to the raw action', () => {
     expect(historyTitle(e({ action: 'something-new' }))).toBe('something-new');
