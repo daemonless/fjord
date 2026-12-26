@@ -662,13 +662,18 @@ esac
 }
 
 func removeEpairDHCPHelper(jailName string) {
-	helperDir := appjailNetHelperDir()
+	if jailName == "" || strings.ContainsAny(jailName, "/\\*?[]") || strings.Contains(jailName, "..") {
+		return
+	}
+	helperDir := filepath.Clean(appjailNetHelperDir())
 	_ = os.Remove(filepath.Join(helperDir, jailName+".sh"))
 	_ = os.Remove(filepath.Join(helperDir, jailName+".lease"))
 	if matches, err := filepath.Glob(filepath.Join(helperDir, jailName+"-*.*")); err == nil {
 		for _, m := range matches {
 			if strings.HasSuffix(m, ".sh") || strings.HasSuffix(m, ".lease") {
-				_ = os.Remove(m)
+				if rel, rerr := filepath.Rel(helperDir, m); rerr == nil && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+					_ = os.Remove(m)
+				}
 			}
 		}
 	}

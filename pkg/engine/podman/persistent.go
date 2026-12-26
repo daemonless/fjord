@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/daemonless/fjord/pkg/compose"
@@ -943,13 +944,27 @@ func containerUsesCNIDnsname(ctx context.Context, name string) bool {
 	return false
 }
 
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
 func runPodmanWithLocalFallback(ctx context.Context, out io.Writer, args ...string) error {
+	// Stdout and Stderr copy on separate goroutines inside os/exec; guard out
+	// so callers passing a plain bytes.Buffer or stream writer never race.
+	safeOut := &syncWriter{w: out}
 	useLocalOnly := len(args) >= 2 && (args[0] == "start" || args[0] == "restart") && containerUsesCNIDnsname(ctx, args[len(args)-1])
 	if useLocalOnly {
 		var errBuf bytes.Buffer
 		local := localPodmanCmd(ctx, args...)
-		local.Stdout = out
-		local.Stderr = io.MultiWriter(out, &errBuf)
+		local.Stdout = safeOut
+		local.Stderr = io.MultiWriter(safeOut, &errBuf)
 		if err := local.Run(); err != nil {
 			return cleanPodmanErr(errBuf.String(), err)
 		}
@@ -959,14 +974,14 @@ func runPodmanWithLocalFallback(ctx context.Context, out io.Writer, args ...stri
 	var errBuf bytes.Buffer
 	cmd := exec.CommandContext(ctx, "podman", fast...)
 	cmd.Env = withPodmanPath(os.Environ())
-	cmd.Stdout = out
-	cmd.Stderr = io.MultiWriter(out, &errBuf)
+	cmd.Stdout = safeOut
+	cmd.Stderr = io.MultiWriter(safeOut, &errBuf)
 	err := cmd.Run()
 	if err != nil && len(fast) > len(args) && shouldFallbackToLocalStart(errBuf.String()) {
 		errBuf.Reset()
 		local := localPodmanCmd(ctx, args...)
-		local.Stdout = out
-		local.Stderr = io.MultiWriter(out, &errBuf)
+		local.Stdout = safeOut
+		local.Stderr = io.MultiWriter(safeOut, &errBuf)
 		err = local.Run()
 	}
 	if err != nil {

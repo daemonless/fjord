@@ -260,7 +260,8 @@ func (s *server) provisionBindDirsCreated(st *stack.Stack, env map[string]string
 	enforcing := selinuxEnforcingFn()
 	for _, b := range composepkg.BindMounts(st.Compose, env) {
 		clean := filepath.Clean(b.Source)
-		canCreate := anywhere || strings.HasPrefix(clean, root)
+		cleanRoot := filepath.Clean(root)
+		canCreate := anywhere || clean == cleanRoot || strings.HasPrefix(clean, cleanRoot+string(filepath.Separator))
 		if !canCreate && !enforcing {
 			continue // jailed fjordd: outside the managed root is not ours to create
 		}
