@@ -140,6 +140,7 @@ restore-points
 kept-reinstall
 network-edit
 linux
+persistent-jails
 "
 # Opt-in: image-specific, or needing something the default host lacks.
 OPT_IN="lnms-admin choice netavark-switch"

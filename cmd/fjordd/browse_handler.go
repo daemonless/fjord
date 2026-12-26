@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/daemonless/fjord/pkg/manifest"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,12 +9,34 @@ import (
 	"strings"
 
 	"github.com/daemonless/fjord/pkg/doctor"
+	"github.com/daemonless/fjord/pkg/manifest"
 )
 
 // browseEntry is one item in a directory listing.
 type browseEntry struct {
 	Name  string `json:"name"`
 	IsDir bool   `json:"isDir"`
+}
+
+// blockedBrowseRoots are OS system trees where the directory picker never
+// creates new folders unless the operator explicitly placed an App data
+// location or folder set inside one (e.g. s.fjordRoot under /var/db/fjord).
+// User and mount trees (/mnt, /media, /srv, /opt, /home) and new top-level
+// storage folders (/containers, /data, /tank, etc.) are allowed so first-run
+// Setup and Settings -> Storage can create new App data and media folders.
+var blockedBrowseRoots = []string{
+	"/bin", "/boot", "/compat", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libexec",
+	"/proc", "/rescue", "/root", "/run", "/sbin", "/sys", "/tmp", "/usr", "/var", "/zroot",
+}
+
+func blockedBrowseSystemRoot(p string) string {
+	clean := filepath.Clean(p)
+	for _, sys := range blockedBrowseRoots {
+		if clean == sys || strings.HasPrefix(clean, sys+"/") {
+			return sys
+		}
+	}
+	return ""
 }
 
 // handleBrowse serves a host-filesystem directory picker for path variables:
@@ -115,8 +136,12 @@ func (s *server) browseList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// browseMkdir creates a directory under path, chowned to the default service
-// uid/gid so the container can write to it, and returns the new full path.
+// browseMkdir creates a directory under path and returns the new full path.
+// Folders inside an existing App data location or folder set are chowned to the
+// default service uid/gid (1000:1000); new storage/media roots picked during
+// Setup or Settings -> Storage keep root ownership (0755) and remain eligible
+// as ZFS dataset mountpoints. OS system trees (/etc, /usr, /var, /bin, ...)
+// are blocked unless under managed storage.
 func (s *server) browseMkdir(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Path, Name string }
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -138,22 +163,31 @@ func (s *server) browseMkdir(w http.ResponseWriter, r *http.Request) {
 	}
 	// A relative tail under base -- may be several levels ("sonarr/tv"), but must
 	// not escape it (no leading "/" or ".." after cleaning).
+	for _, seg := range strings.Split(req.Name, "/") {
+		if seg == ".." {
+			http.Error(w, "invalid directory name", http.StatusBadRequest)
+			return
+		}
+	}
 	name := filepath.Clean(req.Name)
 	if name == "" || name == "." || filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
 		http.Error(w, "invalid directory name", http.StatusBadRequest)
 		return
 	}
 	full := filepath.Join(base, name)
-	// Creating dirs (and chowning them to the service uid) as root is only
-	// offered inside fjord's own storage: the App data locations and any
-	// folder-set folder. Anywhere else, the operator creates it by hand.
-	if !s.underManagedStorage(full) {
-		http.Error(w, "fjord only creates folders under its App data locations or folder sets; create "+full+" by hand", http.StatusForbidden)
-		return
+	managed := s.underManagedStorage(full)
+	if !managed {
+		if sys := blockedBrowseSystemRoot(full); sys != "" {
+			http.Error(w, "cannot create folders inside system directory "+sys+"; pick a storage path like /containers, /mnt, or /media", http.StatusForbidden)
+			return
+		}
 	}
-	// Only the levels it makes are the service's, and never through a link a
-	// container could have planted in its folder (review 1.3).
-	if _, err := manifest.MkdirOwned(full, 0o755, 1000, 1000); err != nil {
+	uid, gid := -1, -1
+	if managed {
+		uid, gid = 1000, 1000
+	}
+	// Never traverse untrusted symlinks (review 1.3).
+	if _, err := manifest.MkdirOwned(full, 0o755, uid, gid); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}

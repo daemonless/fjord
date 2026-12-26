@@ -41,18 +41,25 @@ export type AppUrlStack = {
       exposed?: number[];
     }[];
   };
-  state?: { origin?: { type?: string } };
+  state?: { origin?: { type?: string }; persistent_jail?: boolean };
 };
 
 /**
  * A catalog app that has no web UI: clamd, a database. Its install writes
  * x-fjord web_port whenever the catalog knows of one, so a catalog stack
  * without it has nothing to open -- and guessing from the first published
- * port gave clamav "Open http://host:3310", a TCP socket. A stack written by
- * hand carries no hint either, and there the port is still the best guess.
+ * port gave clamav "Open http://host:3310", a TCP socket. Persistent jails
+ * and containers have no web UI unless a web port was explicitly configured.
  */
 export function noWebUI(stack: AppUrlStack | null): boolean {
-  return stack?.state?.origin?.type === 'catalog' && !/^\s*web_port:/m.test(stack.compose || '');
+  if (!stack) return false;
+  if (stack.state?.persistent_jail || stack.state?.origin?.type === 'jail') {
+    return (
+      !/^\s*web_port:/m.test(stack.compose || '') &&
+      !/^\s*-\s*["']?[\w${}.]+:\d{2,5}(?:\/tcp)?["']?\s*$/m.test(stack.compose || '')
+    );
+  }
+  return stack.state?.origin?.type === 'catalog' && !/^\s*web_port:/m.test(stack.compose || '');
 }
 
 /** Allow only http: and https: URLs before rendering an external link or opening a window. */

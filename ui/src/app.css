@@ -46,12 +46,12 @@
   --color-fjord-card: #ffffff;
   --color-fjord-border: #dcdce1;
   --color-fjord-inset: #f0f0f3;
-  --color-fjord-accent: #3584e4;      /* Blue 3 holds up on white */
-  --color-fjord-accent-hover: #1c71d8;/* Blue 4: hover darkens */
+  --color-fjord-accent: #1a66c4;      /* darkened for AA on white, tinted pills, and white button text */
+  --color-fjord-accent-hover: #1453a1;/* hover darkens */
   --color-fjord-success: #26a269;     /* Green 5, not Green 3 */
   --color-fjord-danger: #c01c28;      /* Red 4 */
   --color-fjord-danger-hover: #a51d2d;/* Red 5 */
-  --color-fjord-warning: #e5a50a;     /* Yellow 5; Yellow 2 is invisible here */
+  --color-fjord-warning: #8a5a00;     /* darkened for AA on white and tinted pills */
 
   --color-fjord-fg: #121217;
   --color-fjord-fg-strong: #1d1d22;

@@ -152,6 +152,35 @@ func TestAutoUpdateAll(t *testing.T) {
 	if st, _ := s.manager.LoadState("a"); st.ServicePolicy["db"] != "rebuilds" {
 		t.Fatalf("bulk off wiped ServicePolicy: %+v", st.ServicePolicy)
 	}
+
+	// Persistent jails are excluded from Existing apps counts and bulk toggles,
+	// and reported separately via autoUpdateJailCounts.
+	if err := s.manager.Save(&stack.Stack{Name: "devbox", Compose: "services:\n  devbox:\n    image: x\n"}); err != nil {
+		t.Fatal(err)
+	}
+	s.manager.UpdateState("devbox", func(*stack.State) *stack.State {
+		return &stack.State{SchemaVersion: 1, DesiredState: "running", PersistentJail: true, UpdatePolicy: "off"}
+	})
+	if on, total := s.autoUpdateCounts(); on != 0 || total != 3 {
+		t.Fatalf("app counts with jail present: %d/%d, want 0/3", on, total)
+	}
+	if jon, jtotal := s.autoUpdateJailCounts(); jon != 0 || jtotal != 1 {
+		t.Fatalf("jail counts: %d/%d, want 0/1", jon, jtotal)
+	}
+	rec = httptest.NewRecorder()
+	s.handleAutoUpdate(rec, httptest.NewRequest(http.MethodPost, "/api/autoupdate/all", strings.NewReader(`{"on":true}`)))
+	if st, _ := s.manager.LoadState("devbox"); st.UpdatePolicy != "off" {
+		t.Fatalf("bulk app Turn on modified persistent jail policy: %q", st.UpdatePolicy)
+	}
+	_ = s.manager.SetUpdatePolicy("devbox", "minor", nil)
+	rec = httptest.NewRecorder()
+	s.handleAutoUpdate(rec, httptest.NewRequest(http.MethodPost, "/api/autoupdate/all", strings.NewReader(`{"on":false}`)))
+	if st, _ := s.manager.LoadState("devbox"); st.UpdatePolicy != "minor" {
+		t.Fatalf("bulk app Turn off modified persistent jail policy: %q", st.UpdatePolicy)
+	}
+	if jon, jtotal := s.autoUpdateJailCounts(); jon != 1 || jtotal != 1 {
+		t.Fatalf("jail counts after per-jail opt-in: %d/%d, want 1/1", jon, jtotal)
+	}
 }
 
 type stubUpdateBackend struct {

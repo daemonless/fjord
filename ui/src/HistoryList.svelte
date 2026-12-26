@@ -45,6 +45,7 @@
 
   interface RestorePointsData {
     dataset?: string;
+    inPlaceOnly?: boolean;
     hasZfs: boolean;
     pinned: boolean;
     pinnedServices?: string[];
@@ -284,8 +285,8 @@
     openMenuFor = '';
     actionError = '';
     restoreSnap = s;
-    restoreMode = canRestoreAppOnly(s) ? '' : 'both';
-    restoreKeepCopy = true;
+    restoreMode = !rp?.inPlaceOnly && canRestoreAppOnly(s) ? '' : 'both';
+    restoreKeepCopy = !rp?.inPlaceOnly;
   }
 
   function openRestoreKept(c: KeptCopy) {
@@ -556,9 +557,9 @@
     <p class="mb-3 text-xs text-fjord-fg-muted" data-restore-status>{statusNote}</p>
   {/if}
 
-  {#if stack && rp && (rp.pinned || isPlainOnZfs)}
+  {#if stack && rp && ((!rp.inPlaceOnly && rp.pinned) || isPlainOnZfs)}
     <div class="mb-4 flex flex-col gap-2.5" data-active-strip>
-      {#if rp.pinned}
+      {#if !rp.inPlaceOnly && rp.pinned}
         <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 px-3.5 py-2.5 text-sm text-fjord-fg-body">
           <span>
             {#if latestKept}
@@ -1139,10 +1140,14 @@
       <h2 class="text-base font-semibold text-fjord-fg">Restore {stack} to {whenLabel(restoreSnap.createdAt)}?</h2>
 
       <div class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 px-3 py-2 text-xs text-fjord-fg-body">
-        {stack} stops briefly while this runs, and automatic updates pause until you resume them.
+        {#if rp.inPlaceOnly}
+          {stack} stops briefly while its ZFS filesystem rolls back in place, then starts again.
+        {:else}
+          {stack} stops briefly while this runs, and automatic updates pause until you resume them.
+        {/if}
       </div>
 
-      {#if canRestoreAppOnly(restoreSnap)}
+      {#if !rp.inPlaceOnly && canRestoreAppOnly(restoreSnap)}
         <label class="flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer {restoreMode === 'app' ? 'border-fjord-accent bg-fjord-bg' : 'border-fjord-border bg-fjord-bg/50'}">
           <input type="radio" name="restore-mode" value="app" bind:group={restoreMode} class="mt-0.5" />
           <div class="flex flex-col gap-1">
@@ -1152,10 +1157,10 @@
         </label>
       {/if}
 
-      <label class="flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer {restoreMode === 'both' ? (restoreKeepCopy ? 'border-fjord-accent bg-fjord-bg' : 'border-fjord-danger bg-fjord-bg') : 'border-fjord-border bg-fjord-bg/50'}">
+      <label class="flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer {restoreMode === 'both' ? (restoreKeepCopy || rp.inPlaceOnly ? 'border-fjord-accent bg-fjord-bg' : 'border-fjord-danger bg-fjord-bg') : 'border-fjord-border bg-fjord-bg/50'}">
         <input type="radio" name="restore-mode" value="both" bind:group={restoreMode} class="mt-0.5" />
         <div class="flex flex-col gap-1.5">
-          <span class="font-medium text-fjord-fg">App and data</span>
+          <span class="font-medium text-fjord-fg">{rp.inPlaceOnly ? (rp.restoredFolders.length > 1 ? 'Root filesystem and data' : 'Root filesystem') : 'App and data'}</span>
           {#if rp.restoredFolders.length > 0}
             <span class="text-xs text-fjord-fg-muted"><strong>Restored:</strong> {rp.restoredFolders.join(', ')}</span>
           {/if}
@@ -1170,15 +1175,17 @@
           {/if}
           {#if newerSnapsForModal.length > 0}
             <span class="text-xs text-fjord-fg-muted">
-              {restoreKeepCopy
+              {restoreKeepCopy && !rp.inPlaceOnly
                 ? `${newerSnapsForModal.length} newer restore point(s) stay with the saved copy and expire with it.`
                 : `${newerSnapsForModal.length} newer restore point(s) will be permanently deleted.`}
             </span>
           {/if}
-          <label class="mt-1 flex items-center gap-2 text-xs text-fjord-fg cursor-pointer">
-            <input type="checkbox" bind:checked={restoreKeepCopy} />
-            <span>Save current data as a restore point until {isoDate30DaysFromNow()}</span>
-          </label>
+          {#if !rp.inPlaceOnly}
+            <label class="mt-1 flex items-center gap-2 text-xs text-fjord-fg cursor-pointer">
+              <input type="checkbox" bind:checked={restoreKeepCopy} />
+              <span>Save current data as a restore point until {isoDate30DaysFromNow()}</span>
+            </label>
+          {/if}
           {#if !restoreKeepCopy}
             <div class="rounded border border-fjord-danger/50 bg-fjord-danger/10 px-2.5 py-1.5 text-xs text-fjord-danger">
               Changes made since {whenLabel(restoreSnap.createdAt)} will be permanently deleted.
@@ -1194,7 +1201,7 @@
       <div class="flex justify-end gap-2 pt-1">
         <button class="rounded-lg px-3 py-1.5 text-xs text-fjord-fg-muted hover:bg-fjord-border" disabled={busy} on:click={closeModals}>Cancel</button>
         <button
-          class="rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 {restoreMode === 'both' && !restoreKeepCopy ? 'bg-fjord-danger' : 'bg-fjord-accent'}"
+          class="rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 {restoreMode === 'both' && !restoreKeepCopy && !rp.inPlaceOnly ? 'bg-fjord-danger' : 'bg-fjord-accent'}"
           disabled={busy || !restoreMode}
           on:click={confirmRestoreSnapshot}
         >
@@ -1204,6 +1211,8 @@
             Choose an option
           {:else if restoreMode === 'app'}
             Restore app
+          {:else if rp.inPlaceOnly}
+            Restore
           {:else if restoreKeepCopy}
             Restore and save current data
           {:else}

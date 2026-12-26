@@ -71,21 +71,69 @@ func TestPlanLocationSecondaryPoolAndAlreadyMounted(t *testing.T) {
 
 	// Child of a secondary pool mounted at /mnt/tank resolves to tank/apps.
 	sec := PlanLocation(context.Background(), "/mnt/tank/apps")
-	if !sec.Creatable || sec.Dataset != "tank/apps" {
-		t.Fatalf("PlanLocation(/mnt/tank/apps) = %+v, want Creatable tank/apps", sec)
+	if !sec.Creatable || sec.Dataset != "tank/apps" || sec.Pool != "tank" || !sec.PoolLocked {
+		t.Fatalf("PlanLocation(/mnt/tank/apps) = %+v, want Creatable tank/apps (PoolLocked)", sec)
+	}
+
+	// Top-level path /apps can target a chosen secondary pool (even if tank had mountpoint=none).
+	topTank := PlanLocationInPool(context.Background(), "/apps", "tank")
+	if !topTank.Creatable || topTank.Dataset != "tank/apps" || topTank.Pool != "tank" || topTank.PoolLocked {
+		t.Fatalf("PlanLocationInPool(/apps, tank) = %+v, want Creatable tank/apps", topTank)
+	}
+
+	// Unknown pool name is rejected cleanly.
+	badPool := PlanLocationInPool(context.Background(), "/apps", "nonexistent")
+	if badPool.Creatable || !strings.Contains(badPool.Reason, "not found") {
+		t.Fatalf("PlanLocationInPool(/apps, nonexistent) = %+v, want not-found rejection", badPool)
+	}
+
+	// ListPools returns both top-level pools in order.
+	pools := ListPools(context.Background())
+	if len(pools) != 2 || pools[0].Name != "zroot" || pools[1].Name != "tank" || pools[1].Mountpoint != "/mnt/tank" {
+		t.Fatalf("ListPools = %+v, want [zroot, tank]", pools)
 	}
 }
 
-func TestPlanLocationRefusesNonEmptyAndExistingDatasetCollision(t *testing.T) {
-	zfsOut := stockFreeBSDZFS + "zroot/apps\t/elsewhere\ton\tyes\n"
-	(&fake{answers: map[string]string{
+func TestPlanLocationNonEmptyUsesCanmountOffAndRejectsCollision(t *testing.T) {
+	zfsOut := stockFreeBSDZFS +
+		"zroot/apps\t/elsewhere\ton\tyes\n" +
+		"zroot/existing-parent\t/existing-parent\toff\tno\n"
+	f := &fake{answers: map[string]string{
 		"list -H -o name,mountpoint,canmount,mounted -t filesystem": zfsOut,
-	}}).install(t)
+	}}
+	f.install(t)
 	stubEmptyDirs(t, "/containers")
 
+	// Non-empty /containers is creatable via canmount=off so existing folders stay visible.
 	nonEmpty := PlanLocation(context.Background(), "/containers")
-	if nonEmpty.Creatable || !strings.Contains(nonEmpty.Reason, "already has files") {
-		t.Fatalf("expected non-empty rejection, got %+v", nonEmpty)
+	if !nonEmpty.Creatable || !nonEmpty.KeepExistingDir || nonEmpty.Dataset != "zroot/containers" {
+		t.Fatalf("expected non-empty KeepExistingDir Creatable plan, got %+v", nonEmpty)
+	}
+	ds, err := CreateLocationInPool(context.Background(), "/containers", "")
+	if err != nil || ds != "zroot/containers" {
+		t.Fatalf("CreateLocationInPool non-empty = %q, %v", ds, err)
+	}
+	wantCmd := "create -o canmount=off -o mountpoint=/containers zroot/containers"
+	found := false
+	for _, cmd := range f.ran {
+		if cmd == wantCmd {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("did not run %q; ran %v", wantCmd, f.ran)
+	}
+
+	// An existing canmount=off parent location dataset is recognized as AlreadyDataset and by LocationDatasetAt.
+	parentPlan := PlanLocation(context.Background(), "/existing-parent")
+	if !parentPlan.AlreadyDataset || parentPlan.Dataset != "zroot/existing-parent" {
+		t.Fatalf("expected canmount=off parent to be AlreadyDataset, got %+v", parentPlan)
+	}
+	if gotDS, ok := LocationDatasetAt(context.Background(), "/existing-parent"); !ok || gotDS != "zroot/existing-parent" {
+		t.Fatalf("LocationDatasetAt(/existing-parent) = %q, %v", gotDS, ok)
+	}
+	if gotAt, ok := At(context.Background(), "/existing-parent"); ok {
+		t.Fatalf("At(/existing-parent) must remain false for canmount=off, got %q", gotAt)
 	}
 
 	collision := PlanLocation(context.Background(), "/apps")

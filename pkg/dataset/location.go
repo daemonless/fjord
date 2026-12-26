@@ -12,11 +12,21 @@ import (
 // LocationPlan describes whether dir is already a dedicated ZFS dataset or can
 // be created and mounted as one on this host.
 type LocationPlan struct {
-	Path           string
-	Dataset        string
-	AlreadyDataset bool
-	Creatable      bool
-	Reason         string
+	Path            string
+	Dataset         string
+	Pool            string
+	PoolLocked      bool
+	KeepExistingDir bool
+	AlreadyDataset  bool
+	Creatable       bool
+	Reason          string
+}
+
+// PoolInfo describes one top-level ZFS pool available on this host.
+type PoolInfo struct {
+	Name           string `json:"name"`
+	Mountpoint     string `json:"mountpoint,omitempty"`
+	AvailableBytes int64  `json:"availableBytes,omitempty"`
 }
 
 type fsRow struct {
@@ -117,15 +127,19 @@ func listFilesystems(ctx context.Context) ([]fsRow, error) {
 	return rows, nil
 }
 
-func configuredMountpoint(r fsRow) string {
-	if r.canmount == "off" {
-		return ""
-	}
+func rawMountpoint(r fsRow) string {
 	switch r.mountpoint {
 	case "", "none", "legacy", "-":
 		return ""
 	}
 	return filepath.Clean(r.mountpoint)
+}
+
+func configuredMountpoint(r fsRow) string {
+	if r.canmount == "off" {
+		return ""
+	}
+	return rawMountpoint(r)
 }
 
 func usableMountpoint(r fsRow) string {
@@ -135,11 +149,72 @@ func usableMountpoint(r fsRow) string {
 	return configuredMountpoint(r)
 }
 
+// LocationDatasetAt names the ZFS parent dataset backing an App data location
+// dir: either a mounted dataset at dir, or a canmount=off parent container
+// dataset configured with mountpoint=dir so child <parent>/<stack> datasets
+// inherit mountpoint=<dir>/<stack> with canmount=on. Unmounted canmount=on/noauto
+// datasets (such as locked encrypted datasets) return ok=false.
+func LocationDatasetAt(ctx context.Context, dir string) (name string, ok bool) {
+	dir = filepath.Clean(dir)
+	if dir == "" || dir == "/" {
+		return "", false
+	}
+	rows, err := listFilesystems(ctx)
+	if err != nil {
+		return "", false
+	}
+	for _, r := range rows {
+		if rawMountpoint(r) == dir && !IsBootEnv(r.name) && (r.mounted == "yes" || r.canmount == "off") {
+			return r.name, true
+		}
+	}
+	return "", false
+}
+
+// ListPools returns all top-level ZFS pools on this host with their usable
+// mountpoint (when mounted) and free space in bytes.
+func ListPools(ctx context.Context) []PoolInfo {
+	rows, err := listFilesystems(ctx)
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	inv := inventoryFromContext(ctx)
+	seen := make(map[string]bool)
+	var pools []PoolInfo
+	for _, r := range rows {
+		if r.name == "" || strings.Contains(r.name, "/") || seen[r.name] {
+			continue
+		}
+		seen[r.name] = true
+		p := PoolInfo{
+			Name:       r.name,
+			Mountpoint: usableMountpoint(r),
+		}
+		if inv != nil {
+			if avail, aerr := inv.availableBytes(r.name); aerr == nil {
+				p.AvailableBytes = avail
+			}
+		} else if avail, aerr := AvailableBytes(ctx, r.name); aerr == nil {
+			p.AvailableBytes = avail
+		}
+		pools = append(pools, p)
+	}
+	return pools
+}
+
 // PlanLocation inspects ZFS filesystems and the local directory state to
 // determine whether dir is already a dedicated non-boot-environment ZFS
 // dataset or can be created cleanly as one.
 func PlanLocation(ctx context.Context, dir string) LocationPlan {
+	return PlanLocationInPool(ctx, dir, "")
+}
+
+// PlanLocationInPool works like PlanLocation, using preferredPool for top-level
+// paths (such as /containers) when preferredPool is non-empty and dir does not
+// already sit inside another mounted non-root ZFS dataset.
+func PlanLocationInPool(ctx context.Context, dir, preferredPool string) LocationPlan {
 	clean := filepath.Clean(strings.TrimSpace(dir))
+	preferredPool = strings.TrimSpace(preferredPool)
 	plan := LocationPlan{Path: clean}
 	if clean == "" || !filepath.IsAbs(clean) || clean == "/" {
 		plan.Reason = "App data location must be an absolute path other than /"
@@ -164,23 +239,26 @@ func PlanLocation(ctx context.Context, dir string) LocationPlan {
 		if firstPool == "" && r.name != "" && !strings.Contains(r.name, "/") {
 			firstPool = r.name
 		}
-		cfgMP := configuredMountpoint(r)
-		if cfgMP == "" {
-			continue
-		}
-		if cfgMP == clean {
+		if rawMP := rawMountpoint(r); rawMP == clean {
+			pool, _, _ := strings.Cut(r.name, "/")
+			plan.Pool = pool
+			plan.PoolLocked = true
 			if IsBootEnv(r.name) {
 				plan.Reason = clean + " sits on a ZFS boot environment"
 				return plan
 			}
-			if r.mounted != "yes" {
+			if r.mounted == "yes" || r.canmount == "off" {
 				plan.Dataset = r.name
-				plan.Reason = fmt.Sprintf("ZFS dataset %s at %s is not mounted", r.name, clean)
+				plan.AlreadyDataset = true
 				return plan
 			}
 			plan.Dataset = r.name
-			plan.AlreadyDataset = true
+			plan.Reason = fmt.Sprintf("ZFS dataset %s at %s is not mounted", r.name, clean)
 			return plan
+		}
+		cfgMP := configuredMountpoint(r)
+		if cfgMP == "" {
+			continue
 		}
 		if cfgMP == "/" || strings.HasPrefix(clean, cfgMP+"/") {
 			if r.mounted == "yes" {
@@ -204,6 +282,9 @@ func PlanLocation(ctx context.Context, dir string) LocationPlan {
 
 	var targetDS string
 	if parentMP != "" && parentMP != "/" && !IsBootEnv(parent.name) {
+		pool, _, _ := strings.Cut(parent.name, "/")
+		plan.Pool = pool
+		plan.PoolLocked = true
 		rel := strings.TrimPrefix(clean, parentMP+"/")
 		if !validLocationComponent(rel) {
 			plan.Reason = "pick a folder directly inside " + parentMP + " (such as " + parentMP + "/containers)"
@@ -215,10 +296,23 @@ func PlanLocation(ctx context.Context, dir string) LocationPlan {
 		if parent.name != "" {
 			pool = strings.Split(parent.name, "/")[0]
 		}
+		if preferredPool != "" {
+			if strings.Contains(preferredPool, "/") {
+				plan.Reason = fmt.Sprintf("invalid ZFS pool name %q", preferredPool)
+				return plan
+			}
+			if _, ok := existing[preferredPool]; !ok {
+				plan.Reason = fmt.Sprintf("ZFS pool %q not found on this host", preferredPool)
+				return plan
+			}
+			pool = preferredPool
+		}
 		if pool == "" {
 			plan.Reason = "no ZFS pool found on this host"
 			return plan
 		}
+		plan.Pool = pool
+		plan.PoolLocked = false
 		rel := strings.TrimPrefix(clean, "/")
 		if !validLocationComponent(rel) {
 			plan.Reason = "pick a top-level folder like /containers or a folder directly inside an existing ZFS dataset"
@@ -240,8 +334,12 @@ func PlanLocation(ctx context.Context, dir string) LocationPlan {
 		return plan
 	}
 	if why := checkMountDir(clean); why != "" {
-		plan.Reason = why
-		return plan
+		if strings.HasSuffix(why, "already has files in it") {
+			plan.KeepExistingDir = true
+		} else {
+			plan.Reason = why
+			return plan
+		}
 	}
 
 	plan.Dataset = targetDS
@@ -254,7 +352,15 @@ func PlanLocation(ctx context.Context, dir string) LocationPlan {
 // non-boot-environment ZFS dataset, CreateLocation returns its dataset name
 // without modifying anything.
 func CreateLocation(ctx context.Context, dir string) (string, error) {
-	plan := PlanLocation(ctx, dir)
+	return CreateLocationInPool(ctx, dir, "")
+}
+
+// CreateLocationInPool works like CreateLocation, placing top-level mountpoints
+// on preferredPool when non-empty. When dir already contains files on disk,
+// the parent dataset is created with canmount=off so existing folders stay
+// visible while every new child <dataset>/<stack> mounts at <dir>/<stack>.
+func CreateLocationInPool(ctx context.Context, dir, preferredPool string) (string, error) {
+	plan := PlanLocationInPool(ctx, dir, preferredPool)
 	if plan.AlreadyDataset {
 		return plan.Dataset, nil
 	}
@@ -263,6 +369,12 @@ func CreateLocation(ctx context.Context, dir string) (string, error) {
 			return "", errors.New(plan.Reason)
 		}
 		return "", fmt.Errorf("cannot create ZFS dataset for %s", dir)
+	}
+	if plan.KeepExistingDir {
+		if _, err := run(ctx, "create", "-o", "canmount=off", "-o", "mountpoint="+plan.Path, plan.Dataset); err != nil {
+			return "", fmt.Errorf("zfs create -o canmount=off -o mountpoint=%s %s: %w", plan.Path, plan.Dataset, err)
+		}
+		return plan.Dataset, nil
 	}
 	if _, err := run(ctx, "create", "-o", "mountpoint="+plan.Path, plan.Dataset); err != nil {
 		return "", fmt.Errorf("zfs create -o mountpoint=%s %s: %w", plan.Path, plan.Dataset, err)

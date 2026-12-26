@@ -11,7 +11,9 @@
   import DirPicker from './DirPicker.svelte';
   import FixSnippet from './FixSnippet.svelte';
   import FolderRows from './FolderRows.svelte';
+  import LinuxulatorBadge from './LinuxulatorBadge.svelte';
   import SetupReady from './SetupReady.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import Switch from './Switch.svelte';
   import {
     buildSavedFolderSets,
@@ -22,7 +24,7 @@
   } from './setupPlan';
   import { toast } from './toast';
   const dispatch = createEventDispatcher<{ done: void }>();
-  const STEPS = ['Welcome', 'Storage', 'Catalog', 'Already running', 'How it works'];
+  const STEPS = ['Storage', 'Host setup', 'Catalog', 'Already running', 'How it works'];
   // "Already running" only exists when something already is. Listing a step and
   // then jumping over it reads as a bug, so the indicator omits it entirely
   // when there is nothing to adopt. Entries carry their real index: `step`
@@ -75,21 +77,45 @@
   }
 
   // ---- 2. storage + homelab ----
+  type StoragePoolInfo = {
+    name: string;
+    mountpoint?: string;
+    availableBytes?: number;
+  };
   type StoragePreviewInfo = {
     path: string;
     dataset?: string;
+    pool?: string;
+    poolLocked?: boolean;
+    keepExistingDir?: boolean;
     isDataset: boolean;
     creatable?: boolean;
     targetDataset?: string;
     reason?: string;
     zfsCreateHint?: string;
   };
+  const fmtPoolBytes = (n: number) =>
+    n < 1024
+      ? `${n} B`
+      : n < 1024 ** 2
+        ? `${(n / 1024).toFixed(0)} KB`
+        : n < 1024 ** 3
+          ? `${(n / 1024 ** 2).toFixed(1)} MB`
+          : n < 1024 ** 4
+            ? `${(n / 1024 ** 3).toFixed(1)} GB`
+            : `${(n / 1024 ** 4).toFixed(2)} TB`;
   let appData = '';
   let existingLocations: string[] = [];
   let appDataDefault = '';
+  let storageLoaded = false;
   let storageHasZfs = false;
+  let recheckingStorage = false;
+  let ackUfs = false;
+  $: needsUfsAck = storageLoaded && !storageHasZfs && hostOS === 'freebsd';
   let canCreateDataset = false;
   let createZfsDataset = false;
+  let storagePools: StoragePoolInfo[] = [];
+  let selectedPool = '';
   let suggestedLocation = '';
   let suggestedExists = false;
   let previewLocation: StoragePreviewInfo | null = null;
@@ -117,7 +143,7 @@
   };
   const presetIcon = (name: string) => PRESET_ICON[name.trim().toLowerCase()] || 'folder';
 
-  async function loadStoragePreview(target: string) {
+  async function loadStoragePreview(target: string, pool = '') {
     const clean = (target || '').trim() || appDataDefault;
     if (!storageHasZfs || !clean) {
       previewLocation = null;
@@ -125,17 +151,26 @@
     }
     const seq = ++previewSeq;
     try {
-      const r = await fetch(`/api/settings/storage/datasets?preview=${encodeURIComponent(clean)}`);
+      const q = new URLSearchParams({ preview: clean });
+      if (pool) q.set('pool', pool);
+      const r = await fetch(`/api/settings/storage/datasets?${q.toString()}`);
       if (!r.ok || seq !== previewSeq) return;
       const d = await r.json();
+      if (Array.isArray(d.pools) && d.pools.length > 0 && storagePools.length === 0) {
+        storagePools = d.pools;
+      }
       previewLocation = d.preview || null;
+      if (!selectedPool && previewLocation?.pool) {
+        selectedPool = previewLocation.pool;
+      }
     } catch {}
   }
 
   $: if (storageHasZfs) {
     const target = (appData || '').trim() || appDataDefault;
+    const pool = selectedPool;
     if (previewTimer) clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => loadStoragePreview(target), 120);
+    previewTimer = setTimeout(() => loadStoragePreview(target, pool), 120);
   }
 
   async function loadStorage() {
@@ -149,11 +184,19 @@
         appDataDefault = init.appDataDefault;
         storageHasZfs = !!d.hasZfs;
         canCreateDataset = !!d.canCreateDataset;
+        storagePools = Array.isArray(d.pools) ? d.pools : [];
         suggestedLocation = d.suggestedLocation || '';
         suggestedExists = !!d.suggestedExists;
+        if (!selectedPool && d.suggestedDataset) {
+          selectedPool = String(d.suggestedDataset).split('/')[0] || '';
+        } else if (!selectedPool && storagePools.length > 0) {
+          selectedPool = storagePools[0].name;
+        }
         createZfsDataset = init.createDataset;
+        storageLoaded = true;
         if (storageHasZfs) {
-          await loadStoragePreview(appData || appDataDefault);
+          ackUfs = false;
+          await loadStoragePreview(appData || appDataDefault, selectedPool);
         }
       }
       const p = await fetch('/api/plugins');
@@ -167,6 +210,14 @@
   // Split saved sets into presets (matching a known preset name) and custom
   // sets. Preset paths seed the reveal; custom sets ride through save
   // untouched so re-running setup never drops them.
+  async function recheckStorage() {
+    recheckingStorage = true;
+    try {
+      await loadStorage();
+    } finally {
+      recheckingStorage = false;
+    }
+  }
   async function loadFolderSets() {
     folderSetsLoaded = false;
     try {
@@ -206,7 +257,11 @@
       const r = await fetch('/api/settings/storage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ locations, createDataset: shouldCreateDataset }),
+        body: JSON.stringify({
+          locations,
+          createDataset: shouldCreateDataset,
+          pool: shouldCreateDataset && !previewLocation?.poolLocked ? selectedPool : undefined,
+        }),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
       existingLocations = locations;
@@ -237,7 +292,7 @@
   }
 
   // ---- 3. catalog ----
-  type CatalogRow = { id: string; name: string; url: string; apps: number; icon?: string; builtin?: boolean };
+  type CatalogRow = { id: string; name: string; url: string; kind?: string; os?: string[]; apps: number; bases?: number; enabled?: boolean; icon?: string; builtin?: boolean };
   type DirectoryCatalog = {
     id: string;
     name: string;
@@ -249,6 +304,8 @@
     engines?: string[];
   };
   let catalogs: CatalogRow[] = [];
+  let hostOS = '';
+  let linuxContainersEnabled = false;
   let catalogURL = ''; // "add another" input; the default catalog is already configured
   let defaultCatalogURL = '';
   let defaultCatalogName = 'daemonless';
@@ -262,11 +319,21 @@
   }
   async function loadCatalog() {
     try {
-      const [st, r, dirRes] = await Promise.all([
+      const [st, r, dirRes, aboutRes, linuxRes] = await Promise.all([
         fetch('/api/setup/state'),
         fetch('/api/catalogs'),
         fetch('/api/catalogs/directory'),
+        fetch('/api/about').catch(() => null),
+        fetch('/api/settings/linux-containers').catch(() => null),
       ]);
+      if (aboutRes?.ok) {
+        const ab = await aboutRes.json();
+        hostOS = ab?.os || '';
+      }
+      if (linuxRes?.ok) {
+        const lc = await linuxRes.json();
+        linuxContainersEnabled = Boolean(lc?.enabled);
+      }
       if (st.ok) {
         const j = await st.json();
         defaultCatalogURL = j.defaultCatalog || '';
@@ -281,6 +348,11 @@
       }
     } catch {}
   }
+
+  function isForeignLinuxCatalog(c: CatalogRow): boolean {
+    if (!hostOS || hostOS === 'linux') return false;
+    return c.id === 'bases-linux' || Boolean(c.os?.includes('linux') && !c.os?.includes(hostOS));
+  }
   // Removing is a DELETE on the spot, so it takes the same two clicks as
   // removing one under Settings → Catalogs.
   let confirmRemove = '';
@@ -294,6 +366,7 @@
       toast(e.message || 'Could not remove the catalog', { kind: 'error' });
     }
   }
+  $: if (step === 2) loadCatalog();
   $: configuredCatalogURLs = new Set(catalogs.map((c) => normCatalogURL(c.url)).filter(Boolean));
   $: availableCatalogs = catalogDirectory.filter(
     (d) => d.url && !configuredCatalogURLs.has(normCatalogURL(d.url)),
@@ -331,7 +404,9 @@
       addingCatalogURL = '';
     }
   }
-  $: totalApps = catalogs.reduce((n, c) => n + (c.apps || 0), 0);
+  $: totalApps = catalogs
+    .filter((c) => c.enabled !== false && !(isForeignLinuxCatalog(c) && !linuxContainersEnabled))
+    .reduce((n, c) => n + (c.apps || 0), 0);
 
   // ---- 4. containers already on the host ----
   // Anything running that no stack owns can become a stack right here: same
@@ -369,15 +444,21 @@
   let navigating = false;
   // Leaving mid-run would unmount it halfway.
   let setupRunning = false;
+  let setupPending = 0;
+  let warnIncompleteSetup = false;
   let adoptWorking = false;
   $: busy = setupRunning || adoptWorking;
-  async function next() {
+  async function next(confirmedIncomplete = false) {
     if (navigating) return;
+    if (step === 1 && setupPending > 0 && !confirmedIncomplete) {
+      warnIncompleteSetup = true;
+      return;
+    }
     navigating = true;
     try {
+      if (step === 0 && !(await saveStorage())) return;
       // An engine that is not set up yet cannot be the default; carry on.
-      if (step === 0 && engines.find((e) => e.name === engineChoice)?.enabled && !(await saveEngine())) return;
-      if (step === 1 && !(await saveStorage())) return;
+      if (step === 1 && engines.find((e) => e.name === engineChoice)?.enabled && !(await saveEngine())) return;
       if (step === 0 || step === 1) lookForCandidates();
       if (step === 2) {
         // Usually answered by now; if not, this screen says it is looking.
@@ -483,14 +564,14 @@
     </div>
 
     <div class="bg-fjord-card border border-fjord-border rounded-xl p-7 shadow-2xl">
-      {#if step === 0}
-        <h2 class="text-2xl font-bold text-fjord-fg mb-2">Welcome to fjord</h2>
+      {#if step === 1}
+        <h2 class="text-2xl font-bold text-fjord-fg mb-2">Host setup</h2>
         <p class="text-sm text-fjord-fg-muted mb-5">
-          An app store for your own host. First, let's get this host ready to run apps.
+          Pick the engines you want and let fjord get this host ready to run apps.
         </p>
-        <SetupReady bind:engineChoice bind:engines bind:running={setupRunning} />
-      {:else if step === 1}
-        <h2 class="text-2xl font-bold text-fjord-fg mb-2">Storage</h2>
+        <SetupReady bind:engineChoice bind:engines bind:running={setupRunning} bind:pendingCount={setupPending} />
+      {:else if step === 0}
+        <h2 class="text-2xl font-bold text-fjord-fg mb-2">Welcome to fjord</h2>
         <p class="text-sm text-fjord-fg-muted mb-5">
           Where apps keep their data. Each app gets its own folder under this location. Pick a disk with room;
           you can add more locations later under Settings → Storage.
@@ -508,20 +589,53 @@
             <span class="shrink-0 text-[10px] font-medium rounded px-1.5 py-0.5 border {zfsActive ? 'border-fjord-success/40 bg-fjord-success/10 text-fjord-success' : 'border-fjord-border text-fjord-fg-dim'}">
               {zfsActive ? 'ZFS dataset' : 'Plain folder'}
             </span>
+          {:else if needsUfsAck}
+            <span class="shrink-0 text-[10px] font-medium rounded px-1.5 py-0.5 border border-fjord-warning/35 bg-fjord-warning/10 text-fjord-warning">
+              UFS (no ZFS)
+            </span>
+          {:else if storageLoaded && !storageHasZfs}
+            <span class="shrink-0 text-[10px] font-medium rounded px-1.5 py-0.5 border border-fjord-border text-fjord-fg-dim">
+              Plain folder
+            </span>
           {/if}
           {#if hostMode}
             <button on:click={() => (pickDir = true)} class="px-3 py-2 rounded-md text-sm font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white transition-colors">Browse…</button>
           {/if}
         </div>
         {#if canCreateDataset && previewLocation?.creatable && previewLocation.targetDataset}
-          <div class="mt-2 mb-5 flex items-center justify-between gap-3 rounded-lg border border-fjord-border bg-fjord-inset/60 px-3.5 py-2.5">
-            <div class="min-w-0">
-              <div class="text-sm font-medium text-fjord-fg">Create ZFS dataset</div>
-              <div class="text-xs text-fjord-fg-dim">
-                Creates <span class="font-mono">{previewLocation.targetDataset}</span> so each app gets its own restore points.
+          <div class="mt-2 mb-5 rounded-lg border border-fjord-border bg-fjord-inset/60 px-3.5 py-2.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-sm font-medium text-fjord-fg">Create ZFS dataset</div>
+                <div class="text-xs text-fjord-fg-dim">
+                  {#if previewLocation.keepExistingDir}
+                    Creates <span class="font-mono">{previewLocation.targetDataset}</span> so every new app gets its own dataset and restore points (existing folders in <span class="font-mono">{previewLocation.path}</span> stay untouched).
+                  {:else}
+                    Creates <span class="font-mono">{previewLocation.targetDataset}</span> so each app gets its own restore points.
+                  {/if}
+                </div>
               </div>
+              <Switch bind:checked={createZfsDataset} label="Create ZFS dataset" />
             </div>
-            <Switch bind:checked={createZfsDataset} label="Create ZFS dataset" />
+            {#if createZfsDataset && storagePools.length > 1 && !previewLocation.poolLocked}
+              <div class="flex items-center gap-2 flex-wrap pt-1 border-t border-fjord-border/60" data-zfs-pool-picker>
+                <span class="text-xs font-medium text-fjord-fg-muted">Pool</span>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  {#each storagePools as p (p.name)}
+                    {@const activePool = (previewLocation.pool || selectedPool) === p.name}
+                    <button
+                      type="button"
+                      on:click={() => (selectedPool = p.name)}
+                      class="px-2.5 py-1 rounded-md text-xs font-mono border transition-colors {activePool
+                        ? 'border-fjord-accent bg-fjord-accent/15 text-fjord-fg font-semibold'
+                        : 'border-fjord-border bg-fjord-card text-fjord-fg-muted hover:text-fjord-fg'}"
+                    >
+                      {p.name}{#if p.availableBytes} <span class="font-sans text-[11px] text-fjord-fg-dim">· {fmtPoolBytes(p.availableBytes)} free</span>{/if}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
           </div>
         {:else if storageHasZfs && previewLocation?.isDataset && previewLocation.dataset}
           <p class="text-xs text-fjord-fg-dim mb-6">
@@ -548,6 +662,36 @@
               <FixSnippet fix={previewLocation.zfsCreateHint} />
             {/if}
           </div>
+        {:else if needsUfsAck}
+          <div class="mt-2 mb-5 rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3.5 py-3 space-y-2.5" data-ufs-warning>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-sm font-semibold text-fjord-fg">
+                <Icon name="alert" size={15} class="text-fjord-warning shrink-0" />
+                <span>Running FreeBSD on UFS without ZFS</span>
+              </div>
+              <button
+                type="button"
+                on:click={recheckStorage}
+                disabled={recheckingStorage}
+                class="shrink-0 rounded-md border border-fjord-border bg-fjord-card px-2.5 py-1 text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent transition-colors disabled:opacity-50"
+              >{recheckingStorage ? 'Checking…' : 'Recheck pools'}</button>
+            </div>
+            <div class="text-xs text-fjord-fg-body space-y-1">
+              <p>Without a ZFS pool:</p>
+              <ul class="list-disc list-inside space-y-0.5 text-fjord-fg-muted">
+                <li>Automatic pre-update data snapshots and 1-click data rollbacks are unavailable.</li>
+                <li>Each app update copies every image file instead of sharing unchanged files, so installs are slower and use more disk space.</li>
+              </ul>
+            </div>
+            <label class="flex items-center gap-2 pt-0.5 text-xs text-fjord-fg-body cursor-pointer">
+              <input type="checkbox" bind:checked={ackUfs} data-ufs-ack class="rounded border-fjord-border accent-fjord-accent" />
+              <span>I understand, use UFS plain folders on this host</span>
+            </label>
+          </div>
+        {:else if storageLoaded && !storageHasZfs}
+          <p class="text-xs text-fjord-fg-dim mb-6">
+            No ZFS pool detected; app data will use plain folders on the host filesystem.
+          </p>
         {:else}
           <p class="text-xs text-fjord-fg-dim mb-6">Leave it empty to use <span class="font-mono">{appDataDefault}</span>.</p>
         {/if}
@@ -600,15 +744,34 @@
         {#if catalogs.length}
           <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border mb-3">
             {#each catalogs as c (c.id)}
-              <div class="flex items-center gap-3 px-4 py-2.5">
+              {@const foreignLinux = isForeignLinuxCatalog(c)}
+              {@const blockedByLinux = foreignLinux && !linuxContainersEnabled}
+              {@const isOff = c.enabled === false || blockedByLinux}
+              <div class="flex items-center gap-3 px-4 py-2.5" data-catalog-disabled={isOff ? '1' : undefined}>
                 {#if c.icon}
-                  <img src={c.icon} alt="" class="shrink-0 w-7 h-7 rounded-md object-contain bg-fjord-inset" />
+                  <img src={c.icon} alt="" class="shrink-0 w-7 h-7 rounded-md object-contain bg-fjord-inset {isOff ? 'opacity-45' : ''}" />
+                {:else if isOff}
+                  <Icon name={c.kind === 'bases' || ((c.bases ?? 0) > 0 && !c.apps) ? 'terminal' : 'globe'} size={15} class="shrink-0 text-fjord-fg-dim opacity-55" />
                 {:else}
                   <Icon name="check" size={15} class="shrink-0 text-fjord-success" />
                 {/if}
                 <div class="min-w-0 flex-1">
-                  <div class="text-sm text-fjord-fg">{c.name} <span class="text-[11px] text-fjord-fg-dim">{c.apps} apps</span></div>
-                  <div class="text-xs text-fjord-fg-dim font-mono truncate">{c.url}</div>
+                  <div class="flex items-center gap-2 flex-wrap {isOff ? 'opacity-55' : ''}">
+                    <span class="text-sm text-fjord-fg">{c.name}</span>
+                    {#if foreignLinux}
+                      <LinuxulatorBadge compact />
+                    {/if}
+                    <span class="text-[11px] text-fjord-fg-dim">{#if c.apps > 0 && (c.bases ?? 0) > 0}{c.apps} apps, {c.bases} bases{:else if (c.bases ?? 0) > 0 && !c.apps}{c.bases} bases{:else}{c.apps} apps{/if}</span>
+                    {#if isOff}
+                      <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">disabled</span>
+                    {/if}
+                  </div>
+                  <div class="text-xs text-fjord-fg-dim font-mono truncate {isOff ? 'opacity-45' : ''}">{c.url}</div>
+                  {#if blockedByLinux}
+                    <div class="text-xs text-fjord-fg-muted mt-0.5">
+                      Disabled while Linux containers are off (<button type="button" on:click={() => (step = 0)} class="text-fjord-accent hover:underline font-medium">Welcome</button>).
+                    </div>
+                  {/if}
                 </div>
                 {#if confirmRemove === c.id}
                   <button on:click={() => { confirmRemove = ''; removeCatalog(c); }} class="shrink-0 text-xs px-2 py-1 rounded bg-fjord-danger hover:bg-fjord-danger-hover text-white">Remove</button>
@@ -752,10 +915,12 @@
         {#if step < STEPS.length - 1}
           <button on:click={finish} disabled={finishing || busy} class="px-3 py-2 rounded-lg text-sm font-medium text-fjord-fg-dim hover:text-fjord-fg-secondary disabled:opacity-40">Skip setup</button>
           <button
-            on:click={next}
-            disabled={navigating || busy}
-            class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-50"
-            >{#if navigating}<Spinner size={13} />{/if}Continue <Icon name="chevron-right" size={14} /></button
+            on:click={() => next()}
+            disabled={navigating || busy || (step === 0 && needsUfsAck && !ackUfs)}
+            class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium disabled:opacity-50 {step === 1 && setupPending > 0
+              ? 'bg-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:bg-fjord-border/80'
+              : 'bg-fjord-accent hover:bg-fjord-accent-hover text-white'}"
+            >{#if navigating}<Spinner size={13} />{/if}{step === 0 && needsUfsAck ? 'Continue on UFS' : step === 1 && setupPending > 0 ? 'Continue anyway' : 'Continue'} <Icon name="chevron-right" size={14} /></button
           >
         {:else}
           <button
@@ -771,5 +936,18 @@
 </div>
 
 {#if pickDir}
-  <DirPicker start={appData || appDataDefault || '/'} on:select={(e) => { appData = e.detail; pickDir = false; }} on:close={() => (pickDir = false)} />
+  <DirPicker disallowRoot start={appData || appDataDefault || '/'} on:select={(e) => { appData = e.detail; pickDir = false; }} on:close={() => (pickDir = false)} />
+{/if}
+
+{#if warnIncompleteSetup}
+  <ConfirmDialog
+    title="Host setup is not finished"
+    message="{setupPending} setup step{setupPending === 1 ? '' : 's'} still need to run. Apps may fail to start until you finish them here or later in System → Checks."
+    confirmLabel="Continue anyway"
+    on:confirm={() => {
+      warnIncompleteSetup = false;
+      next(true);
+    }}
+    on:cancel={() => (warnIncompleteSetup = false)}
+  />
 {/if}

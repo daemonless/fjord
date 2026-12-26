@@ -152,8 +152,26 @@ func TestLinuxContainersSettingsAndDirectory(t *testing.T) {
 	}
 	// Custom directory seeded its own bases-linux URL (catalog.example), never catalog.daemonless.io.
 	srcs := cat.Sources()
-	if len(srcs) != 1 || srcs[0].ID != "bases-linux" || srcs[0].URL != "https://catalog.example/v1/bases-linux" {
-		t.Fatalf("seeded sources from custom directory = %+v, want catalog.example bases-linux", srcs)
+	if len(srcs) != 1 || srcs[0].ID != "bases-linux" || srcs[0].URL != "https://catalog.example/v1/bases-linux" || srcs[0].Disabled {
+		t.Fatalf("seeded sources from custom directory = %+v, want enabled catalog.example bases-linux", srcs)
+	}
+
+	// Turning AllowLinuxContainers off disables bases-linux; turning it back on re-enables it.
+	offRec := httptest.NewRecorder()
+	mux.ServeHTTP(offRec, httptest.NewRequest(http.MethodPut, "/api/settings/linux-containers", bytes.NewBufferString(`{"enabled":false}`)))
+	if offRec.Code != http.StatusOK {
+		t.Fatalf("PUT disable = %d: %s", offRec.Code, offRec.Body.String())
+	}
+	if srcsOff := cat.Sources(); len(srcsOff) != 1 || !srcsOff[0].Disabled {
+		t.Fatalf("expected bases-linux Disabled=true when Linux is off, got %+v", srcsOff)
+	}
+	onRec := httptest.NewRecorder()
+	mux.ServeHTTP(onRec, httptest.NewRequest(http.MethodPut, "/api/settings/linux-containers", bytes.NewBufferString(`{"enabled":true}`)))
+	if onRec.Code != http.StatusOK {
+		t.Fatalf("PUT re-enable = %d: %s", onRec.Code, onRec.Body.String())
+	}
+	if srcsOn := cat.Sources(); len(srcsOn) != 1 || srcsOn[0].Disabled {
+		t.Fatalf("expected bases-linux Disabled=false when Linux is re-enabled, got %+v", srcsOn)
 	}
 
 	// FJORD_CATALOG_DIRECTORY=none adds nothing at all.

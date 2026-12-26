@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 )
@@ -71,7 +72,19 @@ func installEpair(ctx context.Context, w io.Writer) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), epairDest)
+	if err := os.Rename(tmp.Name(), epairDest); err != nil {
+		return err
+	}
+	// podman_service validates CNI conflists when they change or when it starts;
+	// conflists written before cni-epair existed stay unloaded until restart.
+	if epairDest == "/usr/local/libexec/cni/epair" && exec.CommandContext(ctx, "service", "podman_service", "status").Run() == nil {
+		fmt.Fprintln(w, "$ service podman_service restart")
+		rc := exec.CommandContext(ctx, "service", "podman_service", "restart")
+		rc.Stdout = w
+		rc.Stderr = w
+		_ = rc.Run()
+	}
+	return nil
 }
 
 // epairCommands is what installEpair does, as the commands a person would

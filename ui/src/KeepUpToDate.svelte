@@ -11,6 +11,11 @@
   export let name: string;
   export let policy: string | undefined;
   export let disabled = false;
+  export let persistentJail = false;
+  export let hostOS = '';
+
+  $: isFreeBSD = hostOS === 'freebsd';
+  $: noun = isFreeBSD ? 'jail' : 'container';
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   let saving = false;
@@ -47,7 +52,13 @@
 <div class="flex flex-col gap-1.5" data-keep-up-to-date>
   <Switch checked={on} label="Keep up to date" disabled={disabled || saving} on:change={(e) => set(e.detail)} />
   <p class="text-xs text-fjord-fg-dim max-w-prose">
-    {#if on}
+    {#if persistentJail}
+      {#if on}
+        Between {start} and {end}, fjord saves a ZFS restore point (when enabled) and upgrades installed packages in place while running. The base image was unpacked once at creation and is never pulled again: this {noun} is yours.
+      {:else}
+        The base image was unpacked once at creation and is yours from then on (fjord never pulls a new base image over it). Turning this on upgrades installed packages in place between {start} and {end} while running.
+      {/if}
+    {:else if on}
       Between {start} and {end}, fjord installs its rebuilds, and new minor versions a day after it first sees them.
       It checks the app stays up and records each update in History. New major versions wait for you.
       {#if policy !== 'minor'}<span class="font-mono">({policy})</span>{/if}

@@ -17,8 +17,27 @@ var (
 	hasZFSStorageFn         = dataset.HasZFS
 	planLocationDatasetFn   = dataset.PlanLocation
 	createLocationDatasetFn = dataset.CreateLocation
+	planLocationInPoolFn    = dataset.PlanLocationInPool
+	createLocationInPoolFn  = dataset.CreateLocationInPool
+	listStoragePoolsFn      = dataset.ListPools
 	storageJailedFn         = engine.Jailed
 )
+
+func planLocationInPool(ctx context.Context, dir, pool string) dataset.LocationPlan {
+	pool = strings.TrimSpace(pool)
+	if pool == "" {
+		return planLocationDatasetFn(ctx, dir)
+	}
+	return planLocationInPoolFn(ctx, dir, pool)
+}
+
+func createLocationInPool(ctx context.Context, dir, pool string) (string, error) {
+	pool = strings.TrimSpace(pool)
+	if pool == "" {
+		return createLocationDatasetFn(ctx, dir)
+	}
+	return createLocationInPoolFn(ctx, dir, pool)
+}
 
 const defaultZFSSuggestedPath = "/containers"
 
@@ -74,6 +93,7 @@ func (s *server) handleStorageSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
+		ctx = dataset.WithInventory(ctx)
 
 		st := loadSettings(s.fjordRoot)
 		configured := len(st.AppData) > 0 || os.Getenv("FJORD_STORAGE_BASE") != ""
@@ -91,6 +111,11 @@ func (s *server) handleStorageSettings(w http.ResponseWriter, r *http.Request) {
 			"hasZfs":           hasZFS,
 			"canCreateDataset": canCreate,
 		}
+		if hasZFS {
+			if pools := listStoragePoolsFn(ctx); len(pools) > 0 {
+				resp["pools"] = pools
+			}
+		}
 		if canCreate {
 			if sugLoc, sugDS, exists := s.suggestedZFSLocation(ctx); sugLoc != "" {
 				resp["suggestedLocation"] = sugLoc
@@ -106,6 +131,7 @@ func (s *server) handleStorageSettings(w http.ResponseWriter, r *http.Request) {
 			Locations     []string `json:"locations"`
 			Base          string   `json:"base"`          // legacy single-folder form
 			CreateDataset bool     `json:"createDataset"` // ensure primary location is a ZFS dataset
+			Pool          string   `json:"pool"`          // optional ZFS pool for top-level location
 		}
 		if err := decodeNonNullJSON(r.Body, &req); err != nil {
 			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
@@ -146,7 +172,7 @@ func (s *server) handleStorageSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 			defer cancel()
-			ds, err := createLocationDatasetFn(ctx, clean[0])
+			ds, err := createLocationInPool(ctx, clean[0], req.Pool)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return

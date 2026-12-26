@@ -25,9 +25,6 @@ msgstr "Not a valid address"
 msgid "{0} and {1}"
 msgstr "{0} and {1}"
 
-#~ msgid "package"
-#~ msgstr "package"
-
 #. 0: count(changed, 'package')
 #: src/updateWords.ts
 msgid "{0} changed"
@@ -199,15 +196,9 @@ msgstr "Go to Settings"
 msgid "Refresh"
 msgstr "Refresh"
 
-#~ msgid "Esc"
-#~ msgstr "Esc"
-
 #: src/shortcuts.ts
 msgid "Close a dialog, or this"
 msgstr "Close a dialog, or this"
-
-#~ msgid "Ctrl F"
-#~ msgstr "Ctrl F"
 
 #: src/shortcuts.ts
 msgid "Find in the log view"

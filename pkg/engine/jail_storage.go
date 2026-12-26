@@ -228,67 +228,99 @@ func ValidateJailIP(raw string) (addr netip.Addr, prefixBits int, err error) {
 // ":Z", ":ro,"), whitespace/control characters, root mounts ("/"), and any
 // host path overlapping forbidRoot (e.g. /var/db/fjord).
 func ValidateJailMount(raw, forbidRoot string) (src, dst string, readOnly bool, err error) {
+	var selinux string
+	src, dst, readOnly, selinux, err = ValidateJailMountWithOptions(raw, forbidRoot)
+	if err != nil {
+		return "", "", false, err
+	}
+	if selinux != "" {
+		return "", "", false, fmt.Errorf("%w: SELinux mount option %q is not supported for persistent jail mounts (only ro or rw allowed)", ErrInvalidInput, selinux)
+	}
+	return src, dst, readOnly, nil
+}
+
+// ValidateJailMountWithOptions parses and validates a persistent jail/container
+// bind mount spec including optional ro/rw and SELinux z/Z flags.
+func ValidateJailMountWithOptions(raw, forbidRoot string) (src, dst string, readOnly bool, selinux string, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", "", false, fmt.Errorf("%w: empty mount", ErrInvalidInput)
+		return "", "", false, "", fmt.Errorf("%w: empty mount", ErrInvalidInput)
 	}
 	for i := 0; i < len(raw); i++ {
 		c := raw[i]
 		if c <= 0x20 || c == 0x7f || c == '"' || c == '\'' || c == '`' || c == ';' || c == '$' {
-			return "", "", false, fmt.Errorf("%w: invalid characters in mount %q", ErrInvalidInput, raw)
+			return "", "", false, "", fmt.Errorf("%w: invalid characters in mount %q", ErrInvalidInput, raw)
 		}
 	}
 	parts := strings.Split(raw, ":")
 	if len(parts) < 2 || len(parts) > 3 {
-		return "", "", false, fmt.Errorf("%w: invalid mount format %q (expected /host:/container[:ro])", ErrInvalidInput, raw)
+		return "", "", false, "", fmt.Errorf("%w: invalid mount format %q (expected /host:/container[:opts])", ErrInvalidInput, raw)
 	}
 	if len(parts) == 3 {
 		if parts[2] == "" {
-			return "", "", false, fmt.Errorf("%w: empty mount option in %q", ErrInvalidInput, raw)
+			return "", "", false, "", fmt.Errorf("%w: empty mount option in %q", ErrInvalidInput, raw)
 		}
 		var hasRO, hasRW bool
 		for _, opt := range strings.Split(parts[2], ",") {
 			switch opt {
 			case "":
-				return "", "", false, fmt.Errorf("%w: empty mount option in %q", ErrInvalidInput, raw)
+				return "", "", false, "", fmt.Errorf("%w: empty mount option in %q", ErrInvalidInput, raw)
 			case "ro":
 				hasRO = true
 				readOnly = true
 			case "rw":
 				hasRW = true
 			case "z", "Z":
-				return "", "", false, fmt.Errorf("%w: SELinux mount option %q is not supported for persistent jail mounts (only ro or rw allowed)", ErrInvalidInput, opt)
+				if selinux != "" && selinux != opt {
+					return "", "", false, "", fmt.Errorf("%w: conflicting SELinux mount options %s and %s in %q", ErrInvalidInput, selinux, opt, raw)
+				}
+				selinux = opt
 			default:
-				return "", "", false, fmt.Errorf("%w: unsupported mount option %q (only ro or rw allowed)", ErrInvalidInput, opt)
+				return "", "", false, "", fmt.Errorf("%w: unsupported mount option %q (only ro or rw allowed)", ErrInvalidInput, opt)
 			}
 		}
 		if hasRO && hasRW {
-			return "", "", false, fmt.Errorf("%w: conflicting mount options ro and rw in %q", ErrInvalidInput, raw)
+			return "", "", false, "", fmt.Errorf("%w: conflicting mount options ro and rw in %q", ErrInvalidInput, raw)
 		}
 	}
 	rawSrc, rawDst := parts[0], parts[1]
 	if !strings.HasPrefix(rawSrc, "/") || !strings.HasPrefix(rawDst, "/") {
-		return "", "", false, fmt.Errorf("%w: mount paths must be absolute", ErrInvalidInput)
+		return "", "", false, "", fmt.Errorf("%w: mount paths must be absolute", ErrInvalidInput)
 	}
 	for _, seg := range append(strings.Split(rawSrc, "/"), strings.Split(rawDst, "/")...) {
 		if seg == ".." {
-			return "", "", false, fmt.Errorf("%w: mount paths must not contain '..'", ErrInvalidInput)
+			return "", "", false, "", fmt.Errorf("%w: mount paths must not contain '..'", ErrInvalidInput)
 		}
 	}
 	src = filepath.Clean(rawSrc)
 	dst = filepath.Clean(rawDst)
 	if src == "/" || dst == "/" {
-		return "", "", false, fmt.Errorf("%w: mounting '/' is not allowed", ErrInvalidInput)
+		return "", "", false, "", fmt.Errorf("%w: mounting '/' is not allowed", ErrInvalidInput)
 	}
 	if forbid := strings.TrimSpace(forbidRoot); forbid != "" {
 		cleanForbid := filepath.Clean(forbid)
 		if cleanForbid != "/" && (src == cleanForbid ||
 			strings.HasPrefix(src, cleanForbid+string(filepath.Separator)) ||
 			strings.HasPrefix(cleanForbid, src+string(filepath.Separator))) {
-			return "", "", false, fmt.Errorf("%w: mounting fjord's state directory (%s) is not allowed", ErrInvalidInput, cleanForbid)
+			return "", "", false, "", fmt.Errorf("%w: mounting fjord's state directory (%s) is not allowed", ErrInvalidInput, cleanForbid)
 		}
 	}
-	return src, dst, readOnly, nil
+	return src, dst, readOnly, selinux, nil
+}
+
+// FormatJailMountOpt formats canonical mount option flags (ro, z, Z).
+func FormatJailMountOpt(readOnly bool, selinux string) string {
+	var opts []string
+	if readOnly {
+		opts = append(opts, "ro")
+	}
+	if selinux == "z" || selinux == "Z" {
+		opts = append(opts, selinux)
+	}
+	if len(opts) == 0 {
+		return ""
+	}
+	return ":" + strings.Join(opts, ",")
 }
 
 // ValidateJailMounts validates and normalizes a list of persistent jail bind

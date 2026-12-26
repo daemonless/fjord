@@ -25,11 +25,14 @@
   import { fitMenu } from './fitMenu';
   import ServiceResources from './ServiceResources.svelte';
   import EngineMark from './EngineMark.svelte';
+  import JailPackages from './JailPackages.svelte';
+  import JailDaemons from './JailDaemons.svelte';
   import LinuxulatorBadge from './LinuxulatorBadge.svelte';
   import { imageIcons, serviceIcon } from './appIcons';
   import { toast } from './toast';
   import { directHostStore, openHow, noWebUI } from './appUrl';
   import { busyStep } from './busyStep';
+  import { dockZoneLabel, loadSplitDock, resolveDropDock, type PanelDock, type SplitDock } from './panelDock';
   import { changeSentence } from './updateWords';
   import { parseEnv, missingVars, unusedVars, setEnvVar, isSecret, usedVars } from './composeVars';
   import { serviceLinks } from './serviceLinks';
@@ -41,7 +44,9 @@
     existingGroupsOf,
     isDraftEdited,
     isMultiImage,
+    mergeServiceRuntime,
     newStackDraft as makeStackDraft,
+    primaryContainer,
     stackImage,
     stackLabel as label,
     statusLabel,
@@ -55,7 +60,7 @@
 
   export let stack: Stack;
   export let stacks: Stack[] = [];
-  export let activeTab: 'compose' | 'makejail' | 'env' | 'net' | 'history' | 'settings' = 'compose';
+  export let activeTab: 'compose' | 'makejail' | 'env' | 'net' | 'daemons' | 'packages' | 'history' | 'settings' = 'compose';
   export let originalCompose = '';
   export let originalEnv = '';
   export let originalDirector = '';
@@ -84,7 +89,8 @@
   export let applyDismissed: Record<string, boolean> = {};
   export let failureDismissed: Record<string, boolean> = {};
 
-  export let onSave: () => void = () => {};
+  export let onSave: () => unknown = () => {};
+  export let onSaveAndApply: () => unknown = () => {};
   export let onRevert: () => void = () => {};
   export let onReloadStack: (name: string) => void = () => {};
   export let onSelectStack: (stack: Stack | null, initialTab?: typeof activeTab) => Promise<void> | void = () => {};
@@ -189,6 +195,7 @@
   }
 
   $: showSaveConflict = !!stack && saveConflict === stack.name;
+  $: showUnsavedBanner = !!stack && (isDirty || saving) && !isDraft && !inFiles;
   $: showNeedsApply =
     !!stack &&
     (needsApply[stack.name] || pendingApply) &&
@@ -218,6 +225,9 @@
   $: stackNoticeQueue = [
     ...(showSaveConflict
       ? [{ id: 'save-conflict', title: 'Not saved: compose changed on server', tone: 'danger' as const }]
+      : []),
+    ...(showUnsavedBanner
+      ? [{ id: 'unsaved-edits', title: 'Unsaved changes', tone: 'warning' as const }]
       : []),
     ...(showNeedsApply
       ? [
@@ -414,7 +424,7 @@
   // Inline confirmation for destructive stack actions (Stop / Delete): a
   // banner under the stack header, not a modal, so the rest of the app stays
   // usable and the question stays visible. Cleared when the selection changes.
-  let pendingAction: { kind: 'stop' | 'delete' | 'recreate'; stack: string } | null = null;
+  let pendingAction: { kind: 'stop' | 'delete' | 'recreate' | 'pkg-upgrade'; stack: string } | null = null;
   let pendingConfirmBtn: HTMLButtonElement | null = null;
   // What a delete removes and leaves, from the daemon (delete-preview): its
   // containers and stack files always; its own app-data folders only when
@@ -451,13 +461,17 @@
     pendingAction = null;
     if (!a) return;
     if (a.kind === 'stop') onDown(a.stack);
-    else if (a.kind === 'recreate') onUpdate(a.stack);
+    else if (a.kind === 'recreate' || a.kind === 'pkg-upgrade') onUpdate(a.stack);
     else onDeleteStack(a.stack, deleteData);
   }
 
   // Which built-ins this engine cannot give a service, as the daemon says.
   // The rows are where a mode is chosen now, so this goes to them.
-  $: unsupportedModes = ((stack as any)?.unsupportedModes ?? []) as string[];
+  $: baseUnsupportedModes = ((stack as any)?.unsupportedModes ?? []) as string[];
+  $: unsupportedModes =
+    stack?.state?.persistent_jail && (stack.state?.engine || stack.engine || defaultEngine) === 'appjail'
+      ? Array.from(new Set(['host', 'none', ...baseUnsupportedModes]))
+      : baseUnsupportedModes;
 
   // The Update panel. Update used to act on click -- pull everything and
   // recreate every container whether or not anything had changed, with no
@@ -694,7 +708,7 @@
     stack = {
       ...stack,
       ...(res.director !== undefined ? { director: res.director } : { compose: res.compose ?? stack.compose }),
-      services: res.services ?? stack.services,
+      services: mergeServiceRuntime(stack.services, res.services) ?? stack.services,
     };
   }
 
@@ -770,15 +784,59 @@
     (stack.status?.containers ?? []).some((c) => c.state === 'running' || c.state === 'restarting');
   // The raw files sit under Compose (Director on AppJail), as pills; it
   // opens on the last one. Reset makejail when switching to a non-director stack.
-  $: inFiles = ['compose', 'env', 'makejail'].includes(activeTab);
+  $: isFreeBSD = hostOS === 'freebsd';
+  $: jailNoun = isFreeBSD ? 'jail' : 'container';
+  $: isPersistentJail = !!stack.state?.persistent_jail;
+  $: inFiles = !isPersistentJail && ['compose', 'env', 'makejail'].includes(activeTab);
   let lastFile: typeof activeTab = 'compose';
   $: if (!isDirector && !filesLoading) {
     if (lastFile === 'makejail') lastFile = 'compose';
     if (activeTab === 'makejail') activeTab = 'compose';
   }
+  $: if (isPersistentJail && ['compose', 'env', 'makejail'].includes(activeTab)) {
+    activeTab = 'net';
+  }
+  $: if (!isPersistentJail && ['daemons', 'packages'].includes(activeTab)) {
+    activeTab = 'net';
+  }
   $: topTabs = (isDraft
     ? [['net', 'Services'], ['files', filesLabel]]
-    : [['net', 'Services'], ['files', filesLabel], ['history', 'History'], ['settings', 'Settings']]) as [string, string][];
+    : isPersistentJail
+      ? [['net', 'Resources'], ['daemons', 'Services'], ['packages', 'Packages'], ['history', 'History'], ['settings', 'Settings']]
+      : [['net', 'Services'], ['files', filesLabel], ['history', 'History'], ['settings', 'Settings']]) as [string, string][];
+
+  let workspaceEl: HTMLDivElement | null = null;
+  let drawerDock: SplitDock = loadSplitDock();
+  let drawerMaximized = false;
+  let dragPreviewDock: PanelDock | null = null;
+  let activeShellCount = 0;
+
+  const SHELL_DOWN_STATES = new Set(['stopped', 'exited', 'created', 'configured', 'dead']);
+  $: jailShellContainer = primaryContainer(stack.compose ?? '', stack.status?.containers ?? []);
+  $: jailShellUp =
+    !!jailShellContainer &&
+    !SHELL_DOWN_STATES.has(
+      (stack.status?.containers ?? []).find((c) => c.name === jailShellContainer)?.state ?? 'stopped',
+    );
+
+  export async function openJailShell() {
+    await drawer?.focusShell();
+  }
+
+  function updateDragPreview(clientX: number, clientY: number) {
+    if (!workspaceEl) return;
+    dragPreviewDock = resolveDropDock(workspaceEl.getBoundingClientRect(), clientX, clientY);
+  }
+
+  function commitDragDrop(clientX: number, clientY: number) {
+    if (!workspaceEl) {
+      dragPreviewDock = null;
+      return;
+    }
+    const target = resolveDropDock(workspaceEl.getBoundingClientRect(), clientX, clientY);
+    dragPreviewDock = null;
+    drawer?.applyDropDock(target);
+  }
   // Named for what is in it: compose.yaml and .env, or AppJail's director
   // file and Makejail.
   $: filesLabel = isDirector ? 'Director' : 'Compose';
@@ -814,6 +872,28 @@
   const failedWhen = (at: string) => isoDateTime(at);
   $: pendingApply = !!stack && (stack.state?.pending_services?.length ?? 0) > 0 &&
     ['running', 'partial'].includes(statusLabel(stack.status));
+
+  let podmanHasRootfsSnaps = false;
+  let checkedPodmanSnapsFor = '';
+  $: {
+    const isPodmanJail = isPersistentJail && (stack.state?.engine || stack.engine || defaultEngine) === 'podman';
+    const key = isPodmanJail && (showNeedsApply || showUnsavedBanner) ? `${stack.name}:${historyBump}` : '';
+    if (!key) {
+      podmanHasRootfsSnaps = false;
+      checkedPodmanSnapsFor = '';
+    } else if (key !== checkedPodmanSnapsFor) {
+      checkedPodmanSnapsFor = key;
+      const targetName = stack.name;
+      fetch(`/api/stacks/${encodeURIComponent(targetName)}/restore-points`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (checkedPodmanSnapsFor === key && stack?.name === targetName) {
+            podmanHasRootfsSnaps = !!(d?.inPlaceOnly && Array.isArray(d?.snapshots) && d.snapshots.length > 0);
+          }
+        })
+        .catch(() => {});
+    }
+  }
 </script>
 
 <!-- The app menu beside Open closes on a click anywhere else. -->
@@ -858,6 +938,9 @@
           ? BUSY_LABEL[stack.busy] ?? 'Busy…'
           : statusLabel(stack.status)}</span
       >
+      {#if isPersistentJail}
+        <span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-fjord-accent/15 text-fjord-accent border border-fjord-accent/30">{isFreeBSD ? 'Jail' : 'Container'}</span>
+      {/if}
       <!-- Chips only up here. What the engine or a container has to say
            is the status line under the actions (stackNote). -->
       <!-- Only where more than one engine runs: there it tells two kinds of app apart. -->
@@ -885,20 +968,24 @@
             target="_blank"
             rel="noreferrer"
             title="Open {openUrl}"
-            class="flex items-center gap-1.5 px-3 py-1.5 rounded-l-lg text-sm font-medium text-fjord-accent hover:bg-fjord-accent/20 {statusLabel(stack.status) === 'running' ? '' : 'pointer-events-none'}"
+            class="flex items-center gap-1.5 px-3 py-1.5 {isPersistentJail ? 'rounded-lg' : 'rounded-l-lg'} text-sm font-medium text-fjord-accent hover:bg-fjord-accent/20 {statusLabel(stack.status) === 'running' ? '' : 'pointer-events-none'}"
             ><Icon name="external" size={13} /> Open</a
           >
-          <OpenMenu
-            {stack}
-            disabled={statusLabel(stack.status) !== 'running'}
-            others={otherLinks}
-            triggerClass="h-full flex items-center px-2 rounded-r-lg border-l border-fjord-accent/30 text-sm text-fjord-accent hover:bg-fjord-accent/20"
-          />
+          {#if !isPersistentJail}
+            <OpenMenu
+              {stack}
+              disabled={statusLabel(stack.status) !== 'running'}
+              others={otherLinks}
+              triggerClass="h-full flex items-center px-2 rounded-r-lg border-l border-fjord-accent/30 text-sm text-fjord-accent hover:bg-fjord-accent/20"
+            />
+          {/if}
         </span>
         <span class="min-w-0 max-w-64 truncate font-mono text-sm text-fjord-fg-secondary">{openUrl.replace(/^https?:\/\//, '').replace(/[#?].*$/, '').replace(/\/$/, '')}</span>
         {#if openByName && statusLabel(stack.status) === 'running'}<TrustMark {stacks} size={13} />{/if}
         {#if openHowNote}<span class="shrink-0 text-xs text-fjord-fg-dim" title="An app with its own address answers on its container port; x-fjord web_port is where it would be published at this host's address.">{openHowNote}</span>{/if}
         <LoginButton stack={stack.name} />
+      {:else if isPersistentJail && stack.linkHost}
+        <span class="min-w-0 max-w-64 truncate font-mono text-sm text-fjord-fg-secondary">{stack.linkHost}</span>
       {/if}
       {#if isDirty && isDraft}
         <span class="shrink-0 text-fjord-warning text-xs bg-fjord-warning/10 border border-fjord-warning/20 px-2 py-0.5 rounded"
@@ -906,12 +993,31 @@
         >
       {/if}
     </div>
-    <div class="flex items-center gap-3 shrink-0">
+    <div class="flex flex-wrap items-center gap-3 min-w-0 max-w-full">
   <!-- Action bar: primary actions visible, the rest in the overflow menu.
        Hidden until the stack exists on the server -- a draft can only be
        created (the Save button reads "Create"), not started/updated. -->
   {#if !isDraft}
   <div class="flex flex-wrap items-center gap-2">
+    {#if isPersistentJail}
+      <button
+        type="button"
+        data-jail-shell-btn
+        on:click={openJailShell}
+        disabled={!jailShellUp}
+        title={jailShellUp ? `Open interactive shell in this ${jailNoun}` : `Start the ${jailNoun} to open a shell`}
+        class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-40 {drawerOpen && drawerTab === 'shell'
+          ? 'bg-fjord-accent text-white hover:bg-fjord-accent-hover'
+          : 'bg-fjord-accent/15 text-fjord-accent border border-fjord-accent/40 hover:bg-fjord-accent hover:text-white'}"
+      >
+        <Icon name="terminal" size={14} /> Shell
+        {#if activeShellCount > 0}
+          <span class="inline-flex items-center gap-1 px-1.5 py-0.25 rounded-full text-[11px] font-mono {drawerOpen && drawerTab === 'shell' ? 'bg-white/20 text-white' : 'bg-fjord-success/15 text-fjord-success'}">
+            <span class="w-1.5 h-1.5 rounded-full {drawerOpen && drawerTab === 'shell' ? 'bg-white' : 'bg-fjord-success'}"></span>{#if activeShellCount > 1}{activeShellCount}{/if}
+          </span>
+        {/if}
+      </button>
+    {/if}
     {#if canStart}
     <button
       on:click={() => onUp(stack.name)}
@@ -930,7 +1036,17 @@
       ><Icon name="stop" size={14} /> Stop…</button
     >
     {/if}
-    {#if updateInfo?.state === 'available' || updateInfo?.state === 'upgrade'}
+    {#if isPersistentJail}
+      {#if canStop}
+        <button
+          on:click={() => (pendingAction = { kind: 'pkg-upgrade', stack: stack.name })}
+          disabled={busyNow}
+          title={busyReason || `Upgrade packages in place inside this ${jailNoun} (never replaces /)`}
+          class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white transition-colors disabled:opacity-40"
+          ><Icon name="update" size={14} /> Upgrade packages…</button
+        >
+      {/if}
+    {:else if updateInfo?.state === 'available' || updateInfo?.state === 'upgrade'}
     <button
       on:click={() => (updatePanel === stack.name ? (updatePanel = '') : openUpdatePanel(stack.name))}
       disabled={busyNow || !!updateButtonReason}
@@ -947,7 +1063,9 @@
     >
     {/if}
     <!-- update-availability badge -->
-    {#if checkingUpdate}
+    {#if isPersistentJail}
+      <!-- Persistent jails upgrade packages directly via Update above -->
+    {:else if checkingUpdate}
       <span class="text-xs text-fjord-fg-dim self-center">Checking…</span>
     {:else if updateInfo?.state === 'upgrade'}
       <button
@@ -1005,6 +1123,7 @@
             class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-fjord-fg-body hover:bg-fjord-border transition-colors"
             ><Icon name="restart" size={14} class="text-fjord-fg-muted" /> Restart</button
           >
+          {#if !isPersistentJail}
           <button
             on:click={() => {
               actionsMenuOpen = false;
@@ -1032,6 +1151,7 @@
                 class="text-fjord-accent ml-auto"
               />{/if}</button
             >
+          {/if}
           {/if}
           <div class="h-px bg-fjord-border my-1.5 mx-1"></div>
           <button
@@ -1124,11 +1244,19 @@
       aria-live="polite"
       class="flex {pendingAction.kind === 'delete'
         ? 'items-start'
-        : 'items-center'} gap-3 mb-4 shrink-0 px-4 py-2.5 rounded-lg bg-fjord-danger/10 border border-fjord-danger/30 text-sm text-fjord-fg-body"
+        : 'items-center'} gap-3 mb-4 shrink-0 px-4 py-2.5 rounded-lg {pendingAction.kind === 'pkg-upgrade'
+        ? 'bg-fjord-accent/10 border border-fjord-accent/35'
+        : 'bg-fjord-danger/10 border border-fjord-danger/30'} text-sm text-fjord-fg-body"
     >
       <span class="flex-1">
         {#if pendingAction.kind === 'delete'}
-          <b>Delete {label(stack)}?</b> Stops it and removes its containers and its settings in fjord.
+          <b>Delete {label(stack)}?</b> Stops it and removes its {isPersistentJail ? jailNoun : 'containers'} and its settings in fjord.
+          {#if isPersistentJail}
+            {@const rs = stack.services?.[0]?.rootStorage}
+            <span class="block mt-1.5 text-xs text-fjord-danger"
+              >Permanently deletes its writable root filesystem{#if rs}{' '}({rs.writableMore ? 'more than ' : ''}{fmtBytes(rs.writableBytes)} writable{#if rs.dataset || rs.path}{' '}at <span class="font-mono break-all">{rs.dataset || rs.path}</span>{/if}){/if}.</span
+            >
+          {/if}
           {#if deletePlan === 'loading'}
             <span class="block mt-1 text-xs text-fjord-fg-dim">Looking at what it uses…</span>
           {:else if deletePlan && deletePlan !== 'error'}
@@ -1161,6 +1289,10 @@
         {:else if pendingAction.kind === 'recreate'}
           <b>Pull &amp; recreate {label(stack)}?</b> Pulls every image and recreates every container, including
           ones already up to date.
+        {:else if pendingAction.kind === 'pkg-upgrade'}
+          <b>Upgrade packages in {label(stack)}?</b> Upgrades installed packages in place after saving a restore point when enabled. The base image is never pulled again and your root filesystem stays intact.
+        {:else if isPersistentJail}
+          <b>Stop {label(stack)}?</b> Stops it in place. Installed packages and files in its root filesystem stay intact.
         {:else}
           <b>Stop {label(stack)}?</b> Stops and removes the containers. Your data is preserved.
         {/if}
@@ -1176,14 +1308,18 @@
         on:keydown={(e) => e.key === 'Escape' && (pendingAction = null)}
         disabled={busyNow}
         title={busyReason || undefined}
-        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-danger text-white hover:bg-fjord-danger-hover transition-colors disabled:opacity-40"
+        class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium {pendingAction.kind === 'pkg-upgrade'
+          ? 'bg-fjord-accent hover:bg-fjord-accent-hover'
+          : 'bg-fjord-danger hover:bg-fjord-danger-hover'} text-white transition-colors disabled:opacity-40"
         >{pendingAction.kind === 'delete'
           ? deleteData
             ? 'Delete stack and data'
             : 'Delete'
           : pendingAction.kind === 'recreate'
             ? 'Recreate'
-            : 'Stop'}</button
+            : pendingAction.kind === 'pkg-upgrade'
+              ? 'Upgrade'
+              : 'Stop'}</button
       >
     </div>
   {/if}
@@ -1363,6 +1499,40 @@
             >
           </svelte:fragment>
         </Banner>
+      {:else if activeStackNotice.id === 'unsaved-edits'}
+        <Banner
+          tone="warning"
+          icon="alert"
+          role="status"
+          data-unsaved-banner
+          queue={stackNoticeQueue}
+          activeId={activeStackNotice.id}
+          on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+        >
+          <svelte:fragment slot="body">
+            <div class="font-semibold text-fjord-fg">Unsaved changes.</div>
+            <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
+              {#if canStop}
+                Save, then apply your changes for the running {isPersistentJail ? jailNoun : 'services'} to use them.{#if podmanHasRootfsSnaps} Files inside <code class="font-mono">/</code> stay intact; recreating the container layer replaces earlier rootfs snapshots with a fresh restore point.{/if}
+              {:else}
+                Save your changes so they take effect the next time this {isPersistentJail ? jailNoun : 'stack'} starts.
+              {/if}
+            </div>
+          </svelte:fragment>
+          <svelte:fragment slot="actions">
+            {#if canStop}
+              <button
+                type="button"
+                data-save-and-apply
+                on:click={() => onSaveAndApply()}
+                disabled={saving || busyNow}
+                title={busyReason || undefined}
+                class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/40 hover:bg-fjord-warning/25 transition-colors disabled:opacity-40"
+                >{saving ? 'Saving…' : 'Save & Apply'}</button
+              >
+            {/if}
+          </svelte:fragment>
+        </Banner>
       {:else if activeStackNotice.id === 'needs-apply'}
         <Banner
           tone={execStatus[stack.name] === 'error' ? 'danger' : 'warning'}
@@ -1381,7 +1551,11 @@
             {:else}
               <div class="font-semibold text-fjord-fg">Saved changes are not applied yet.</div>
               <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
-                The running services still use the old configuration. Apply the saved changes to recreate them.
+                {#if isPersistentJail}
+                  The running {jailNoun} still uses the old configuration. Apply the saved changes to update it.{#if podmanHasRootfsSnaps} Files inside <code class="font-mono">/</code> stay intact; recreating the container layer replaces earlier rootfs snapshots with a fresh restore point.{/if}
+                {:else}
+                  The running services still use the old configuration. Apply the saved changes to recreate them.
+                {/if}
               </div>
             {/if}
           </svelte:fragment>
@@ -1529,25 +1703,52 @@
     <NamesPrompt {stack} {stacks} />
   {/if}
 
-  <!-- Editor + tabs -->
-  <div class="flex-1 flex flex-col overflow-hidden min-h-0">
+  <!-- Workspace: tabs/editor + dockable panel (Bottom default, Left, Right, or Full) -->
+  <div
+    bind:this={workspaceEl}
+    class="relative flex-1 min-h-0 flex {drawerOpen && !drawerMaximized && drawerDock === 'right'
+      ? 'flex-col lg:flex-row'
+      : drawerOpen && !drawerMaximized && drawerDock === 'left'
+        ? 'flex-col lg:flex-row-reverse'
+        : 'flex-col'} overflow-hidden"
+  >
+    {#if dragPreviewDock}
+      <div
+        data-dock-drop-preview={dragPreviewDock}
+        class="absolute z-40 pointer-events-none rounded-xl border-2 border-dashed border-fjord-accent bg-fjord-accent/15 backdrop-blur-[1px] flex items-center justify-center transition-all duration-75 {dragPreviewDock === 'bottom'
+          ? 'inset-x-1 bottom-1 h-[42%]'
+          : dragPreviewDock === 'left'
+            ? 'inset-y-1 left-1 w-[46%]'
+            : dragPreviewDock === 'right'
+              ? 'inset-y-1 right-1 w-[46%]'
+              : 'inset-1'}"
+      >
+        <span class="px-3 py-1.5 rounded-lg bg-fjord-card/95 border border-fjord-accent/50 shadow-lg text-xs font-semibold text-fjord-fg">
+          {dockZoneLabel(dragPreviewDock)}
+        </span>
+      </div>
+    {/if}
+
+  <div class="{drawerOpen && drawerMaximized ? 'shrink-0' : 'flex-1 min-w-0'} flex flex-col overflow-hidden min-h-0">
     <!-- Services | Compose | History | Settings. Compose holds the raw
          files as pills. Revert and Save sit at the end of the tab row
          whenever there is an edit, on every tab. -->
     <div class="flex flex-wrap items-end gap-x-6 gap-y-2 border-b border-fjord-border text-sm font-medium px-1">
       {#each topTabs as [k, l]}
-        {@const on = k === 'files' ? inFiles : activeTab === k}
+        {@const on = !(drawerOpen && drawerMaximized) && (k === 'files' ? inFiles : activeTab === k)}
         <button
-          data-tab={k === 'net' ? 'services' : k}
-          on:click={() =>
-            (activeTab =
+          data-tab={k === 'net' ? (isPersistentJail ? 'resources' : 'services') : k}
+          on:click={() => {
+            if (drawerMaximized) drawerMaximized = false;
+            activeTab =
               k === 'files'
                 ? inFiles
                   ? activeTab
                   : !isDirector && lastFile === 'makejail'
                     ? 'compose'
                     : lastFile
-                : (k as typeof activeTab))}
+                : (k as typeof activeTab);
+          }}
           class="pb-2.5 pt-1 -mb-px border-b-2 {on ? 'text-fjord-fg border-fjord-accent' : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}"
           >{l}</button
         >
@@ -1564,11 +1765,22 @@
             >
           {/if}
           <button
-            on:click={onSave}
+            on:click={() => onSave()}
             disabled={saving}
             class="bg-fjord-accent hover:bg-fjord-accent-hover text-white text-sm font-medium py-1 px-4 rounded-lg disabled:opacity-40"
             >{saving ? 'Saving…' : 'Save'}</button
           >
+          {#if canStop && inFiles}
+            <button
+              type="button"
+              data-save-and-apply
+              on:click={() => onSaveAndApply()}
+              disabled={saving || busyNow}
+              title={busyReason || 'Save changes and apply them to the running services'}
+              class="bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/40 hover:bg-fjord-warning/25 text-sm font-medium py-1 px-3.5 rounded-lg transition-colors disabled:opacity-40"
+              >{saving ? 'Saving…' : 'Save & Apply'}</button
+            >
+          {/if}
         </div>
       {/if}
     </div>
@@ -1593,7 +1805,7 @@
         Read-only until this stack's own files load. If this stays, open the stack again.
       </div>
     {/if}
-    <div class="flex-1 relative min-h-0">
+    <div class="flex-1 relative min-h-0 {drawerOpen && drawerMaximized ? 'hidden' : ''}">
       {#if activeTab === 'compose'}
         <div class="h-full flex flex-col">
           {#if fileVars.length}
@@ -1711,6 +1923,28 @@
             />
           </div>
         </div>
+      {:else if activeTab === 'daemons' && isPersistentJail}
+        {#key stack.name}
+          <JailDaemons stackName={stack.name} running={canStop} {hostOS} stackBusy={busyNow} />
+        {/key}
+      {:else if activeTab === 'packages' && isPersistentJail}
+        {#key stack.name}
+          <JailPackages
+            stackName={stack.name}
+            running={canStop}
+            {hostOS}
+            stackBusy={busyNow}
+            on:upgrade={() => onUpdate(stack.name)}
+            on:changed={async () => {
+              const name = stack.name;
+              const r = await fetch(`/api/stacks/${encodeURIComponent(name)}`).catch(() => null);
+              if (r?.ok && stack?.name === name) {
+                const fresh = await r.json();
+                stack = { ...stack, services: fresh.services };
+              }
+            }}
+          />
+        {/key}
       {:else if activeTab === 'history' && !isDraft}
         <!-- Read each time the tab opens; key on stack name so switching stacks resets modal/fetch state. -->
         <div class="pt-4 overflow-y-auto h-full">
@@ -1770,7 +2004,9 @@
             <span class="text-fjord-fg-muted self-start pt-0.5">Keep up to date</span>
             <KeepUpToDate
               name={stack.name}
-              policy={stack.state?.update_policy}
+              policy={stack.state?.update_policy || (isPersistentJail ? 'off' : undefined)}
+              persistentJail={isPersistentJail}
+              {hostOS}
               disabled={busyNow}
               on:changed={async () => {
                 await onSelectStack({ name: stack.name } as Stack);
@@ -1822,6 +2058,8 @@
           {#key stack.name}
             <ServiceResources
               services={stack.services ?? []}
+              {hostOS}
+              persistentJail={isPersistentJail}
               iconOf={(image) => serviceIcon($imageIcons, image)}
               oneBridgePerService={(stack.state?.engine || stack.engine || defaultEngine) === 'appjail'}
               bridgeAlone={(stack.state?.engine || stack.engine || defaultEngine) === 'appjail'}
@@ -1832,7 +2070,7 @@
               on:openUpdate={() => openUpdatePanel(stack.name)}
               on:rollback={(e) => onRollback(stack.name, e.detail)}
               on:unpin={(e) => onUnpin(stack.name, e.detail)}
-              versionable={!stack.director || (!!updateInfo?.pinServices && !!stack.compose?.trim())}
+              versionable={!isPersistentJail && (!stack.director || (!!updateInfo?.pinServices && !!stack.compose?.trim()))}
               on:version={(e) =>
                 (changeVersion = {
                   name: stack.name,
@@ -1869,12 +2107,20 @@
   <BottomDrawer
     bind:this={drawer}
     {stack}
+    {hostOS}
     bind:open={drawerOpen}
     bind:tab={drawerTab}
+    bind:dock={drawerDock}
+    bind:maximized={drawerMaximized}
+    bind:activeShellCount
     bind:outputLogs={logs[stack.name]}
     {termStatus}
     statusMessage={execMessage[stack.name] || ''}
+    on:dragmove={(e) => updateDragPreview(e.detail.clientX, e.detail.clientY)}
+    on:dragend={(e) => commitDragDrop(e.detail.clientX, e.detail.clientY)}
+    on:dragcancel={() => (dragPreviewDock = null)}
   />
+  </div>
 </div>
 
 {#if varPop}

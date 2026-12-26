@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -237,6 +238,32 @@ func (s *server) stackShellsDelete(w http.ResponseWriter, r *http.Request, name,
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// stackShellsPatch sets or clears the custom label of one persistent shell.
+func (s *server) stackShellsPatch(w http.ResponseWriter, r *http.Request, name, id string) {
+	if _, err := s.manager.Get(name); err != nil {
+		http.Error(w, "Stack not found", http.StatusNotFound)
+		return
+	}
+	if id == "" {
+		http.Error(w, "shell id required", http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	info, ok := pShells.renameByID(name, id, req.Name)
+	if !ok {
+		http.Error(w, "shell not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(info)
+}
+
 func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, name, container string, st *stack.Stack) {
 	conn, err := wsUpgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -252,8 +279,12 @@ func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, nam
 	q := r.URL.Query()
 	wantID := strings.TrimSpace(q.Get("id"))
 	forceNew := q.Get("new") == "1"
+	initialName := ""
+	if forceNew {
+		initialName = cleanShellName(q.Get("name"))
+	}
 
-	ps, reattached, err := pShells.acquire(name, container, wantID, forceNew, sid, func() (engine.ExecSession, error) {
+	ps, reattached, err := pShells.acquire(name, container, wantID, forceNew, initialName, sid, func() (engine.ExecSession, error) {
 		return s.backendFor(st).Exec(context.Background(), engine.ExecOptions{Container: container})
 	})
 	if err != nil {
@@ -308,11 +339,13 @@ func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, nam
 			Type       string `json:"type"`
 			ID         string `json:"id"`
 			Num        int    `json:"num"`
+			Name       string `json:"name,omitempty"`
 			Reattached bool   `json:"reattached"`
 		}{
 			Type:       "session",
 			ID:         ps.id,
 			Num:        ps.num,
+			Name:       ps.getName(),
 			Reattached: reattached,
 		})
 		conn.SetWriteDeadline(time.Now().Add(15 * time.Second))

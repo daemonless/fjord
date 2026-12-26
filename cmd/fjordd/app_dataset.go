@@ -301,7 +301,7 @@ func (s *server) appDataset(ctx context.Context, base, slug string, dirs []manif
 		// again, restore points and all.
 		return keptDatasetAt(ctx, own, slug)
 	}
-	parent, ok := dataset.At(ctx, base)
+	parent, ok := dataset.LocationDatasetAt(ctx, base)
 	if !ok {
 		return ""
 	}

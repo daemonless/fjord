@@ -113,13 +113,15 @@ func TestGuestRemoveAutoremovesAndProtectsPackageManager(t *testing.T) {
 		}
 	}
 
-	// Refuses removing pkg itself.
-	badArgs := ExecArgs("pkg-remove", "pkg")
-	badCmd := exec.Command(badArgs[0], badArgs[1:]...)
-	badCmd.Stdin = strings.NewReader(Script)
-	badCmd.Env = []string{"PATH=" + fakeBin}
-	if badOut, err := badCmd.CombinedOutput(); err == nil || !strings.Contains(string(badOut), "refusing to remove") {
-		t.Fatalf("expected refusal removing pkg itself, got err=%v out=%q", err, badOut)
+	// Refuses removing pkg or root CA bundle packages once installed.
+	for _, protected := range []string{"pkg", "ca_root_nss", "ca-certificates"} {
+		badArgs := ExecArgs("pkg-remove", protected)
+		badCmd := exec.Command(badArgs[0], badArgs[1:]...)
+		badCmd.Stdin = strings.NewReader(Script)
+		badCmd.Env = []string{"PATH=" + fakeBin}
+		if badOut, err := badCmd.CombinedOutput(); err == nil || !strings.Contains(string(badOut), "refusing to remove") {
+			t.Fatalf("expected refusal removing %s, got err=%v out=%q", protected, err, badOut)
+		}
 	}
 }
 
@@ -163,5 +165,63 @@ func TestGuestPkgListDebianManualAndVoidHyphenated(t *testing.T) {
 	vpkgs := ParsePackages(string(vout))
 	if len(vpkgs) != 2 || vpkgs[0].Name != "postgresql-16" || vpkgs[0].Version != "16.4_1" || vpkgs[1].Name != "tmux" {
 		t.Fatalf("unexpected void packages: %+v", vpkgs)
+	}
+}
+
+func TestGuestFreeBSDSvcListSkipsPkgTriggersAndNostart(t *testing.T) {
+	root := t.TempDir()
+	for _, sub := range []string{"etc", "usr/sbin", "usr/local/etc/rc.d"} {
+		if err := os.MkdirAll(filepath.Join(root, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc/rc.subr"), []byte("# rc.subr\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc/rc.conf"), []byte("nginx_enable=\"YES\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	serviceBin := filepath.Join(root, "usr/sbin/service")
+	serviceScript := `#!/bin/sh
+svc="$1"; op="$2"
+case "$op" in
+  rcvar) echo "${svc}_enable=\"NO\"" ;;
+  onestatus) [ "$svc" = "nginx" ] && exit 0; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(serviceBin, []byte(serviceScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	rcFiles := map[string]string{
+		"nginx":        "#!/bin/sh\n# PROVIDE: nginx\n",
+		"pkg_triggers": "#!/bin/sh\n# PROVIDE: pkg_triggers\n",
+		"oneshot_prep": "#!/bin/sh\n# PROVIDE: oneshot_prep\n# KEYWORDS: nojail nostart\n",
+		"bar_keep":     "#!/bin/sh\n# PROVIDE: bar_keep\n# KEYWORDS: shutdown nostart_custom\n",
+	}
+	for name, body := range rcFiles {
+		if err := os.WriteFile(filepath.Join(root, "usr/local/etc/rc.d", name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fakeBin := isolatedToolDir(t, "basename")
+	args := ExecArgs("svc-list")
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin = strings.NewReader(Script)
+	cmd.Env = []string{"PATH=" + fakeBin, "FJORD_GUEST_ROOT=" + root}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("svc-list failed: %v", err)
+	}
+	svcs := ParseServices(string(out))
+	if len(svcs) != 2 {
+		t.Fatalf("got %d services (%+v), want 2 (nginx, bar_keep)", len(svcs), svcs)
+	}
+	if svcs[0].Name != "bar_keep" || svcs[0].Running || svcs[0].Enabled {
+		t.Fatalf("unexpected bar_keep entry: %+v", svcs[0])
+	}
+	if svcs[1].Name != "nginx" || !svcs[1].Running || !svcs[1].Enabled {
+		t.Fatalf("unexpected nginx entry: %+v", svcs[1])
 	}
 }

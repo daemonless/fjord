@@ -9,9 +9,11 @@
   // belonged to was not written down anywhere.
   import { createEventDispatcher } from 'svelte';
   import Icon from './Icon.svelte';
+  import { copyText as writeClipboard } from './clipboard';
   import AddMount from './AddMount.svelte';
   import MountOptionsPicker from './MountOptionsPicker.svelte';
   import { withOption } from './mountOptions';
+  import { humanBytes } from './installSize';
   import { addressProblem, address6Problem, usableRange, randomMAC } from './network';
   import { setInterface, serviceType, switchType, isolatedServices, ALONE, type Iface } from './planSeed';
 
@@ -49,6 +51,14 @@
     /** The folder's SELinux type when SELinux will refuse it to the container. */
     selinux?: string;
   };
+  type JailStorage = {
+    driver?: string;
+    path?: string;
+    dataset?: string;
+    writableBytes: number;
+    writableMore?: boolean;
+    totalBytes?: number;
+  };
   type ServiceView = {
     name: string;
     container?: string;
@@ -61,6 +71,7 @@
     /** What each network gave the running container. A pin is networks[].ip;
      *  this is only shown, never saved. */
     live?: Record<string, string>;
+    rootStorage?: JailStorage;
     volumes?: ServiceVolume[];
   };
 
@@ -106,6 +117,8 @@
   export let addSource = '';
   /** The service whose add form is open, '' for none. */
   export let addingTo = '';
+  export let hostOS = '';
+  export let persistentJail = false;
   // Whether a service's version can be changed on its own. A director
   // stack's jails take their tag from the director file, which has no
   // per-service form.
@@ -136,6 +149,20 @@
   // the options as edited so far.
   let editingOpts = '';
   let draftOpts: string[] = [];
+  let rootfsOpen: Record<string, boolean> = {};
+  let rootfsHelpOpen: Record<string, boolean> = {};
+  let copiedKey = '';
+  let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+  const nativeFreeBSDRelRe = /^\d+\.\d+-(?:RELEASE|STABLE|CURRENT|RC\d+|BETA\d+|ALPHA\d+)(?:-p\d+)?$/i;
+
+  async function copyText(key: string, val: string) {
+    if (!(await writeClipboard(val))) return;
+    copiedKey = key;
+    if (copiedTimer) clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => {
+      if (copiedKey === key) copiedKey = '';
+    }, 1600);
+  }
   function editOpts(service: string, v: ServiceVolume) {
     editingOpts = `${service}:${v.dest}`;
     draftOpts = [...(v.options ?? [])];
@@ -307,7 +334,7 @@
 {#if !services.length}
   <p class="text-sm text-fjord-fg-dim">This stack reports no services.</p>
 {:else}
-  <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
+  <div class="@container border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
     {#each services as s (s.name)}
       <div>
         <!-- Toggle and update chip side by side: the chip is its own button,
@@ -320,10 +347,10 @@
             {/if}
             {#if iconOf(s.image)}
               <img src={iconOf(s.image)} alt="" class="w-5 h-5 rounded shrink-0 object-contain" />
-            {:else}
+            {:else if services.length > 1 && services.some((x) => iconOf(x.image))}
               <span class="w-5 h-5 shrink-0"></span>
             {/if}
-            <span class="font-medium text-fjord-fg-body sm:min-w-[12rem] truncate">{s.name}</span>
+            <span class="font-medium text-fjord-fg-body @2xl:min-w-[12rem] truncate">{s.name}</span>
             <span class="text-xs text-fjord-fg-muted font-mono flex-1 truncate">{summary(s, edits[s.name] ?? [])}</span>
             {#if isolated.has(s.name)}
               <span
@@ -399,13 +426,13 @@
         {/if}
 
         {#if open[s.name]}
-          <div class="px-4 sm:px-10 pb-5 space-y-4">
+          <div class="px-4 @3xl:px-10 pb-5 space-y-4">
             {#if s.detail}
               <p class="text-xs text-fjord-warning">{s.detail}</p>
             {/if}
             {#if !planning}
             <div class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1 text-xs">
-              <span class="text-fjord-fg-dim">image</span>
+              <span class="text-fjord-fg-dim">{persistentJail ? 'created from' : s.image && nativeFreeBSDRelRe.test(s.image) ? 'release' : 'image'}</span>
               <span class="font-mono text-fjord-fg-body break-all">
                 {s.image ?? '—'}
                 {#if versionable && s.image}
@@ -415,7 +442,7 @@
                   >
                 {/if}
               </span>
-              <span class="text-fjord-fg-dim">container</span>
+              <span class="text-fjord-fg-dim">{persistentJail && hostOS === 'freebsd' ? 'jail' : 'container'}</span>
               <span class="font-mono text-fjord-fg-body">{s.container ?? '—'}</span>
             </div>
             {/if}
@@ -447,7 +474,7 @@
                 {/if}
               {:else}
               <table class="w-full text-xs">
-                <thead class="hidden lg:table-header-group text-fjord-fg-dim">
+                <thead class="hidden @3xl:table-header-group text-fjord-fg-dim">
                   <tr>
                     {#if !planning}<th class="text-left font-medium pb-1 pr-2 w-24">Interface</th>{/if}
                     <th class="text-left font-medium pb-1 pr-2">Network</th>
@@ -467,18 +494,18 @@
                     {@const problem = duplicate(edits[s.name] ?? [], i)
                       ? `${r.network} is already on this service`
                       : addressProblem(r.ip ?? '', net) || address6Problem(r.ip6 ?? '', net)}
-                    <tr class="block lg:table-row py-2 lg:py-0 space-y-2 lg:space-y-0 border-t border-fjord-border/60 align-top">
+                    <tr class="block @3xl:table-row py-2 @3xl:py-0 space-y-2 @3xl:space-y-0 border-t border-fjord-border/60 align-top">
                       {#if !planning}
                         <!-- fjordd names interfaces per compose attachment. A service on
                              the built-in bridge alone has no attachment, so this row is
                              the page's, and its container's one interface is eth0 --
                              "on create" on a running container read as pending (army). -->
-                        <td class="block lg:table-cell lg:py-1.5 lg:pr-2 font-mono text-fjord-fg-dim">
-                          <div class="lg:hidden font-sans text-[11px] text-fjord-fg-dim mb-0.5">Interface</div>{r.iface ?? (builtin && s.state && (edits[s.name] ?? []).length === 1 ? 'eth0' : 'on create')}
+                        <td class="block @3xl:table-cell @3xl:py-1.5 @3xl:pr-2 font-mono text-fjord-fg-dim">
+                          <div class="@3xl:hidden font-sans text-[11px] text-fjord-fg-dim mb-0.5">Interface</div>{r.iface ?? (builtin && s.state && (edits[s.name] ?? []).length === 1 ? 'eth0' : 'on create')}
                         </td>
                       {/if}
-                      <td class="block lg:table-cell lg:py-1.5 lg:pr-2">
-                        <div class="lg:hidden text-[11px] text-fjord-fg-dim mb-0.5">Network</div>
+                      <td class="block @3xl:table-cell @3xl:py-1.5 @3xl:pr-2">
+                        <div class="@3xl:hidden text-[11px] text-fjord-fg-dim mb-0.5">Network</div>
                         <div class="flex items-center gap-2">
                           <span class="shrink-0 w-14 text-center font-mono text-[10px] px-1 py-0.5 rounded border border-fjord-border text-fjord-fg-muted">{r.own ? 'bridge' : kindOf(networks, r.network)}</span>
                           <!-- "" is bridge (no network named): shown as such, or
@@ -525,8 +552,8 @@
                           </select>
                         </div>
                       </td>
-                      <td class="block lg:table-cell lg:py-1.5 lg:pr-2">
-                        <div class="lg:hidden text-[11px] text-fjord-fg-dim mb-0.5">Address</div>
+                      <td class="block @3xl:table-cell @3xl:py-1.5 @3xl:pr-2">
+                        <div class="@3xl:hidden text-[11px] text-fjord-fg-dim mb-0.5">Address</div>
                         <!-- The built-in bridge's address is the engine's to give:
                              pinning one needs a subnet compose's default has not got. -->
                         <input
@@ -556,8 +583,8 @@
                           />
                         {/if}
                       </td>
-                      <td class="block lg:table-cell lg:py-1.5 lg:pr-2">
-                        <div class="lg:hidden text-[11px] text-fjord-fg-dim mb-0.5">MAC</div>
+                      <td class="block @3xl:table-cell @3xl:py-1.5 @3xl:pr-2">
+                        <div class="@3xl:hidden text-[11px] text-fjord-fg-dim mb-0.5">MAC</div>
                         {#if builtin}
                           <input disabled placeholder="—" class="w-full bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1.5 font-mono disabled:opacity-60" />
                         {:else}
@@ -577,7 +604,7 @@
                           </div>
                         {/if}
                       </td>
-                      <td class="block lg:table-cell lg:py-1.5 text-right whitespace-nowrap">
+                      <td class="block @3xl:table-cell @3xl:py-1.5 text-right whitespace-nowrap">
                         {#if confirmRemove === `${s.name}:${i}`}
                           <button
                             on:click={() => removeRow(s.name, i)}
@@ -599,18 +626,18 @@
                       </td>
                     </tr>
                     {#if confirmRemove === `${s.name}:${i}` && cutsOff(s.name, i)}
-                      <tr class="block lg:table-row">
-                        {#if !planning}<td class="hidden lg:table-cell"></td>{/if}
-                        <td colspan="4" class="block lg:table-cell pb-1.5 text-fjord-warning">
+                      <tr class="block @3xl:table-row">
+                        {#if !planning}<td class="hidden @3xl:table-cell"></td>{/if}
+                        <td colspan="4" class="block @3xl:table-cell pb-1.5 text-fjord-warning">
                           {s.name} reaches the rest of this stack over {r.network || 'this interface'}. Remove it
                           and nothing else in the stack can talk to {s.name} — it will keep running and stop answering.
                         </td>
                       </tr>
                     {/if}
                     {#if problem || net}
-                      <tr class="block lg:table-row">
-                        {#if !planning}<td class="hidden lg:table-cell"></td>{/if}
-                        <td colspan="4" class="block lg:table-cell pb-1.5">
+                      <tr class="block @3xl:table-row">
+                        {#if !planning}<td class="hidden @3xl:table-cell"></td>{/if}
+                        <td colspan="4" class="block @3xl:table-cell pb-1.5">
                           {#if problem}
                             <span class="text-fjord-danger">{problem}</span>
                           {:else if net?.wireWarning}
@@ -656,9 +683,105 @@
           {#if !planning}
           <div>
             <div class="text-xs font-semibold text-fjord-fg-secondary mb-1">Storage</div>
-            {#if (s.volumes ?? []).length}
+            {#if s.rootStorage || (s.volumes ?? []).length}
               <table class="w-full text-xs">
                 <tbody>
+                  {#if s.rootStorage}
+                    {@const rootPath = s.rootStorage.path || s.rootStorage.dataset || '/'}
+                    {@const hasDatasetDetail = !!s.rootStorage.dataset}
+                    {@const isLayered = !(s.rootStorage.totalBytes && s.rootStorage.totalBytes === s.rootStorage.writableBytes)}
+                    <tr class="border-t border-fjord-border/60" data-rootfs-row>
+                      <td class="py-1.5 pr-3 font-mono text-fjord-fg-body break-all">
+                        <span class="inline-flex items-center gap-1.5 flex-wrap">
+                          <span>{rootPath}</span>
+                          {#if s.rootStorage.path || s.rootStorage.dataset}
+                            <button
+                              type="button"
+                              on:click={() => copyText(`path:${s.name}`, rootPath)}
+                              title={copiedKey === `path:${s.name}` ? 'Copied' : 'Copy host path'}
+                              aria-label="Copy host path"
+                              class="inline-flex items-center transition-colors {copiedKey === `path:${s.name}` ? 'text-fjord-success' : 'text-fjord-fg-dim hover:text-fjord-fg'}"
+                            ><Icon name={copiedKey === `path:${s.name}` ? 'check' : 'copy'} size={12} /></button>
+                          {/if}
+                        </span>
+                      </td>
+                      <td class="py-1.5 pr-2 text-fjord-fg-dim">→</td>
+                      <td class="py-1.5 pr-3 font-mono text-fjord-fg-body">/</td>
+                      <td class="py-1.5 text-right whitespace-nowrap">
+                        {#if s.rootStorage.totalBytes && s.rootStorage.totalBytes > s.rootStorage.writableBytes}
+                          <span class="text-fjord-fg-muted tabular-nums mr-1"
+                          >{s.rootStorage.writableMore ? 'more than ' : ''}{humanBytes(s.rootStorage.writableBytes)} persistent · {humanBytes(s.rootStorage.totalBytes)} total</span>
+                        {:else if s.rootStorage.totalBytes && s.rootStorage.totalBytes === s.rootStorage.writableBytes}
+                          <span class="text-fjord-fg-muted tabular-nums mr-1.5"
+                          >{s.rootStorage.writableMore ? 'more than ' : ''}{humanBytes(s.rootStorage.totalBytes)} used</span>
+                        {:else}
+                          <span class="text-fjord-fg-muted tabular-nums mr-1"
+                          >{s.rootStorage.writableMore ? 'more than ' : ''}{humanBytes(s.rootStorage.writableBytes)} persistent</span>
+                        {/if}
+                        {#if isLayered}
+                          <span class="relative inline-flex items-center align-middle mr-1.5 group">
+                            <button
+                              type="button"
+                              aria-label="About persistent disk usage"
+                              aria-expanded={!!rootfsHelpOpen[s.name]}
+                              on:click={() => (rootfsHelpOpen = { ...rootfsHelpOpen, [s.name]: !rootfsHelpOpen[s.name] })}
+                              on:keydown={(e) => {
+                                if (e.key === 'Escape' && rootfsHelpOpen[s.name]) {
+                                  e.stopPropagation();
+                                  rootfsHelpOpen = { ...rootfsHelpOpen, [s.name]: false };
+                                }
+                              }}
+                              class="inline-flex items-center justify-center w-4 h-4 rounded-full text-fjord-fg-dim hover:text-fjord-fg focus:outline-none focus:text-fjord-fg transition-colors"
+                            ><Icon name="help" size={13} /></button>
+                            <span
+                              role="tooltip"
+                              class="group-hover:block absolute right-0 bottom-full mb-1.5 z-30 w-64 px-3 py-2 rounded-lg bg-fjord-card border border-fjord-border shadow-xl text-left whitespace-normal text-xs leading-relaxed text-fjord-fg-muted pointer-events-none {rootfsHelpOpen[s.name] ? 'block' : 'hidden'}"
+                            >
+                              {#if s.rootStorage.totalBytes && s.rootStorage.totalBytes > s.rootStorage.writableBytes}
+                                Persistent is the packages and files added here. Total includes the shared base image.
+                              {:else}
+                                Persistent is the packages and files added here on top of the base image.
+                              {/if}
+                            </span>
+                          </span>
+                        {/if}
+                        {#if s.rootStorage.driver}
+                          {#if hasDatasetDetail}
+                            <button
+                              type="button"
+                              data-rootfs-path-toggle
+                              aria-expanded={!!rootfsOpen[s.name]}
+                              on:click={() => (rootfsOpen = { ...rootfsOpen, [s.name]: !rootfsOpen[s.name] })}
+                              title="ZFS dataset: {s.rootStorage.dataset}"
+                              class="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-fjord-inset border border-fjord-border/70 text-fjord-fg-dim hover:text-fjord-fg font-mono transition-colors"
+                            >{s.rootStorage.driver} <Icon name="chevron-right" size={10} class="transition-transform {rootfsOpen[s.name] ? 'rotate-90' : ''}" /></button>
+                          {:else}
+                            <span class="text-[10px] px-1 rounded bg-fjord-inset text-fjord-fg-dim font-mono">{s.rootStorage.driver}</span>
+                          {/if}
+                        {/if}
+                      </td>
+                    </tr>
+                    {#if hasDatasetDetail && rootfsOpen[s.name]}
+                      <tr>
+                        <td colspan="4" class="pb-2">
+                          <div data-rootfs-details class="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1.5 px-2.5 py-2 rounded-lg bg-fjord-inset/50 border border-fjord-border text-xs">
+                            <span class="text-fjord-fg-dim">ZFS dataset</span>
+                            <span class="font-mono text-fjord-fg-body break-all">{s.rootStorage.dataset}</span>
+                            <button
+                              type="button"
+                              on:click={() => copyText(`ds:${s.name}`, s.rootStorage?.dataset ?? '')}
+                              title="Copy ZFS dataset"
+                              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-fjord-card border border-fjord-border text-[11px] text-fjord-fg-muted hover:text-fjord-fg"
+                            ><Icon name={copiedKey === `ds:${s.name}` ? 'check' : 'copy'} size={11} />{copiedKey === `ds:${s.name}` ? 'Copied' : 'Copy'}</button>
+                            {#if s.rootStorage.totalBytes && s.rootStorage.totalBytes > s.rootStorage.writableBytes}
+                              <span class="text-fjord-fg-dim">Disk usage</span>
+                              <span class="text-fjord-fg-muted col-span-2">{humanBytes(s.rootStorage.writableBytes)} persistent (added here) · {humanBytes(s.rootStorage.totalBytes)} total with shared base</span>
+                            {/if}
+                          </div>
+                        </td>
+                      </tr>
+                    {/if}
+                  {/if}
                   {#each s.volumes ?? [] as v}
                     <tr class="border-t border-fjord-border/60">
                       <td class="py-1 pr-3 font-mono text-fjord-fg-body break-all">{mountLabel(v)}</td>

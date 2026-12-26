@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from 'svelte';
   import StackDetail from './StackDetail.svelte';
+  import CreateJail from './CreateJail.svelte';
+  import { invalidateJailBases, preloadJailBases } from './jailBases';
   import Sidebar from './Sidebar.svelte';
   import AppStore from './AppStore.svelte';
   import Volumes from './Volumes.svelte';
@@ -66,12 +68,12 @@
   let following: Record<string, boolean> = {};
   let execMessage: Record<string, string> = {};
   let selectedStack: Stack | null = null;
-  let activeTab: 'compose' | 'makejail' | 'env' | 'net' | 'history' | 'settings' = 'compose';
+  let activeTab: 'compose' | 'makejail' | 'env' | 'net' | 'daemons' | 'packages' | 'history' | 'settings' = 'compose';
   let originalCompose = '';
   let originalEnv = '';
   let originalDirector = '';
   let originalMakejail = '';
-  let currentView: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt' = 'stacks';
+  let currentView: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt' | 'jail' = 'stacks';
   // Settings and System sub-tabs, mirrored into the URL like the views.
   let settingsTab: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account' = 'storage';
   let systemTab: 'checks' | 'cleanup' | 'history' = 'checks';
@@ -82,6 +84,8 @@
     const [, initSection, initName] = location.hash.replace(/^#/, '').split('/');
     if (initSection === 'store' || initSection === 'volumes' || initSection === 'networks' || initSection === 'adopt') {
       currentView = initSection;
+    } else if (initSection === 'jails') {
+      currentView = 'jail';
     } else if (initSection === 'system') {
       currentView = 'system';
       systemTab = initName === 'cleanup' || initName === 'history' ? initName : 'checks';
@@ -104,7 +108,16 @@
   // compose; an appjail draft is a native director spec + Makejail (no
   // compose) that runs via appjail-director from the start.
   let hostOS = '';
-  let engines: { name: string; available: boolean; enabled: boolean }[] = [];
+  let engines: {
+    name: string;
+    available: boolean;
+    enabled: boolean;
+    canInstall?: boolean;
+    persistentJails?: boolean;
+    nativeReleases?: boolean;
+    directorBundles?: boolean;
+    linuxCompat?: boolean;
+  }[] = [];
   let defaultEngine = 'podman';
   let conditions: Condition[] = [];
   async function loadConditions() {
@@ -133,7 +146,14 @@
     currentView = 'store';
     await selectStack(null);
     location.hash = '#/store';
+    invalidateJailBases();
+    await loadEngines();
+    loadNetworks();
+    loadStacks();
+    loadConditions();
+    loadAppIcons();
     loadVolumes();
+    preloadJailBases('', true);
   }
   let daemonVersion = ''; // shown under the sidebar
   let drawerOpen = true; // bottom panel — open by default
@@ -236,7 +256,9 @@
     // The tab is part of a stack's address (Services has none), so a refresh
     // or a link lands on it rather than back on Services.
     const h = selectedStack
-      ? '#/stacks/' + encodeURIComponent(selectedStack.name) + (activeTab === 'net' || isDraft ? '' : '/' + activeTab)
+      ? '#/stacks/' + encodeURIComponent(selectedStack.name) + (activeTab === 'net' || isDraft ? '' : '/' + (activeTab === 'daemons' ? 'services' : activeTab))
+      : currentView === 'jail'
+        ? '#/jails/new'
       : currentView === 'store'
         ? '#/store'
         : currentView === 'volumes'
@@ -269,6 +291,7 @@
   let checkingUpdate = false;
 
   async function checkForUpdate(name: string) {
+    if (!name || (isDraft && selectedStack?.name === name)) return;
     checkingUpdate = true;
     updateInfo = null;
     try {
@@ -466,17 +489,23 @@
       // another app in the sidebar), keep the active tab if the target stack
       // supports it so browsing History or Settings across apps stays put.
       const shown = snap ?? stack;
-      const wantTab = initialTab !== undefined ? initialTab : (selectedStack?.dir && shown.dir ? activeTab : undefined);
+      const rawTab = initialTab === ('services' as any) && shown.state?.persistent_jail ? 'daemons' : initialTab;
+      const wantTab = rawTab !== undefined ? rawTab : (selectedStack?.dir && shown.dir ? activeTab : undefined);
       activeTab =
-        wantTab === 'compose' || wantTab === 'env' || (wantTab === 'makejail' && shown.director) || ((wantTab === 'settings' || wantTab === 'history') && shown.dir)
+        ((wantTab === 'packages' || wantTab === 'daemons') && shown.state?.persistent_jail) ||
+        (!shown.state?.persistent_jail && (wantTab === 'compose' || wantTab === 'env' || (wantTab === 'makejail' && shown.director))) ||
+        ((wantTab === 'settings' || wantTab === 'history') && shown.dir)
           ? wantTab
           : shown.dir
             ? 'net'
             : 'compose';
     } else if (initialTab !== undefined) {
+      const normTab = initialTab === ('services' as any) && selectedStack?.state?.persistent_jail ? 'daemons' : initialTab;
       activeTab =
-        initialTab === 'compose' || initialTab === 'env' || (initialTab === 'makejail' && selectedStack?.director) || ((initialTab === 'settings' || initialTab === 'history') && selectedStack?.dir)
-          ? initialTab
+        ((normTab === 'packages' || normTab === 'daemons') && selectedStack?.state?.persistent_jail) ||
+        (!selectedStack?.state?.persistent_jail && (normTab === 'compose' || normTab === 'env' || (normTab === 'makejail' && selectedStack?.director))) ||
+        ((normTab === 'settings' || normTab === 'history') && selectedStack?.dir)
+          ? normTab
           : 'net';
     }
     if (snap) {
@@ -693,6 +722,9 @@
     } else if (section === 'adopt') {
       currentView = 'adopt';
       await selectStack(null);
+    } else if (section === 'jails') {
+      currentView = 'jail';
+      await selectStack(null);
     } else if (section === 'system') {
       currentView = 'system';
       systemTab = name === 'cleanup' || name === 'history' ? name : 'checks';
@@ -734,6 +766,13 @@
   }
 
   onMount(async () => {
+    // On #/jails/new deep links, claim the first HTTP/1.1 connection slot for
+    // /api/jails/bases (2 ms from cached catalog.json) BEFORE heavy podman
+    // status/network/volume queries and the persistent /api/events stream
+    // saturate the browser's 6-connection per-origin limit.
+    if (currentView === 'jail') {
+      preloadJailBases();
+    }
     fetch('/api/about')
       .then((r) => (r.ok ? r.json() : null))
       .then((a) => {
@@ -741,17 +780,13 @@
         hostOS = a?.os ?? '';
         if (a?.timezone) setEffectiveTimezone(a.timezone);
         setDirectHost(a?.directHost ?? '');
+        if (a?.hostname) document.title = `fjord - ${a.hostname}`;
       })
       .catch(() => {});
     loadAppIcons();
     const setupPromise = fetch('/api/setup/state')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d && !d.done) setupOpen = true; })
-      .catch(() => {});
-    // Tab title names the host so several fjords stay tellable apart.
-    fetch('/api/about')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d?.hostname) document.title = `fjord - ${d.hostname}`; })
       .catch(() => {});
     const isStackDeepLink = typeof location !== 'undefined' && /^#\/stacks\/.+/.test(location.hash);
     const stacksPromise = loadStacks();
@@ -762,17 +797,18 @@
     theme = currentTheme();
     unwatchTheme = watchSystem((t) => (theme = t));
     loadFleetUpdates();
-    if (!document.hidden) subscribeEvents(); // opened in a background tab: on first view
     if (isStackDeepLink) await stacksPromise;
     await setupPromise;
     await restoreFromHash();
-    if (!setupOpen && !selectedStack) loadVolumes();
+    if (!setupOpen && !selectedStack && currentView === 'volumes') loadVolumes();
+    if (currentView !== 'jail') {
+      stacksPromise.finally(() => preloadJailBases());
+    }
     routeReady = true;
+    if (!document.hidden && !eventSource) subscribeEvents();
     window.addEventListener('hashchange', restoreFromHash);
     window.addEventListener(SIGNED_IN, signedInAgain);
     document.addEventListener('visibilitychange', eventsFollowVisibility);
-    // Shown while restoreFromHash was in flight: the listener missed it.
-    if (!document.hidden && !eventSource) subscribeEvents();
   });
 
   // fjordd polls every stack while any browser holds the event stream open,
@@ -846,11 +882,14 @@
   // last saved version. Also clears the network/volume pickers and re-reads the
   function revert() {
     if (!selectedStack) return;
+    const name = selectedStack.name;
+    const savedOnDisk = !!selectedStack.dir;
     selectedStack = { ...selectedStack, compose: originalCompose, env: originalEnv, ...(isDirector ? { director: originalDirector, makejail: originalMakejail } : {}) };
     seedSvcNets(selectedStack);
     volChoice = '';
     volPath = '';
     volRO = false;
+    if (savedOnDisk) reloadStack(name);
     toast('Reverted to the last saved version', { kind: 'success' });
   }
 
@@ -863,14 +902,15 @@
     saveConflict = '';
     if (selectedStack?.name === name) await selectStack({ name } as Stack);
   }
-  async function save() {
-    if (!selectedStack) return;
+  async function save(): Promise<boolean> {
+    if (!selectedStack) return false;
     if (selectedStack.listOnly) {
       toast("This stack's files have not loaded yet, so there is nothing safe to save. If this stays, open it again.", { kind: 'error' });
-      return;
+      return false;
     }
     const savedName = selectedStack.name;
     saving = true;
+    let ok = false;
     try {
       const body: Record<string, unknown> = {
         compose: selectedStack.compose,
@@ -950,6 +990,7 @@
         applyDismissed[savedName] = false;
         await refreshState(savedName);
         await loadStacks();
+        ok = true;
       } else if (res.status === 409) {
         saveConflict = savedName;
       } else {
@@ -959,6 +1000,15 @@
       toast(`Save failed: ${err?.message || err}`, { kind: 'error' });
     } finally {
       saving = false;
+    }
+    return ok;
+  }
+
+  async function saveAndApply() {
+    if (!selectedStack) return;
+    const target = selectedStack.name;
+    if (await save()) {
+      await up(target);
     }
   }
 
@@ -1181,7 +1231,9 @@
     // check, before the status loop's next event, and with the status from
     // before the action the stack read "stopped" -- a problem -- until then.
     // Unless it is busy again already: then the status is the next action's.
-    const fresh = d.busy ? { state: d.state } : { state: d.state, status: d.status, linkHost: d.linkHost };
+    const fresh = d.busy
+      ? { state: d.state }
+      : { state: d.state, status: d.status, linkHost: d.linkHost, services: d.services };
     stacks = stacks.map((s) => (s.name === name ? { ...s, ...fresh } : s));
     if (selectedStack?.name === name) selectedStack = { ...selectedStack, ...fresh };
     return d;
@@ -1484,6 +1536,7 @@
     {stacksFailed}
     {selectedStack}
     {currentView}
+    {hostOS}
     {fleet}
     {updatingAll}
     {daemonVersion}
@@ -1576,6 +1629,7 @@
         bind:applyDismissed
         {failureDismissed}
         onSave={save}
+        onSaveAndApply={saveAndApply}
         onRevert={revert}
         onReloadStack={reloadStack}
         onSelectStack={selectStack}
@@ -1633,6 +1687,26 @@
           }}
         />{/key}
       </div>
+    {:else if currentView === 'jail'}
+      {#key viewEpoch}<CreateJail
+        {hostOS}
+        {engines}
+        {defaultEngine}
+        hostNetworks={networks}
+        on:engines-changed={loadEngines}
+        on:close={() => (currentView = 'stacks')}
+        on:created={async (e) => {
+          await loadStacks();
+          const st = stacks.find((x) => x.name === e.detail);
+          if (st) {
+            drawerOpen = true;
+            drawerTab = 'shell';
+            await selectStack(st, 'net');
+          } else {
+            currentView = 'stacks';
+          }
+        }}
+      />{/key}
     {:else if currentView === 'system'}
       <div class="p-6 h-full overflow-hidden">
         {#key viewEpoch}<System tab={systemTab} on:tab={(e) => (systemTab = e.detail)} />{/key}
@@ -1642,6 +1716,7 @@
         {#key viewEpoch}<Settings
           tab={settingsTab}
           on:tab={(e) => (settingsTab = e.detail)}
+          on:engines-changed={loadEngines}
           on:select-stack={(e) => {
             const f = stacks.find((s) => s.name === e.detail) ?? { name: e.detail, dir: '', compose: '', env: '' };
             selectStack(f);
@@ -1653,6 +1728,7 @@
       <div class="p-6 h-full overflow-hidden">
         <Dashboard
           {stacks}
+          {hostOS}
           loaded={stacksLoaded}
           failed={stacksFailed}
           on:retry={loadStacks}
@@ -1669,9 +1745,21 @@
             selectStack(null);
             currentView = 'adopt';
           }}
+          on:jail={() => {
+            selectStack(null);
+            currentView = 'jail';
+          }}
           on:select={(e) => {
             const f = stacks.find((s) => s.name === e.detail) ?? { name: e.detail, dir: '', compose: '', env: '' };
             selectStack(f);
+          }}
+          on:open-shell={async (e) => {
+            const f = stacks.find((s) => s.name === e.detail);
+            if (f) {
+              await selectStack(f);
+              await tick();
+              stackDetail?.openJailShell();
+            }
           }}
           on:action={(e) => {
             const { name, action } = e.detail;

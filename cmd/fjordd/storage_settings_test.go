@@ -263,3 +263,83 @@ func TestStorageLocationTailoredZFSHints(t *testing.T) {
 		t.Fatalf("unexpected creatable location hint: %+v", appsLoc)
 	}
 }
+
+func TestStorageSettingsMultiPoolPreviewAndCreate(t *testing.T) {
+	t.Setenv("FJORD_STORAGE_BASE", "")
+	root := t.TempDir()
+	s := &server{
+		fjordRoot: root,
+		manager:   stack.NewManager(filepath.Join(root, "stacks")),
+	}
+	stubZFSStorageHooks(t, false,
+		func(dir string) dataset.LocationPlan {
+			return dataset.LocationPlan{Path: dir, Dataset: "zroot/containers", Pool: "zroot", Creatable: true}
+		},
+		func(dir string) (string, error) {
+			return "zroot/containers", nil
+		},
+	)
+	oldPools := listStoragePoolsFn
+	oldPlanPool := planLocationInPoolFn
+	oldCreatePool := createLocationInPoolFn
+	listStoragePoolsFn = func(context.Context) []dataset.PoolInfo {
+		return []dataset.PoolInfo{
+			{Name: "zroot", AvailableBytes: 15_000_000_000},
+			{Name: "tank", Mountpoint: "/mnt/tank", AvailableBytes: 8_000_000_000_000},
+		}
+	}
+	planLocationInPoolFn = func(_ context.Context, dir, pool string) dataset.LocationPlan {
+		return dataset.LocationPlan{Path: dir, Dataset: pool + "/" + strings.TrimPrefix(dir, "/"), Pool: pool, Creatable: true}
+	}
+	var createdPool string
+	createLocationInPoolFn = func(_ context.Context, dir, pool string) (string, error) {
+		createdPool = pool
+		return pool + "/" + strings.TrimPrefix(dir, "/"), nil
+	}
+	t.Cleanup(func() {
+		listStoragePoolsFn = oldPools
+		planLocationInPoolFn = oldPlanPool
+		createLocationInPoolFn = oldCreatePool
+	})
+
+	// 1. GET /api/settings/storage lists both pools with free space.
+	getRec := httptest.NewRecorder()
+	s.handleStorageSettings(getRec, httptest.NewRequest(http.MethodGet, "/api/settings/storage", nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET storage = %d: %s", getRec.Code, getRec.Body.String())
+	}
+	var stResp struct {
+		Pools []dataset.PoolInfo `json:"pools"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &stResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(stResp.Pools) != 2 || stResp.Pools[1].Name != "tank" {
+		t.Fatalf("expected 2 pools [zroot, tank], got %+v", stResp.Pools)
+	}
+
+	// 2. Preview with ?preview=/containers&pool=tank previews tank/containers.
+	prevRec := httptest.NewRecorder()
+	s.handleStorageDatasets(prevRec, httptest.NewRequest(http.MethodGet, "/api/settings/storage/datasets?preview=/containers&pool=tank", nil))
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("GET preview = %d: %s", prevRec.Code, prevRec.Body.String())
+	}
+	var dsResp storageDatasetsResponse
+	if err := json.Unmarshal(prevRec.Body.Bytes(), &dsResp); err != nil {
+		t.Fatal(err)
+	}
+	if dsResp.Preview == nil || dsResp.Preview.TargetDataset != "tank/containers" || dsResp.Preview.Pool != "tank" {
+		t.Fatalf("unexpected preview: %+v", dsResp.Preview)
+	}
+
+	// 3. POST /api/settings/storage creates tank/containers when pool="tank".
+	postRec := httptest.NewRecorder()
+	s.handleStorageSettings(postRec, httptest.NewRequest(http.MethodPost, "/api/settings/storage",
+		strings.NewReader(`{"locations":["/containers"],"createDataset":true,"pool":"tank"}`)))
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("POST storage = %d: %s", postRec.Code, postRec.Body.String())
+	}
+	if createdPool != "tank" {
+		t.Fatalf("createdPool = %q, want tank", createdPool)
+	}
+}

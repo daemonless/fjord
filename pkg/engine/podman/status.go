@@ -456,6 +456,9 @@ func containerAddresses(c libpodContainer) map[string]string {
 		}
 		hostnet.MatchAddresses(hostnet.JailAddresses(ctx, c.ID), c.Networks, out, hostnet.DefinedSubnet)
 	}
+	if out[defaultBridge] != "" && out[compose.Bridge] == "" {
+		out[compose.Bridge] = out[defaultBridge]
+	}
 	return out
 }
 

@@ -249,10 +249,7 @@ func (s *server) refreshConditions(ctx context.Context) []Condition {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	appData := ""
-	if locs := s.appDataLocations(); len(locs) > 0 {
-		appData = locs[0]
-	}
+	appData := s.configuredDoctorAppData()
 	report := doctor.Run(cctx, doctor.Config{Engines: engines, FjordRoot: s.fjordRoot, AppData: appData})
 	return s.applyConditionsReport(engines, report)
 }

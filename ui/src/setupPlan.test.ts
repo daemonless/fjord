@@ -53,6 +53,23 @@ describe('setup plan', () => {
     expect(p.ready).toBe(true);
   });
 
+  it('keeps installable group=extras checks (like linuxulator) out of auto unless opted in', () => {
+    const withLinux = [
+      ...fresh,
+      c('linuxulator', { group: 'extras', optional: true, status: 'warn', installable: true }),
+    ];
+    const defaultPlan = plan(withLinux, 'podman', ENGINES);
+    expect(defaultPlan.auto.map((x) => x.id)).not.toContain('linuxulator');
+    expect(defaultPlan.extras.map((x) => x.id)).toContain('linuxulator');
+
+    const optedInPodman = plan(withLinux, 'podman', ENGINES, ['linuxulator']);
+    expect(optedInPodman.auto.map((x) => x.id)).toContain('linuxulator');
+    expect(optedInPodman.extras.map((x) => x.id)).not.toContain('linuxulator');
+
+    const optedInAppjail = plan(withLinux, 'appjail', ENGINES, ['linuxulator']);
+    expect(optedInAppjail.auto.map((x) => x.id)).toContain('linuxulator');
+  });
+
   it('the appjail engine check belongs to the appjail plan', () => {
     const p = plan(fresh, 'appjail', ENGINES);
     expect(p.auto.map((x) => x.id)).toEqual(['appjail']);

@@ -106,6 +106,39 @@ func nameServiceIfaces(atts []composepkg.Attachment) []composepkg.Attachment {
 	return out
 }
 
+// applyJailInterfaces replaces generic eth0/eth1 placeholders with the runtime's
+// actual guest interface names when the stack's persistent-jail backend names
+// interfaces itself.
+func applyJailInterfaces(be engine.Backend, st *stack.Stack, isLinux bool, atts []composepkg.Attachment, views []serviceView) {
+	if st == nil || strings.TrimSpace(st.Director) != "" || st.State == nil || !st.State.PersistentJail {
+		return
+	}
+	namer, ok := be.(engine.JailInterfaceNamer)
+	if !ok {
+		return
+	}
+	rewrite := func(list []composepkg.Attachment, linuxCompat bool) {
+		if len(list) == 0 {
+			return
+		}
+		nets := make([]string, len(list))
+		for i, a := range list {
+			nets[i] = a.Network
+		}
+		names := namer.JailInterfaceNames(st.Name, linuxCompat, nets)
+		for i := range list {
+			if i < len(names) && names[i] != "" {
+				list[i].Iface = names[i]
+			}
+		}
+	}
+	rewrite(atts, isLinux)
+	for i := range views {
+		svcLinux := isLinux || strings.HasPrefix(strings.ToLower(strings.TrimSpace(views[i].Platform)), "linux")
+		rewrite(views[i].Networks, svcLinux)
+	}
+}
+
 func composeServiceViews(st *stack.Stack) []serviceView {
 	env := st.EnvMap()
 	byService := composepkg.ServiceAttachments(st.Compose)

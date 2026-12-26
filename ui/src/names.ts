@@ -156,7 +156,7 @@ export function hasWebPort(stack: AppUrlStack | null): boolean {
 }
 
 export function nameTargets(stack: NamedStack | null): NameTarget[] {
-  if (!stack || noWebUI(stack)) return [];
+  if (!stack || noWebUI(stack) || stack.state?.persistent_jail || stack.state?.origin?.type === 'jail') return [];
   const env: Record<string, string> = {};
   for (const line of (stack.env || '').split('\n')) {
     const eq = line.indexOf('=');

@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/engine/podman"
 )
 
 // descriptor returns the registered descriptor for an engine name, or false.
@@ -304,10 +306,50 @@ func (s *server) handleEngineInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error()+"\n"+out.String(), http.StatusInternalServerError)
 		return
 	}
+	podman.ForgetNetworkBackend()
+	cfg := doctor.Config{Engines: []string{req.Name}, FjordRoot: s.fjordRoot}
+	report := doctor.Run(ctx, cfg)
+	for _, stepID := range engineInstallSetupSteps(report.Checks, req.Name) {
+		if err := doctor.Install(ctx, cfg, stepID, &out); err != nil {
+			log.Printf("engine install %s: setup check %q failed: %v", req.Name, stepID, err)
+		} else {
+			log.Printf("engine install %s: configured %q", req.Name, stepID)
+		}
+	}
+	podman.ForgetNetworkBackend()
 	restart := !s.registerNewEngines()
 	if _, ok := s.backend(req.Name); ok {
 		restart = false
 	}
+	s.triggerConditions()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"status": "installed", "restartRequired": restart})
+}
+
+// engineInstallSetupSteps returns the installable non-extras doctor checks for
+// an engine installed after first-run Setup, ordered with service starts last
+// so configuration, plugins, and firewall anchors land before the daemon starts.
+func engineInstallSetupSteps(results []doctor.Result, engineName string) []string {
+	var early, services []string
+	for _, c := range results {
+		if c.Status == doctor.OK || !c.Installable || c.Group == "extras" {
+			continue
+		}
+		if c.Engine != engineName && c.ID != engineName {
+			continue
+		}
+		isService := false
+		for _, cmd := range c.Commands {
+			if strings.HasPrefix(strings.TrimSpace(cmd), "service ") {
+				isService = true
+				break
+			}
+		}
+		if isService {
+			services = append(services, c.ID)
+		} else {
+			early = append(early, c.ID)
+		}
+	}
+	return append(early, services...)
 }

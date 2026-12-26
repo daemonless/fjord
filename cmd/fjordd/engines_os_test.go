@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
 )
 
@@ -22,5 +24,22 @@ func TestEnginesForOS(t *testing.T) {
 	}
 	if got := names(enginesFor(all, "freebsd")); len(got) != 2 {
 		t.Errorf("freebsd: %v", got)
+	}
+}
+
+func TestEngineInstallSetupStepsIncludesPluginsAndOrdersServicesLast(t *testing.T) {
+	checks := []doctor.Result{
+		{ID: "podman", Engine: "podman", Status: doctor.OK, Installable: true},
+		{ID: "socket", Engine: "podman", Status: doctor.Fail, Installable: true, Commands: []string{"sysrc podman_service_enable=YES", "service podman_service onerestart"}},
+		{ID: "fdescfs", Engine: "podman", Status: doctor.Fail, Installable: true, Commands: []string{"mount -t fdescfs fdesc /dev/fd"}},
+		{ID: "epair", Engine: "podman", Group: "networking", Optional: true, Status: doctor.Warn, Installable: true, Commands: []string{"fetch -o /usr/local/libexec/cni/epair https://example.invalid/epair"}},
+		{ID: "pf", Engine: "podman", Group: "firewall", Status: doctor.Warn, Installable: true, Commands: []string{"pfctl -f /etc/pf.conf"}},
+		{ID: "linuxulator", Group: "extras", Optional: true, Status: doctor.Warn, Installable: true, Commands: []string{"sysrc linux_enable=YES"}},
+		{ID: "appjail-pf", Engine: "appjail", Status: doctor.Warn, Installable: true},
+	}
+	got := engineInstallSetupSteps(checks, "podman")
+	want := []string{"fdescfs", "epair", "pf", "socket"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("engineInstallSetupSteps = %v, want %v", got, want)
 	}
 }

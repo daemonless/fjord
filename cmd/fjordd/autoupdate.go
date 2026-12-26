@@ -836,6 +836,7 @@ func (s *server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 			_, next = windowAt(opened.Add(24*time.Hour), start, end)
 		}
 		stacksOn, stacksTotal := s.autoUpdateCounts()
+		jailsOn, jailsTotal := s.autoUpdateJailCounts()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"start":         start,
@@ -844,6 +845,8 @@ func (s *server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 			"checkStopped":  saved.CheckStoppedUpdates,
 			"stacksOn":      stacksOn,
 			"stacksTotal":   stacksTotal,
+			"jailsOn":       jailsOn,
+			"jailsTotal":    jailsTotal,
 			"running":       running,
 			"next":          rfc3339OrEmpty(next),
 			"last":          last,
@@ -973,11 +976,29 @@ func (s *server) autoUpdateCounts() (on, total int) {
 	}
 	for _, st := range stacks {
 		state, _ := s.manager.LoadState(st.Name)
-		if state != nil && state.DesiredState == "deleting" {
+		if state != nil && (state.DesiredState == "deleting" || state.PersistentJail) {
 			continue
 		}
 		total++
 		if state != nil && policyIsOn(state.UpdatePolicy) {
+			on++
+		}
+	}
+	return on, total
+}
+
+func (s *server) autoUpdateJailCounts() (on, total int) {
+	stacks, err := s.manager.List()
+	if err != nil {
+		return 0, 0
+	}
+	for _, st := range stacks {
+		state, _ := s.manager.LoadState(st.Name)
+		if state == nil || !state.PersistentJail || state.DesiredState == "deleting" {
+			continue
+		}
+		total++
+		if policyIsOn(state.UpdatePolicy) {
 			on++
 		}
 	}
@@ -1014,8 +1035,8 @@ func (s *server) autoUpdateAll(w http.ResponseWriter, r *http.Request) {
 		if state != nil && state.DesiredState == "deleting" {
 			continue
 		}
-		// Persistent jails keep unattended package upgrades opt-in per jail.
-		if *req.On && state != nil && state.PersistentJail {
+		// Persistent jails manage unattended package upgrades individually per jail.
+		if state != nil && state.PersistentJail {
 			continue
 		}
 		cur := ""
@@ -1043,11 +1064,14 @@ func (s *server) autoUpdateAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	on, total := s.autoUpdateCounts()
-	log.Printf("auto-update: set all %v (%d updated, %d/%d on)", *req.On, updated, on, total)
+	jailsOn, jailsTotal := s.autoUpdateJailCounts()
+	log.Printf("auto-update: set all %v (%d updated, %d/%d apps on, %d/%d jails on)", *req.On, updated, on, total, jailsOn, jailsTotal)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"updated":     updated,
 		"stacksOn":    on,
 		"stacksTotal": total,
+		"jailsOn":     jailsOn,
+		"jailsTotal":  jailsTotal,
 	})
 }

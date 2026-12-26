@@ -20,7 +20,9 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import FixSnippet from './FixSnippet.svelte';
   import LinuxulatorBadge from './LinuxulatorBadge.svelte';
+  import { invalidateJailBases } from './jailBases';
   import { browserZone } from './setupPlan';
+  import { copyText } from './clipboard';
   import { toast } from './toast';
   import { names, linkProvider, unlinkProvider, renameSelf } from './names';
   import NamesPrompt from './NamesPrompt.svelte';
@@ -506,17 +508,24 @@
     failed?: Record<string, string>;
     keepOld?: boolean;
   }
+  interface StoragePoolInfo {
+    name: string;
+    mountpoint?: string;
+    availableBytes?: number;
+  }
   interface StorageDatasetsData {
     hasZfs: boolean;
     canCreateDataset?: boolean;
     suggestedLocation?: string;
     suggestedDataset?: string;
     zfsCreateHint?: string;
+    pools?: StoragePoolInfo[];
     locations: StorageLocationInfo[];
     stacks: StorageStackInfo[];
     migrateAll?: MigrateAllStatus;
   }
   let storageDatasets: StorageDatasetsData | null = null;
+  let maintenancePool = '';
   let creatingStorageDataset = '';
   let migratingStack = '';
   let confirmMigrateStack: StorageStackInfo | null = null;
@@ -540,7 +549,15 @@
     }
   }
   const fmtBytes = (n: number) =>
-    n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(1)} GB`;
+    n < 1024
+      ? `${n} B`
+      : n < 1024 ** 2
+        ? `${(n / 1024).toFixed(0)} KB`
+        : n < 1024 ** 3
+          ? `${(n / 1024 ** 2).toFixed(1)} MB`
+          : n < 1024 ** 4
+            ? `${(n / 1024 ** 3).toFixed(1)} GB`
+            : `${(n / 1024 ** 4).toFixed(2)} TB`;
 
   interface RestorePointSettings {
     hasZfs: boolean;
@@ -632,6 +649,13 @@
       const r = await fetch('/api/settings/storage/datasets');
       if (r.ok) {
         storageDatasets = await r.json();
+        if (!maintenancePool) {
+          if (storageDatasets?.suggestedDataset) {
+            maintenancePool = storageDatasets.suggestedDataset.split('/')[0] || '';
+          } else if (storageDatasets?.pools?.length) {
+            maintenancePool = storageDatasets.pools[0].name;
+          }
+        }
         if (!datasetsTouched) {
           const locs = storageDatasets?.locations || [];
           const hasDatasetLoc = locs.some((l) => l.isDataset);
@@ -727,14 +751,14 @@
     }
   }
 
-  async function createStorageDataset(path: string, makeDefault = true) {
+  async function createStorageDataset(path: string, makeDefault = true, pool = '') {
     if (creatingStorageDataset) return;
     creatingStorageDataset = path;
     try {
       const r = await fetch('/api/settings/storage/datasets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path, makeDefault }),
+        body: JSON.stringify({ path, makeDefault, pool: pool || undefined }),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
       const d = await r.json();
@@ -1005,6 +1029,7 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const added = await res.json();
+      invalidateJailBases();
       const isBasesOnly = (added.bases ?? 0) > 0 && !added.apps;
       const where = isBasesOnly ? 'Base image catalogs' : 'App catalogs';
       const countText = isBasesOnly ? `${added.bases} bases` : `${added.apps} apps`;
@@ -1032,6 +1057,7 @@
     try {
       const res = await fetch(`/api/catalogs/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      invalidateJailBases();
       toast('Catalog refreshed', { kind: 'success' });
       await loadCatalogs();
     } catch (e: any) {
@@ -1051,6 +1077,7 @@
         body: JSON.stringify({ enabled }),
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      invalidateJailBases();
       await loadCatalogs();
       toast(enabled ? 'Catalog enabled' : 'Catalog disabled', { kind: 'success' });
     } catch (e: any) {
@@ -1244,21 +1271,17 @@
           <span class="sm:w-32 lg:w-40 shrink-0 sm:pt-1 text-sm text-fjord-fg-muted">Time format</span>
           <div class="min-w-0 flex-1">
             <div class="inline-flex flex-wrap rounded-lg border border-fjord-border bg-fjord-inset p-0.5 text-sm max-w-full" data-time-format>
-              {#each [
-                { id: '24', label: '24-hour' },
-                { id: '12', label: '12-hour' },
-                { id: 'iso', label: 'ISO 8601' },
-              ] as opt (opt.id)}
+              {#each ['24', '12', 'iso'] as id (id)}
                 <button
                   type="button"
                   on:click={() => {
-                    timeFormat = opt.id as TimeFormat;
+                    timeFormat = id as TimeFormat;
                     setTimeFormat(timeFormat);
                   }}
-                  class="whitespace-nowrap rounded-md px-3 py-1 text-xs transition-colors {timeFormat === opt.id
+                  class="whitespace-nowrap rounded-md px-3 py-1 text-xs transition-colors {timeFormat === id
                     ? 'bg-fjord-border font-semibold text-fjord-fg'
                     : 'text-fjord-fg-muted hover:text-fjord-fg'}"
-                >{opt.label}</button>
+                >{#if id === '24'}24-hour{:else if id === '12'}12-hour{:else}ISO 8601{/if}</button>
               {/each}
             </div>
             <p class="mt-1.5 text-xs text-fjord-fg-dim" data-time-format-note>
@@ -1606,7 +1629,7 @@
                         <span class="text-sm font-medium text-fjord-fg">Allow Linux containers (Linuxulator)</span>
                         {#if !linuxContainers.enabled}<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-fjord-bg border border-fjord-border text-fjord-fg-dim">off</span>{/if}
                       </div>
-                      <div class="text-xs text-fjord-fg-dim">Allow Podman to pull and run Linux container images via Linuxulator, and show Linux catalogs in Settings → Catalogs.</div>
+                      <div class="text-xs text-fjord-fg-dim">Pull and run Linux container images via Linuxulator, and show Linux catalogs in Settings → Catalogs.</div>
                     </div>
                     <button
                       on:click={() => linuxContainers && toggleLinuxContainers(!linuxContainers.enabled)}
@@ -1921,12 +1944,12 @@
                           class="text-sm font-medium text-fjord-fg bg-fjord-inset border border-fjord-accent rounded px-1.5 py-0.5 min-w-0 focus:outline-none"
                         />
                       {:else}
-                        <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-                        <span
+                        <button
+                          type="button"
                           on:click={() => { editingCatalog = c.id; catalogNameEdit = c.name; }}
                           title="Click to rename"
-                          class="text-sm font-medium text-fjord-fg cursor-text hover:bg-fjord-border/40 rounded px-1 -mx-1"
-                        >{c.name}</span>
+                          class="text-sm font-medium text-fjord-fg text-left cursor-text hover:bg-fjord-border/40 rounded px-1 -mx-1"
+                        >{c.name}</button>
                       {/if}
                       {#if isForeignLinuxCatalog(c)}
                         <LinuxulatorBadge compact />
@@ -1949,15 +1972,13 @@
                     {/if}
                   </div>
                   {#if !c.builtin}
-                    <button
-                      on:click={() => !blockedByLinux && toggleCatalog(c.id, !(c.enabled ?? true))}
+                    <Switch
+                      checked={!blockedByLinux && (c.enabled ?? true)}
                       disabled={blockedByLinux}
                       title={blockedByLinux ? 'Turn on Allow Linux containers in Extensions first' : ((c.enabled ?? true) ? 'Disable base images from this catalog' : 'Enable base images from this catalog')}
-                      aria-label={(c.enabled ?? true) ? 'Disable ' + c.name : 'Enable ' + c.name}
-                      class="shrink-0 relative w-11 h-6 rounded-full transition-colors disabled:opacity-45 disabled:cursor-not-allowed {!blockedByLinux && (c.enabled ?? true) ? 'bg-fjord-accent' : 'bg-fjord-border'}"
-                    >
-                      <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {!blockedByLinux && (c.enabled ?? true) ? 'translate-x-5' : ''}"></span>
-                    </button>
+                      label={(c.enabled ?? true) ? 'Disable ' + c.name : 'Enable ' + c.name}
+                      on:change={(e) => !blockedByLinux && toggleCatalog(c.id, e.detail)}
+                    />
                     <button
                       on:click={() => refreshCatalog(c.id)}
                       disabled={busy === c.id}
@@ -2203,28 +2224,39 @@
                 >Run now</button>
             </div>
 
-            {#if (au?.stacksTotal ?? 0) > 0}
+            {#if (au?.stacksTotal ?? 0) > 0 || (au?.jailsTotal ?? 0) > 0}
               <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3" data-au-all-stacks>
                 <div class="min-w-0 max-w-prose">
-                  <div class="text-sm font-medium text-fjord-fg">Existing apps</div>
-                  <p class="text-xs text-fjord-fg-muted mt-0.5">
-                    {au?.stacksOn ?? 0} of {au?.stacksTotal ?? 0} {(au?.stacksTotal ?? 0) === 1 ? 'app has' : 'apps have'} Keep up to date on.
-                  </p>
+                  <div class="text-sm font-medium text-fjord-fg">
+                    {(au?.stacksTotal ?? 0) > 0 ? 'Existing apps' : about?.os === 'freebsd' ? 'Existing jails' : 'Existing containers'}
+                  </div>
+                  {#if (au?.stacksTotal ?? 0) > 0}
+                    <p class="text-xs text-fjord-fg-muted mt-0.5">
+                      {au?.stacksOn ?? 0} of {au?.stacksTotal ?? 0} {(au?.stacksTotal ?? 0) === 1 ? 'app has' : 'apps have'} Keep up to date on.
+                    </p>
+                  {/if}
+                  {#if (au?.jailsTotal ?? 0) > 0}
+                    <p class="text-xs text-fjord-fg-dim mt-0.5">
+                      {about?.os === 'freebsd' ? 'Jails' : 'Persistent containers'} are set individually in each {about?.os === 'freebsd' ? "jail's" : "container's"} Settings tab: {au?.jailsOn ?? 0} of {au?.jailsTotal ?? 0} on.
+                    </p>
+                  {/if}
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    on:click={() => (auConfirmAll = true)}
-                    disabled={auSavingAll || (au?.stacksOn ?? 0) >= (au?.stacksTotal ?? 0)}
-                    class="text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors disabled:opacity-40"
-                  >Turn on for all</button>
-                  <button
-                    type="button"
-                    on:click={() => (auConfirmAll = false)}
-                    disabled={auSavingAll || (au?.stacksOn ?? 0) === 0}
-                    class="text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors disabled:opacity-40"
-                  >Turn off for all</button>
-                </div>
+                {#if (au?.stacksTotal ?? 0) > 0}
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      on:click={() => (auConfirmAll = true)}
+                      disabled={auSavingAll || (au?.stacksOn ?? 0) >= (au?.stacksTotal ?? 0)}
+                      class="text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors disabled:opacity-40"
+                    >Turn on for all</button>
+                    <button
+                      type="button"
+                      on:click={() => (auConfirmAll = false)}
+                      disabled={auSavingAll || (au?.stacksOn ?? 0) === 0}
+                      class="text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors disabled:opacity-40"
+                    >Turn off for all</button>
+                  </div>
+                {/if}
               </div>
             {/if}
 
@@ -2443,14 +2475,32 @@
                           <span class="font-mono">{nonDatasetLocs.map((l) => l.path).join(', ')}</span> sits on the OS root dataset. fjord only snapshots dedicated app datasets so a restore never touches the OS.
                         </div>
                         {#if storageDatasets.canCreateDataset && storageDatasets.suggestedLocation}
+                          {@const chosenPool = maintenancePool || (storageDatasets.suggestedDataset || '').split('/')[0] || 'zroot'}
+                          {@const targetDs = chosenPool ? `${chosenPool}/${storageDatasets.suggestedLocation.replace(/^\/+/, '')}` : (storageDatasets.suggestedDataset || storageDatasets.suggestedLocation)}
+                          {#if (storageDatasets.pools?.length ?? 0) > 1}
+                            <div class="flex items-center gap-2 flex-wrap pt-0.5" data-zfs-pool-picker>
+                              <span class="text-fjord-fg-muted">Pool</span>
+                              {#each storageDatasets.pools || [] as p (p.name)}
+                                <button
+                                  type="button"
+                                  on:click={() => (maintenancePool = p.name)}
+                                  class="px-2 py-0.5 rounded-md font-mono border transition-colors {chosenPool === p.name
+                                    ? 'border-fjord-accent bg-fjord-accent/15 text-fjord-fg font-semibold'
+                                    : 'border-fjord-border bg-fjord-card text-fjord-fg-muted hover:text-fjord-fg'}"
+                                >
+                                  {p.name}{#if p.availableBytes} <span class="font-sans text-[11px] text-fjord-fg-dim">· {fmtBytes(p.availableBytes)} free</span>{/if}
+                                </button>
+                              {/each}
+                            </div>
+                          {/if}
                           <div class="flex flex-wrap items-center justify-between gap-3 pt-0.5">
                             <span class="text-fjord-fg-muted">
-                              Creates <span class="font-mono">{storageDatasets.suggestedDataset || storageDatasets.suggestedLocation}</span> and makes <span class="font-mono">{storageDatasets.suggestedLocation}</span> the default App data location.
+                              Creates <span class="font-mono">{targetDs}</span> and makes <span class="font-mono">{storageDatasets.suggestedLocation}</span> the default App data location.
                             </span>
                             <button
                               type="button"
                               disabled={!!creatingStorageDataset}
-                              on:click={() => createStorageDataset(storageDatasets?.suggestedLocation || '/containers', true)}
+                              on:click={() => createStorageDataset(storageDatasets?.suggestedLocation || '/containers', true, (storageDatasets?.pools?.length ?? 0) > 1 ? chosenPool : '')}
                               class="shrink-0 rounded-lg bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
                             >{creatingStorageDataset ? 'Creating…' : `Use ${storageDatasets.suggestedLocation} dataset`}</button>
                           </div>
@@ -2463,9 +2513,10 @@
                                 <button
                                   type="button"
                                   class="text-fjord-accent hover:underline"
-                                  on:click={() => {
-                                    if (navigator.clipboard) navigator.clipboard.writeText(storageDatasets?.zfsCreateHint || '').catch(() => {});
-                                    toast('Command copied', { kind: 'success' });
+                                  on:click={async () => {
+                                    if (await copyText(storageDatasets?.zfsCreateHint || '')) {
+                                      toast('Command copied', { kind: 'success' });
+                                    }
                                   }}
                                 >Copy</button>
                               </span>
@@ -2709,6 +2760,7 @@
 
 {#if pickAppData !== null}
   <DirPicker
+    disallowRoot
     start={appData[pickAppData] || '/'}
     on:select={(e) => {
       if (pickAppData !== null) appData[pickAppData] = e.detail;

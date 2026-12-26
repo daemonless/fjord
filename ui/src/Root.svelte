@@ -4,6 +4,7 @@
   import SignIn from './SignIn.svelte';
   import Spinner from './Spinner.svelte';
   import { auth, loadAuth, SIGNED_IN } from './auth';
+  import { preloadJailBases } from './jailBases';
 
   // The sign-in boundary: App mounts only once signed in. A session that
   // ends later (a 401) puts Sign in over the open page, so unsaved edits
@@ -11,7 +12,12 @@
   let started = false;
   $: if ($auth && $auth !== 'unreachable' && $auth.signedIn) started = true;
 
-  onMount(loadAuth);
+  onMount(() => {
+    if (typeof location !== 'undefined' && location.hash.startsWith('#/jails')) {
+      preloadJailBases();
+    }
+    loadAuth();
+  });
 </script>
 
 {#if $auth === null}

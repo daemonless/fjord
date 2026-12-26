@@ -1,7 +1,9 @@
 <script lang="ts">
   import { checkSession } from './auth';
+  import Icon from './Icon.svelte';
   import InstallCheckButton from './InstallCheckButton.svelte';
-  import { onMount, onDestroy } from 'svelte';
+  import { toast } from './toast';
+  import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { onThemeChange } from './theme';
   import { xtermTheme } from './termTheme';
   import { Terminal } from '@xterm/xterm';
@@ -14,9 +16,12 @@
   type ShellTab = {
     id: string;
     num: number;
+    name?: string;
     container: string;
     attached: number;
   };
+
+  const dispatch = createEventDispatcher<{ count: number }>();
 
   let el: HTMLDivElement;
   let term: Terminal;
@@ -32,12 +37,28 @@
   let shells: ShellTab[] = [];
   let currentId = '';
   let currentNum = 1;
+  let currentName = '';
+  let editingId = '';
+  let draftName = '';
+  let renameInputEl: HTMLInputElement | null = null;
+  let cancellingRename = false;
   // Suppress synthetic xterm.js query responses (DSR `\x1b[row;colR`, DA, OSC)
   // generated while parsing replayed scrollback so they never leak into stdin.
   let expectReplay = false;
+  let replayClearTimer: ReturnType<typeof setTimeout> | null = null;
   let replaying = 0;
 
   $: storageKey = `fjord.shellId.${stack}/${container}`;
+  $: dispatch('count', shells.length);
+
+  export async function focus() {
+    await tick();
+    try {
+      fit?.fit();
+      sendResize();
+    } catch {}
+    term?.focus();
+  }
 
   function loadSavedId(): string {
     try {
@@ -64,10 +85,127 @@
       if (r.ok) {
         const d = await r.json();
         shells = Array.isArray(d?.shells) ? d.shells : [];
+        const cur = shells.find((s) => s.id === currentId);
+        if (cur) currentName = cur.name || '';
         return shells;
       }
     } catch {}
     return shells;
+  }
+
+  function tabLabel(s: { num: number; name?: string }): string {
+    return s.name?.trim() ? s.name.trim() : String(s.num);
+  }
+
+  async function startRename(s: { id: string; num: number; name?: string }) {
+    if (!s.id) return;
+    cancellingRename = false;
+    editingId = s.id;
+    draftName = s.name || '';
+    await tick();
+    renameInputEl?.focus();
+    renameInputEl?.select();
+  }
+
+  function startRenameCurrent() {
+    if (!currentId) return;
+    const cur = shells.find((s) => s.id === currentId) ?? { id: currentId, num: currentNum, name: currentName };
+    startRename(cur);
+  }
+
+  function cancelRename() {
+    cancellingRename = true;
+    editingId = '';
+    draftName = '';
+    tick().then(() => term?.focus());
+  }
+
+  const MIN_FONT_SIZE = 11;
+  const MAX_FONT_SIZE = 20;
+  const DEFAULT_FONT_SIZE = 13;
+  const FONT_SIZE_KEY = 'fjord.shellFontSize';
+  let fontSize = loadFontSize();
+
+  function loadFontSize(): number {
+    try {
+      const n = Number(localStorage.getItem(FONT_SIZE_KEY));
+      if (Number.isFinite(n) && n >= MIN_FONT_SIZE && n <= MAX_FONT_SIZE) return Math.round(n);
+    } catch {}
+    return DEFAULT_FONT_SIZE;
+  }
+
+  function setFontSize(next: number) {
+    const clamped = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(next)));
+    if (clamped === fontSize && term?.options.fontSize === clamped) return;
+    fontSize = clamped;
+    try {
+      localStorage.setItem(FONT_SIZE_KEY, String(clamped));
+    } catch {}
+    if (term) {
+      term.options.fontSize = clamped;
+      try {
+        fit?.fit();
+        sendResize();
+      } catch {}
+    }
+  }
+
+  function handleZoomKey(e: KeyboardEvent): boolean {
+    if (e.type !== 'keydown' || !(e.ctrlKey || e.metaKey) || e.altKey) return false;
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      setFontSize(fontSize + 1);
+      return true;
+    }
+    if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      setFontSize(fontSize - 1);
+      return true;
+    }
+    if (e.key === '0') {
+      e.preventDefault();
+      setFontSize(DEFAULT_FONT_SIZE);
+      return true;
+    }
+    return false;
+  }
+
+  async function commitRename() {
+    if (cancellingRename) {
+      cancellingRename = false;
+      return;
+    }
+    const id = editingId;
+    if (!id) return;
+    const nextName = draftName.trim();
+    const prevName = currentName;
+    const prevShells = shells;
+    editingId = '';
+    draftName = '';
+    if (id === currentId) currentName = nextName;
+    shells = shells.map((s) => (s.id === id ? { ...s, name: nextName || undefined } : s));
+    try {
+      const r = await fetch(`/api/stacks/${encodeURIComponent(stack)}/shells/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: nextName }),
+      });
+      if (!r.ok) {
+        if (id === currentId) currentName = prevName;
+        shells = prevShells;
+        const msg = (await r.text().catch(() => '')).trim();
+        toast(msg ? `Could not rename shell: ${msg}` : 'Could not rename shell', { kind: 'error' });
+        return;
+      }
+      await refreshShells();
+    } catch (err) {
+      if (id === currentId) currentName = prevName;
+      shells = prevShells;
+      const msg = err instanceof Error ? err.message : String(err);
+      toast(msg ? `Could not rename shell: ${msg}` : 'Could not rename shell', { kind: 'error' });
+    } finally {
+      term?.focus();
+    }
   }
 
   function retry() {
@@ -94,7 +232,10 @@
   }
 
   function switchShell(id: string) {
-    if (!id || (id === currentId && state === 'connected')) return;
+    if (!id || (id === currentId && state === 'connected')) {
+      term?.focus();
+      return;
+    }
     staleDetail = '';
     attempts = 0;
     state = 'connecting';
@@ -125,7 +266,9 @@
         method: 'DELETE',
       });
     } catch {}
+    if (destroyed || currentId !== id) return;
     const rem = (await refreshShells()).filter((s) => s.id !== id);
+    if (destroyed || currentId !== id) return;
     if (rem.length > 0) {
       saveCurrentId(rem[0].id);
       term?.reset();
@@ -138,21 +281,23 @@
   }
 
   function sendResize() {
-    if (ws?.readyState === WebSocket.OPEN && term) {
+    if (ws?.readyState === WebSocket.OPEN && term && term.cols > 0 && term.rows > 0) {
       ws.send('1' + JSON.stringify({ Cols: term.cols, Rows: term.rows }));
     }
   }
 
   let destroyed = false;
   let attempts = 0;
+  let lastAutoRespawnAt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   const MAX_ATTEMPTS = 8;
 
-  function connect(opts: { id?: string; forceNew?: boolean } = {}) {
+  function connect(opts: { id?: string; forceNew?: boolean; name?: string } = {}) {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const q = new URLSearchParams({ container, persist: '1' });
     if (opts.forceNew) {
       q.set('new', '1');
+      if (opts.name?.trim()) q.set('name', opts.name.trim());
     } else if (opts.id) {
       q.set('id', opts.id);
     }
@@ -165,7 +310,6 @@
     sock.onopen = () => {
       if (ws !== sock) return;
       state = 'connected';
-      sendResize();
       term.focus();
     };
     // Flow control: xterm renders far slower than the socket can deliver
@@ -183,10 +327,19 @@
           if (meta?.type === 'session' && meta.id) {
             attempts = 0;
             currentNum = meta.num || 1;
+            currentName = meta.name || '';
             saveCurrentId(meta.id);
+            if (replayClearTimer) {
+              clearTimeout(replayClearTimer);
+              replayClearTimer = null;
+            }
             expectReplay = !!meta.reattached;
             if (meta.reattached) {
               term?.reset();
+              replayClearTimer = setTimeout(() => {
+                expectReplay = false;
+                replayClearTimer = null;
+              }, 250);
             }
             sendResize();
             refreshShells();
@@ -196,7 +349,13 @@
       }
       if (typeof e.data !== 'string') attempts = 0;
       const isReplayChunk = expectReplay && typeof e.data !== 'string';
-      expectReplay = false;
+      if (isReplayChunk) {
+        if (replayClearTimer) clearTimeout(replayClearTimer);
+        replayClearTimer = setTimeout(() => {
+          expectReplay = false;
+          replayClearTimer = null;
+        }, 80);
+      }
       const data = typeof e.data === 'string' ? e.data : new Uint8Array(e.data);
       const size = typeof data === 'string' ? data.length : data.byteLength;
       if (pending > MAX_PENDING) {
@@ -232,6 +391,7 @@
       // 4003: shell process exited (^D / exit); 4004: explicitly closed.
       if (e.code === 4003 || e.code === 4004) {
         const endedId = currentId;
+        const endedName = (shells.find((s) => s.id === endedId)?.name || currentName || '').trim();
         const rem = (await refreshShells()).filter((s) => s.id !== endedId);
         if (destroyed || ws !== sock) return;
         if (rem.length > 0) {
@@ -241,6 +401,14 @@
           return;
         }
         saveCurrentId('');
+        if (e.code === 4003 && Date.now() - lastAutoRespawnAt > 1500) {
+          lastAutoRespawnAt = Date.now();
+          attempts = 0;
+          state = 'connecting';
+          term?.write('\r\n\x1b[90m[restarting shell…]\x1b[0m\r\n');
+          connect({ forceNew: true, name: endedName || undefined });
+          return;
+        }
         state = 'exited';
         const why = e.code === 4004 ? 'shell closed' : 'shell ended';
         term?.write(`\r\n\x1b[90m[${why} - press Enter or click New shell to open another]\x1b[0m\r\n`);
@@ -263,12 +431,13 @@
 
   onMount(() => {
     term = new Terminal({
-      fontSize: 12,
+      fontSize,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       cursorBlink: true,
       scrollback: 5000,
       theme: xtermTheme(el.parentElement!),
     });
+    term.attachCustomKeyEventHandler((e) => !handleZoomKey(e));
     unwatchTheme = onThemeChange(() => {
       if (term) term.options.theme = xtermTheme(el.parentElement!);
     });
@@ -284,11 +453,14 @@
       }
       if (ws?.readyState === WebSocket.OPEN) {
         ws.send('0' + d);
-      } else if ((state === 'exited' || state === 'closed') && (d === '\r' || d === '\n')) {
+      } else if (state === 'exited' && (d === '\r' || d === '\n')) {
         openNewShell();
+      } else if (state === 'closed' && currentId && (d === '\r' || d === '\n')) {
+        retry();
       }
     });
     ro = new ResizeObserver(() => {
+      if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
       try {
         fit.fit();
         sendResize();
@@ -304,6 +476,7 @@
     unwatchTheme?.();
     destroyed = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (replayClearTimer) clearTimeout(replayClearTimer);
     ro?.disconnect();
     const sock = ws;
     ws = null;
@@ -312,30 +485,100 @@
   });
 </script>
 
-<div class="flex-1 flex flex-col min-h-0 bg-fjord-card border border-fjord-border rounded-xl overflow-hidden">
-  <div class="flex items-center gap-2 px-3 py-1 border-b border-fjord-border text-[11px] text-fjord-fg-dim">
-    <span class="font-mono text-fjord-fg-muted">{container}</span>
-    {#if shells.length > 1}
-      <div class="flex items-center gap-1 ml-1">
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div
+  class="flex-1 flex flex-col min-h-0 bg-fjord-card border border-fjord-border rounded-xl overflow-hidden"
+  on:keydown={(e) => {
+    if (!e.defaultPrevented) handleZoomKey(e);
+  }}
+>
+  <div class="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-fjord-border text-[11px] text-fjord-fg-dim">
+    <span class="font-mono text-fjord-fg-muted truncate min-w-0 max-w-[30%]">{container}</span>
+    {#if shells.length > 0}
+      <div class="flex items-center gap-1 ml-1 min-w-0">
         {#each shells as s (s.id)}
-          <button
-            type="button"
-            on:click={() => switchShell(s.id)}
-            class="px-1.5 py-0.25 rounded font-mono transition-colors {s.id === currentId
-              ? 'bg-fjord-accent/20 text-fjord-accent font-semibold'
-              : 'bg-fjord-inset text-fjord-fg-muted hover:text-fjord-fg'}"
-            title="Switch to shell {s.num}"
-          >#{s.num}</button>
+          {#if editingId === s.id}
+            <input
+              bind:this={renameInputEl}
+              data-shell-name-input
+              type="text"
+              maxlength="32"
+              bind:value={draftName}
+              placeholder={String(s.num)}
+              on:blur={commitRename}
+              on:keydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitRename();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancelRename();
+                }
+              }}
+              class="w-24 px-1.5 py-0.5 rounded bg-fjord-inset border border-fjord-accent text-[11px] font-mono text-fjord-fg focus:outline-none"
+            />
+          {:else}
+            <button
+              type="button"
+              data-shell-tab={s.num}
+              on:click={() => switchShell(s.id)}
+              on:dblclick|stopPropagation={() => startRename(s)}
+              class="px-1.5 py-0.5 rounded font-mono max-w-32 truncate transition-colors {s.id === currentId
+                ? 'bg-fjord-accent/20 text-fjord-accent font-semibold'
+                : 'bg-fjord-inset text-fjord-fg-muted hover:text-fjord-fg'}"
+              title={s.name ? `Shell ${s.num}: ${s.name} (double-click to rename)` : `Shell ${s.num} (double-click to rename)`}
+            >{tabLabel(s)}</button>
+          {/if}
         {/each}
       </div>
+    {:else if state === 'connected'}
+      {#if editingId === currentId && currentId}
+        <input
+          bind:this={renameInputEl}
+          data-shell-name-input
+          type="text"
+          maxlength="32"
+          bind:value={draftName}
+          placeholder={String(currentNum)}
+          on:blur={commitRename}
+          on:keydown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitRename();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              cancelRename();
+            }
+          }}
+          class="w-24 px-1.5 py-0.5 rounded bg-fjord-inset border border-fjord-accent text-[11px] font-mono text-fjord-fg focus:outline-none"
+        />
+      {:else}
+        <button
+          type="button"
+          data-shell-tab={currentNum}
+          on:dblclick|stopPropagation={startRenameCurrent}
+          title="Double-click to rename shell"
+          class="px-1.5 py-0.5 rounded font-mono max-w-32 truncate bg-fjord-accent/20 text-fjord-accent font-semibold"
+        >{currentName || currentNum}</button>
+      {/if}
+    {/if}
+    {#if currentId && !editingId && (state === 'connected' || shells.length > 0)}
+      <button
+        type="button"
+        data-rename-shell
+        on:click={startRenameCurrent}
+        title="Rename active shell (clear to reset to {currentNum})"
+        aria-label="Rename shell"
+        class="p-1 rounded hover:bg-fjord-border/60 text-fjord-fg-dim hover:text-fjord-fg transition-colors"
+      ><Icon name="pencil" size={11} /></button>
     {/if}
     {#if shells.length < 4 && (state === 'connected' || shells.length > 0)}
       <button
         type="button"
         on:click={openNewShell}
-        title="Open another shell"
+        title="Open another shell session (up to 4)"
         aria-label="Open another shell"
-        class="px-1.5 py-0.25 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-muted hover:text-fjord-fg font-mono transition-colors"
+        class="px-1.5 py-0.5 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-muted hover:text-fjord-fg font-mono transition-colors"
       >+</button>
     {/if}
     <span class="flex-1"></span>
@@ -346,7 +589,7 @@
           type="button"
           on:click={closeCurrentShell}
           title="End this shell session"
-          class="ml-1 px-1.5 py-0.25 rounded hover:bg-fjord-danger/15 text-fjord-fg-muted hover:text-fjord-danger transition-colors"
+          class="ml-1 px-1.5 py-0.5 rounded hover:bg-fjord-danger/15 text-fjord-fg-muted hover:text-fjord-danger transition-colors"
         >Close shell</button>
       {/if}
     {:else if state === 'connecting'}
@@ -356,14 +599,14 @@
       <button
         type="button"
         on:click={openNewShell}
-        class="ml-1 px-1.5 py-0.25 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-secondary hover:text-fjord-fg transition-colors"
+        class="ml-1 px-1.5 py-0.5 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-secondary hover:text-fjord-fg transition-colors"
       >New shell</button>
     {:else if state === 'error'}
       <span class="text-fjord-danger">● connection error</span>
       <button
         type="button"
         on:click={retry}
-        class="ml-1 px-1.5 py-0.25 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-secondary hover:text-fjord-fg transition-colors"
+        class="ml-1 px-1.5 py-0.5 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-secondary hover:text-fjord-fg transition-colors"
       >Reconnect</button>
     {:else if state === 'stale'}
       <span class="text-fjord-warning">● podman's service needs a restart</span>
@@ -372,7 +615,7 @@
       <button
         type="button"
         on:click={retry}
-        class="ml-1 px-1.5 py-0.25 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-secondary hover:text-fjord-fg transition-colors"
+        class="ml-1 px-1.5 py-0.5 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-secondary hover:text-fjord-fg transition-colors"
       >Reconnect</button>
     {/if}
   </div>

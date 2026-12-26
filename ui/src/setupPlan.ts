@@ -29,13 +29,22 @@ export type Plan = {
 
 // A check whose id is an engine's name is that engine being installed
 // ("podman" CLI, "appjail"): it belongs to that engine's plan only.
-export function plan(checks: Check[], engine: string | string[], engineNames: string[]): Plan {
+// Optional "extras" checks (such as linuxulator) stay out of auto unless
+// explicitly opted into via includeExtras.
+export function plan(
+  checks: Check[],
+  engine: string | string[],
+  engineNames: string[],
+  includeExtras: string[] = [],
+): Plan {
   const chosen = Array.isArray(engine) ? engine : [engine];
+  const optedExtras = new Set(includeExtras);
+  const inAuto = (c: Check) => Boolean(c.installable && (c.group !== 'extras' || optedExtras.has(c.id)));
   const mine = checks.filter((c) => (engineNames.includes(c.id) ? chosen.includes(c.id) : !c.engine || chosen.includes(c.engine)));
   const notOk = mine.filter((c) => c.status !== 'ok');
-  const auto = notOk.filter((c) => c.installable).sort((a, b) => stepOrder(a, engineNames) - stepOrder(b, engineNames));
+  const auto = notOk.filter(inAuto).sort((a, b) => stepOrder(a, engineNames) - stepOrder(b, engineNames));
   const manual = notOk.filter((c) => !c.installable && !c.optional);
-  const extras = notOk.filter((c) => !c.installable && c.optional);
+  const extras = notOk.filter((c) => Boolean(c.optional && !inAuto(c)));
   const ok = mine.filter((c) => c.status === 'ok');
   const ready = !notOk.some((c) => !c.optional);
   const all = [...mine].sort((a, b) => stepOrder(a, engineNames) - stepOrder(b, engineNames));

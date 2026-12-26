@@ -179,7 +179,7 @@
     </div>
     <button
       on:click={openCreate}
-      class="flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm"
+      class="shrink-0 whitespace-nowrap flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm"
       ><Icon name="plus" size={14} /> New Volume…</button
     >
   </div>

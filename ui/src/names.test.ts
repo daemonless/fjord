@@ -158,6 +158,16 @@ describe('unnamed', () => {
     expect(unnamed([stopped, partial], ready).map((t) => t.key)).toEqual(['sonarr']);
     expect(unnamed([{ ...stopped, status: { state: 'running' } }], ready).map((t) => t.key)).toEqual(['tailscale']);
   });
+  it('skips persistent jails and containers', () => {
+    const jail = {
+      name: 'runtime',
+      compose: 'services:\n  runtime:\n    image: ghcr.io/freebsd/freebsd-runtime:15.2\n    ports:\n      - "8080:8080"\n',
+      ownAddress: true,
+      linkHost: '192.168.4.150',
+      state: { persistent_jail: true, origin: { type: 'jail' } },
+    };
+    expect(nameTargets(jail)).toEqual([]);
+  });
 });
 
 describe('trustPage', () => {
