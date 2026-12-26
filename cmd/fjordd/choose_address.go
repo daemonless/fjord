@@ -25,23 +25,23 @@ var (
 )
 
 // maxProbes bounds how many held addresses one service steps past before
-// fjord leaves the choice to the pool: each free answer takes 2 s.
-const maxProbes = 8
+// fjord leaves the choice to the pool. Held hosts answer ARP within a few
+// milliseconds; only the single chosen free address waits out the probe.
+const maxProbes = 64
 
 // chooseAddresses gives each service about to come up on a pool network,
 // with no address pinned and none held, an address nothing else has, and
 // pins it -- before the engine starts it.
 //
 // A pool hands out the next address it has not given itself. It cannot know
-// one another machine holds: it gave a container .4, which another host on
+// one another machine holds: it gave a container .2, which another host on
 // the LAN had, and keepAddresses then pinned that for good. Only on a LAN
-// network (macvlan, ipvlan). Skipped: the gateway, this host's own
+// network (epair, macvlan, ipvlan). Skipped: the gateway, this host's own
 // addresses, any another stack has on the same subnet, and any that answers
-// on the wire. Where the wire cannot be checked the pool chooses, as before:
-// on FreeBSD silently, on Linux with a line saying what to install.
+// on the wire. Where the wire cannot be checked the pool chooses, as before.
 func (s *server) chooseAddresses(ctx context.Context, st *stack.Stack) string {
 	be := s.backendFor(st)
-	if caps := be.Capabilities(); !caps.PinServices || caps.KeepsAddresses || st.Compose == "" || !linuxHost {
+	if caps := be.Capabilities(); !caps.PinServices || caps.KeepsAddresses || st.Compose == "" {
 		return ""
 	}
 	type want struct{ svc, network string }
@@ -65,7 +65,10 @@ func (s *server) chooseAddresses(ctx context.Context, st *stack.Stack) string {
 		return ""
 	}
 	if !wireCheckable() {
-		return fmt.Sprintf("[warn] %s on %s: fjord could not check that the address the pool gives is free on the wire -- install iputils' arping (Debian: iputils-arping) so it can\n", wants[0].svc, wants[0].network)
+		if linuxHost {
+			return fmt.Sprintf("[warn] %s on %s: fjord could not check that the address the pool gives is free on the wire -- install iputils' arping (Debian: iputils-arping) so it can\n", wants[0].svc, wants[0].network)
+		}
+		return fmt.Sprintf("[warn] %s on %s: fjord could not check that the address the pool gives is free on the wire (/dev/bpf unavailable)\n", wants[0].svc, wants[0].network)
 	}
 	// One that already holds an address keeps it: keepAddresses pins that.
 	if status, err := be.Status(ctx, st); err == nil {
@@ -183,7 +186,9 @@ func nl(lines []string) string {
 // onTheLAN is true for a network whose containers sit on the LAN beside
 // other machines. A NAT bridge's segment is this host's alone: nothing else
 // can hold an address there.
-func onTheLAN(n hostnet.Network) bool { return n.Type == "macvlan" || n.Type == "ipvlan" }
+func onTheLAN(n hostnet.Network) bool {
+	return n.Type == hostnet.LANType || n.Type == "macvlan" || n.Type == "ipvlan"
+}
 
 // isPrivateNetwork is true for a stack's own private segment: its services
 // find each other by name, and nothing outside it shares the range.
