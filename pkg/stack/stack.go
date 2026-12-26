@@ -52,6 +52,18 @@ type OriginInfo struct {
 	Catalog string `json:"catalog,omitempty"`
 }
 
+// GPUConfig stores a stack's x-fjord.hardware.gpu declaration in state.json
+// so Day-2 toggles work without re-reading the catalog.
+type GPUConfig struct {
+	Mode     string            `json:"mode,omitempty"`
+	API      []string          `json:"api,omitempty"`
+	Vendors  []string          `json:"vendors,omitempty"`
+	Reason   string            `json:"reason,omitempty"`
+	Hint     string            `json:"hint,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+	Services []string          `json:"services,omitempty"`
+}
+
 // State represents state.json (schema_version 1) inside a stack directory.
 type State struct {
 	SchemaVersion int               `json:"schema_version"`
@@ -89,6 +101,11 @@ type State struct {
 	// AutoRollback is the last automatic update that failed and was rolled
 	// back, shown on the stack until someone answers it.
 	AutoRollback *AutoRollback `json:"auto_rollback,omitempty"`
+	// GPUEnabled tracks whether host GPU render-node passthrough is turned on.
+	GPUEnabled bool `json:"gpu_enabled,omitempty"`
+	// GPU carries the app's x-fjord.hardware.gpu declaration so Day-2 toggles
+	// keep working without re-reading the catalog.
+	GPU *GPUConfig `json:"gpu,omitempty"`
 	// UpdatePolicy is how far updates apply themselves ("" = off; see
 	// updates.Policy), and ServicePolicy overrides it per service -- a
 	// database can be stricter than the app in front of it.

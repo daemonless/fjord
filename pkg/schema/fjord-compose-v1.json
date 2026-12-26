@@ -145,6 +145,37 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
+        "hardware": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "gpu": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "mode": { "type": "string", "enum": ["optional", "required"] },
+                "api": {
+                  "type": "array",
+                  "items": { "type": "string", "enum": ["vaapi", "opencl", "openvino", "vulkan", "cuda"] }
+                },
+                "vendors": {
+                  "type": "array",
+                  "items": { "type": "string", "enum": ["intel", "amd", "nvidia"] }
+                },
+                "reason": { "type": "string" },
+                "hint": { "type": "string" },
+                "env": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
+                },
+                "services": {
+                  "type": "array",
+                  "items": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
         "hostnames": {
           "type": "object",
           "additionalProperties": { "type": "string" }

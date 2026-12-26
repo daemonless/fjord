@@ -389,7 +389,8 @@ type stackWithStatus struct {
 	Recovery recoveryView `json:"recovery"`
 	// LinuxCompat is true when any service in the stack runs a linux/<arch>
 	// image on a non-Linux host (e.g. FreeBSD Linuxulator).
-	LinuxCompat bool `json:"linuxCompat,omitempty"`
+	LinuxCompat bool     `json:"linuxCompat,omitempty"`
+	GPU         *gpuPlan `json:"gpu,omitempty"`
 }
 
 // restartView is a stack's restart policy for the stack page, with what its

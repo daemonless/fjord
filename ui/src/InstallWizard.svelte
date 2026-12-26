@@ -162,6 +162,8 @@
   let hostOS = '';
   let planLinuxCompat = false;
   let platformLinuxCompat = false;
+  let gpuPlan: { mode: string; reason?: string; hint?: string; mismatch?: string; available: boolean; hardware: boolean; vendor?: string; enabled: boolean } | null = null;
+  let useGPU = false;
   // Runtime engines available for this install (podman, appjail, ...).
   let engines: { name: string; available: boolean; default: boolean; warning?: string; restartPolicies?: string[]; restartOnExit?: boolean; keepsUpToDate?: boolean; linuxCompat?: boolean }[] = [];
   // Keep up to date: starts from the host default (off until turned on in Settings or Setup).
@@ -1105,6 +1107,8 @@
         manifestText = planData.manifest || '';
         missingRequires = Array.isArray(planData.missingRequires) ? planData.missingRequires : [];
         planLinuxCompat = Boolean(planData.linuxCompat);
+        gpuPlan = planData.gpu || null;
+        useGPU = Boolean(planData.gpu?.enabled);
       } else {
         const res = await fetch(manifestUrl, { cache: 'no-store' });
         if (seq !== manifestSeq) return;
@@ -1246,6 +1250,7 @@
       givenName: offerName && wantName && givenName ? givenName : undefined,
       restart: restartPolicies.includes(restartPolicy) ? { policy: restartPolicy, retries: restartPolicy === 'on-failure' ? restartRetries : 0 } : undefined,
       keepUpToDate: canKeepUpToDate ? keepUpToDate : undefined,
+      gpu: gpuPlan?.available ? useGPU : undefined,
       freshData: keptData && freshData ? true : undefined,
       start: startAfterInstall ? undefined : false,
       pendingIcon: pendingIcon || undefined,
@@ -1789,6 +1794,36 @@
           {/each}
 
           {#each primaryVars as v}{@render varField(v)}{/each}
+
+          {#if gpuPlan}
+            <div class="flex items-start justify-between gap-3" data-wizard-gpu>
+              <div class="flex flex-col gap-0.5">
+                <span class="text-sm font-semibold text-fjord-fg-secondary">Use host GPU</span>
+                {#if gpuPlan.available}
+                  <span class="text-xs text-fjord-fg-dim">
+                    {gpuPlan.vendor ? `${gpuPlan.vendor} GPU detected` : 'GPU detected'}{gpuPlan.reason ? `: ${gpuPlan.reason}` : ''}
+                  </span>
+                  {#if useGPU && gpuPlan.hint}
+                    <span class="text-xs text-fjord-fg-dim">{gpuPlan.hint}</span>
+                  {/if}
+                {:else}
+                  <span class="text-xs text-fjord-fg-dim">
+                    {gpuPlan.mismatch || 'No GPU detected on this host; running on CPU.'}
+                    {' '}
+                    <a
+                      href="https://fjord.daemonless.io/guides/gpu/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-fjord-accent hover:underline"
+                    >How to set up GPU acceleration</a>
+                  </span>
+                {/if}
+              </div>
+              {#if gpuPlan.available}
+                <Switch bind:checked={useGPU} disabled={gpuPlan.mode === 'required'} label="Use host GPU" />
+              {/if}
+            </div>
+          {/if}
 
           <!-- the defaults being accepted, one fact a row; Options is one click -->
           <div class="flex flex-wrap items-end gap-x-4 gap-y-2 text-sm border-t border-fjord-border pt-4">

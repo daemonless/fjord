@@ -209,6 +209,7 @@ func platform(cfg Config) platformInfo {
 		hostnameTakenCheck(),
 		appjailPfCheck(),
 		linuxulatorCheck(),
+		gpuCheck(),
 	}
 	if backend == "netavark" {
 		checks = forNetavark(checks, dnsPath)
