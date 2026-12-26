@@ -79,4 +79,16 @@ export function serviceIcon(byImage: Record<string, string>, image?: string): st
 // Deterministic tile colour for stacks with no catalog logo (GNOME palette).
 const TILE = ['#3584e4', '#9141ac', '#c061cb', '#e5a50a', '#26a269', '#c01c28', '#1c71d8', '#986a44'];
 export const tile = (n: string) => TILE[[...n].reduce((a, c) => a + c.charCodeAt(0), 0) % TILE.length];
-export const initial = (n: string) => (n[0] ?? '?').toUpperCase();
+export function initial(n: string): string {
+  const clean = n.trim();
+  if (!clean) return '?';
+  const parts = clean
+    .split(/[\s\-_./]+/)
+    .flatMap((p) => p.split(/(?<=[a-z0-9])(?=[A-Z])/))
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    return parts[0][0].toUpperCase() + parts[1][0].toLowerCase();
+  }
+  const word = parts[0];
+  return word.length >= 2 ? word[0].toUpperCase() + word[1].toLowerCase() : word[0].toUpperCase();
+}
