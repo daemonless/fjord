@@ -301,6 +301,14 @@
   // What one engine may be defaulted to: the built-ins it can take, then the
   // networks that list it. A default it cannot attach to is not an option,
   // which is the whole reason these are per engine.
+  $: isDefaultMissing = (e: string) => {
+    const cur = defaultFor[e];
+    if (!cur) return false;
+    const validBuiltIn = visibleBuiltIn.filter((b) => enginesFor(b).includes(e)).some((b) => b.name === cur);
+    const validNet = joinable(networks).some((n) => !n.problem && (n.engines ?? []).includes(e) && n.name === cur);
+    return !validBuiltIn && !validNet;
+  };
+
   $: defaultChoices = (e: string) => {
     const out = [
       ...visibleBuiltIn.filter((b) => enginesFor(b).includes(e)).map((b) => b.name),
@@ -906,9 +914,12 @@
                   class="bg-fjord-inset border border-fjord-border rounded px-2 py-1 text-sm font-mono text-fjord-fg-body focus:border-fjord-accent outline-none"
                 >
                   {#each defaultChoices(e) as name}
-                    <option value={name}>{name}</option>
+                    <option value={name}>{name}{name === defaultFor[e] && isDefaultMissing(e) ? ' (missing)' : ''}</option>
                   {/each}
                 </select>
+                {#if isDefaultMissing(e)}
+                  <span class="text-xs text-fjord-warning">{defaultFor[e]} no longer exists on {e}</span>
+                {/if}
               </label>
             {/each}
           </div>

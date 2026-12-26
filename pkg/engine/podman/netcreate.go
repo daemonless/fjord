@@ -51,9 +51,14 @@ func (b *Backend) NetworkKinds() []engine.NetworkKind {
 		return append([]engine.NetworkKind{k}, kinds...)
 	}
 	// Under netavark a LAN network needs no plugin: the bridge driver joins
-	// the operator's bridge and netavark dhcp-proxy handles DHCP leases.
+	// the operator's bridge, and DHCP requires netavark's dhcp-proxy socket.
 	if runtime.GOOS == "freebsd" && b.knownBackend() == backendNetavark {
-		return append([]engine.NetworkKind{lannet.Kind(true)}, kinds...)
+		dhcp := netavarkDHCPProxyActiveFn()
+		k := lannet.Kind(dhcp)
+		if !dhcp {
+			k.AddressNote = "DHCP is unavailable because netavark's DHCP proxy socket (/run/podman/nv-proxy.sock) is not running; choose a range or static address."
+		}
+		return append([]engine.NetworkKind{k}, kinds...)
 	}
 	if !b.lanByPlugin() || !pluginInstalled() {
 		return kinds
@@ -240,8 +245,18 @@ func lanNetavarkArgs(spec engine.NetworkSpec) ([]string, error) {
 	return append(args, spec.Name), nil
 }
 
+// netavarkDHCPProxyActiveFn reports whether netavark's DHCP proxy socket is
+// present on FreeBSD (overridable in tests).
+var netavarkDHCPProxyActiveFn = func() bool {
+	info, err := os.Stat("/run/podman/nv-proxy.sock")
+	return err == nil && info.Mode()&os.ModeSocket != 0
+}
+
 // createLANNetavark makes a LAN network on a netavark host.
 func (b *Backend) createLANNetavark(ctx context.Context, spec engine.NetworkSpec, vlan, tagged string) (engine.Network, error) {
+	if runtime.GOOS == "freebsd" && spec.AddressSource == "dhcp" && !netavarkDHCPProxyActiveFn() {
+		return engine.Network{}, errors.New("DHCP on a FreeBSD netavark LAN network needs /run/podman/nv-proxy.sock (netavark-dhcp-proxy is not running); choose a range or static address")
+	}
 	args, err := lanNetavarkArgs(spec)
 	if err != nil {
 		return engine.Network{}, err

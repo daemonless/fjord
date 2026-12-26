@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/hostnet"
 )
 
@@ -53,9 +54,22 @@ func TestNetworkBackend(t *testing.T) {
 		t.Errorf("kinds: %+v", got)
 	}
 	if runtime.GOOS == "freebsd" {
+		origDHCP := netavarkDHCPProxyActiveFn
+		t.Cleanup(func() { netavarkDHCPProxyActiveFn = origDHCP })
+
+		netavarkDHCPProxyActiveFn = func() bool { return true }
 		k := b.NetworkKinds()
 		if len(k) != 2 || k[0].ID != "lan" || !k[0].SupportsDHCP || b.networkNote() != "" {
-			t.Errorf("FreeBSD netavark offers %+v, note %q", k, b.networkNote())
+			t.Errorf("FreeBSD netavark (DHCP socket on) offers %+v, note %q", k, b.networkNote())
+		}
+
+		netavarkDHCPProxyActiveFn = func() bool { return false }
+		k = b.NetworkKinds()
+		if len(k) != 2 || k[0].ID != "lan" || k[0].SupportsDHCP || k[0].AddressNote == "" {
+			t.Errorf("FreeBSD netavark (DHCP socket off) offers %+v", k)
+		}
+		if _, err := b.createLANNetavark(ctx, engine.NetworkSpec{Name: "lan86", Parent: "lanbridge", AddressSource: "dhcp"}, "", ""); err == nil {
+			t.Errorf("expected createLANNetavark to refuse DHCP when nv-proxy.sock is missing")
 		}
 	}
 

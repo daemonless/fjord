@@ -58,6 +58,7 @@ type server struct {
 	rpSched        *rpScheduleState  // daily restore points scheduler state (restore_points_schedule.go)
 	migrateAll     migrateAllTracker // daemon-owned bulk Move to dataset progress (migrate_dataset.go)
 	jobs           *jobHub           // unified daemon-owned background job status (jobs.go)
+	maint          maintenanceState  // in-flight cleanup and leftover deletions
 	live           *liveStatus       // status for the pages, never waiting long on the engine
 	events         *eventHub         // SSE pub/sub; fed by runEventLoop
 	auth           *authGate         // session store and revocation check; nil in unit tests without auth
@@ -277,6 +278,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/system/netavark/switch", s.handleNetavarkSwitch)
 	mux.HandleFunc("/api/folder-sets", s.handleFolderSets)
 	mux.HandleFunc("/api/plugins", s.handlePlugins)
+	mux.HandleFunc("/api/maintenance/status", s.handleMaintenanceStatus)
 	mux.HandleFunc("/api/maintenance/df", s.handleDiskUsage)
 	mux.HandleFunc("/api/maintenance/prune", s.handlePrune)
 	mux.HandleFunc("/api/maintenance/leftovers", s.handleLeftovers)

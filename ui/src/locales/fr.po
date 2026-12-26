@@ -9109,3 +9109,30 @@ msgstr "Utilisé par {0} ; détachez-le d'abord de ces piles"
 #: src/Volumes.svelte
 msgid "mounts <0/>; leave the password empty to reuse one already stored for this user and server."
 msgstr "monte <0/> ; laissez le mot de passe vide pour réutiliser celui déjà enregistré pour cet utilisateur et ce serveur."
+
+#. 0: defaultFor[e]; 1: e
+#: src/Networks.svelte
+msgid "{0} no longer exists on {1}"
+msgstr "{0} n'existe plus sur {1}"
+
+#. 0: pruneRunningEngine
+#: src/System.svelte
+msgid "Cleanup is running on {0}. This page refreshes when it finishes."
+msgstr "Le nettoyage est en cours sur {0}. Cette page s'actualisera une fois terminé."
+
+#: src/System.svelte
+msgid "Cleanup is running. This page refreshes when it finishes."
+msgstr "Le nettoyage est en cours. Cette page s'actualisera une fois terminé."
+
+#. 0: pruneError
+#: src/System.svelte
+msgid "Cleanup failed: {0}"
+msgstr "Échec du nettoyage : {0}"
+
+#: src/System.svelte
+msgid "<0/> Cleanup is running. Left-over app data will refresh when it finishes."
+msgstr "<0/> Le nettoyage est en cours. Les données d'applications restantes s'actualiseront une fois terminé."
+
+#: src/System.svelte
+msgid "<0/> Deleting…"
+msgstr "<0/> Suppression…"

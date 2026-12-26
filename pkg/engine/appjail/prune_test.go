@@ -1,6 +1,10 @@
 package appjail
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/daemonless/fjord/pkg/engine"
@@ -36,5 +40,25 @@ func TestHumanBytes(t *testing.T) {
 		if got := engine.HumanBytes(in); got != want {
 			t.Errorf("engine.HumanBytes(%d) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestDiskUsageSurfacesBuildahStderr(t *testing.T) {
+	binDir := t.TempDir()
+	script := "#!/bin/sh\necho 'time=\"2026-12-26T11:10:15-05:00\" level=warning msg=\"Found incomplete layer, deleting it\"' >&2\necho 'Error: storage lock is currently held' >&2\nexit 125\n"
+	if err := os.WriteFile(filepath.Join(binDir, "buildah"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	b := &Backend{}
+	_, err := b.DiskUsage(context.Background())
+	if err == nil {
+		t.Fatal("expected error when buildah exits 125")
+	}
+	if !strings.Contains(err.Error(), "Error: storage lock is currently held") {
+		t.Fatalf("expected Error line in error, got %q", err.Error())
+	}
+	if strings.Contains(err.Error(), "level=warning") {
+		t.Fatalf("should skip warning line when an Error line exists, got %q", err.Error())
 	}
 }
