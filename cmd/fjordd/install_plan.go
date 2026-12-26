@@ -338,8 +338,11 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 	missingReqs := s.missingRequirements(r.Context(), requires, eng)
 	var gpu *gpuPlan
 	if m.Hardware != nil && m.Hardware.GPU != nil {
-		info := doctor.DetectGPU()
-		gpu = buildGPUPlan(stackGPUFromManifest(m.Hardware.GPU), m.Hardware.GPU.Mode == "required" && info.Available, info)
+		info := detectGPUFn()
+		gpu = buildGPUPlan(stackGPUFromManifest(m.Hardware.GPU), true, info)
+		if !gpu.Available {
+			gpu.Enabled = false
+		}
 		if gpu.Mode == "required" && !gpu.Available {
 			detail := "no GPU render node (/dev/dri/renderD*) is available on this host"
 			if gpu.Mismatch != "" {

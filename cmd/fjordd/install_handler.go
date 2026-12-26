@@ -298,7 +298,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	var gpuInfo doctor.GPUInfo
 	if m.Hardware != nil && m.Hardware.GPU != nil {
 		gpuCfg = stackGPUFromManifest(m.Hardware.GPU)
-		gpuInfo = doctor.DetectGPU()
+		gpuInfo = detectGPUFn()
 		wantGPU := m.Hardware.GPU.Mode == "required" || (req.GPU != nil && *req.GPU)
 		if m.Hardware.GPU.Mode == "required" && !gpuInfo.Available {
 			http.Error(w, "not installed: required host GPU (/dev/dri/renderD*) is not available on this host", http.StatusConflict)

@@ -9,6 +9,7 @@
   import * as yaml from 'js-yaml';
   import Icon from './Icon.svelte';
   import IconPickerModal from './IconPickerModal.svelte';
+  import { initial, tile } from './appIcons';
   import Switch from './Switch.svelte';
   import type { PendingIconSelection } from './iconPicker';
   import { names, nameLabel, freeName, nameOwner } from './names';
@@ -1284,7 +1285,7 @@
           {:else if appIcon}
             <img src={appIcon} alt="" class="w-7 h-7 object-contain" />
           {:else}
-            <span class="text-sm font-bold text-fjord-fg-muted">{appName[0]?.toUpperCase() || '?'}</span>
+            <span class="w-full h-full flex items-center justify-center text-sm font-bold tracking-tight text-white" style="background:{tile(appName)}">{initial(appName)}</span>
           {/if}
         </button>
         <h3 class="text-2xl font-bold text-fjord-fg truncate">Install {appName}</h3>
