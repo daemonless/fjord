@@ -11,6 +11,7 @@
   import Spinner from './Spinner.svelte';
   import EmptyState from './EmptyState.svelte';
   import LinuxulatorBadge from './LinuxulatorBadge.svelte';
+  import { initial, tile } from './appIcons';
   import { toast } from './toast';
 
   const dispatch = createEventDispatcher();
@@ -398,7 +399,7 @@
                 {#if app.icon}
                   <img src={app.icon} alt={app.name} class="w-6 h-6 object-contain" on:error={handleImgError} />
                 {:else}
-                  <span class="text-sm font-bold text-fjord-fg-dim">{app.name[0]}</span>
+                  <span class="w-full h-full flex items-center justify-center text-sm font-bold tracking-tight text-white" style="background:{tile(app.name)}">{initial(app.name)}</span>
                 {/if}
               </div>
               {#if app.catalog_icon}
@@ -478,7 +479,7 @@
                         {#if app.icon}
                             <img src={app.icon} alt={app.name} class="w-8 h-8 object-contain" on:error={handleImgError} />
                         {:else}
-                            <span class="text-xl font-bold text-fjord-fg-dim">{app.name[0]}</span>
+                            <span class="w-full h-full flex items-center justify-center text-base font-bold tracking-tight text-white" style="background:{tile(app.name)}">{initial(app.name)}</span>
                         {/if}
                     </div>
                     {#if app.catalog_icon}
@@ -565,7 +566,7 @@
             {#if detailApp.icon}
               <img src={detailApp.icon} alt={detailApp.name} class="w-11 h-11 object-contain" on:error={handleImgError} />
             {:else}
-              <span class="text-2xl font-bold text-fjord-fg-dim">{detailApp.name[0]}</span>
+              <span class="w-full h-full flex items-center justify-center text-xl font-bold tracking-tight text-white" style="background:{tile(detailApp.name)}">{initial(detailApp.name)}</span>
             {/if}
           </div>
           <div class="min-w-0 flex-1">

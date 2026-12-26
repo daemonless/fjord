@@ -194,17 +194,30 @@ func removeDirectorGPUOptions(svc *yaml.Node) bool {
 	return false
 }
 
-func setDirectorEnvKey(svc *yaml.Node, key, val string) bool {
-	var envSeq *yaml.Node
+// directorEnvOwner returns the mapping node that holds container environment
+// entries: `oci` for OCI services (appjail-director reads oci.environment),
+// or the service itself for classic Makejail services.
+func directorEnvOwner(svc *yaml.Node) *yaml.Node {
 	for i := 0; i+1 < len(svc.Content); i += 2 {
-		if svc.Content[i].Value == "environment" && svc.Content[i+1].Kind == yaml.SequenceNode {
-			envSeq = svc.Content[i+1]
+		if svc.Content[i].Value == "oci" && svc.Content[i+1].Kind == yaml.MappingNode {
+			return svc.Content[i+1]
+		}
+	}
+	return svc
+}
+
+func setDirectorEnvKey(svc *yaml.Node, key, val string) bool {
+	owner := directorEnvOwner(svc)
+	var envSeq *yaml.Node
+	for i := 0; i+1 < len(owner.Content); i += 2 {
+		if owner.Content[i].Value == "environment" && owner.Content[i+1].Kind == yaml.SequenceNode {
+			envSeq = owner.Content[i+1]
 			break
 		}
 	}
 	if envSeq == nil {
 		envSeq = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		svc.Content = append(svc.Content,
+		owner.Content = append(owner.Content,
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "environment"},
 			envSeq,
 		)
@@ -229,11 +242,12 @@ func setDirectorEnvKey(svc *yaml.Node, key, val string) bool {
 }
 
 func removeDirectorEnvKey(svc *yaml.Node, key string) bool {
-	for i := 0; i+1 < len(svc.Content); i += 2 {
-		if svc.Content[i].Value != "environment" || svc.Content[i+1].Kind != yaml.SequenceNode {
+	owner := directorEnvOwner(svc)
+	for i := 0; i+1 < len(owner.Content); i += 2 {
+		if owner.Content[i].Value != "environment" || owner.Content[i+1].Kind != yaml.SequenceNode {
 			continue
 		}
-		envSeq := svc.Content[i+1]
+		envSeq := owner.Content[i+1]
 		var kept []*yaml.Node
 		removed := false
 		for _, n := range envSeq.Content {
@@ -247,7 +261,7 @@ func removeDirectorEnvKey(svc *yaml.Node, key string) bool {
 			return false
 		}
 		if len(kept) == 0 {
-			svc.Content = append(svc.Content[:i], svc.Content[i+2:]...)
+			owner.Content = append(owner.Content[:i], owner.Content[i+2:]...)
 		} else {
 			envSeq.Content = kept
 		}

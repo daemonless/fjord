@@ -96,6 +96,8 @@ func buildGPUPlan(cfg *stack.GPUConfig, enabled bool, info doctor.GPUInfo) *gpuP
 	}
 }
 
+var detectGPUFn = doctor.DetectGPU
+
 func stackGPUView(st *stack.Stack) *gpuPlan {
 	if st == nil || st.State == nil || (st.State.GPU == nil && !st.State.GPUEnabled) {
 		return nil
@@ -104,7 +106,7 @@ func stackGPUView(st *stack.Stack) *gpuPlan {
 	if cfg == nil {
 		cfg = &stack.GPUConfig{Mode: "optional"}
 	}
-	return buildGPUPlan(cfg, st.State.GPUEnabled, doctor.DetectGPU())
+	return buildGPUPlan(cfg, st.State.GPUEnabled, detectGPUFn())
 }
 
 // stackGPU handles POST /api/stacks/<name>/gpu {"enabled": bool}.
@@ -134,7 +136,7 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 	if cfg == nil {
 		cfg = &stack.GPUConfig{Mode: "optional"}
 	}
-	info := doctor.DetectGPU()
+	info := detectGPUFn()
 	if req.Enabled {
 		if !info.Available {
 			http.Error(w, "no GPU render node (/dev/dri/renderD*) is available on this host", http.StatusConflict)
@@ -161,9 +163,18 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 	env := st.EnvMap()
 	changed := composepkg.ChangedServices(st.Compose, env, updatedCompose, env)
 	st.Compose = updatedCompose
-	st.State.GPUEnabled = req.Enabled
-	st.State.GPU = cfg
-	if err := s.manager.Save(st); err != nil {
+	if err := s.manager.Replace(st, nil); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := s.manager.UpdateState(name, func(cur *stack.State) *stack.State {
+		if cur == nil {
+			cur = &stack.State{}
+		}
+		cur.GPUEnabled = req.Enabled
+		cur.GPU = cfg
+		return cur
+	}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -3,7 +3,7 @@
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import { DISTRO_PATHS } from './distroPaths';
-  import { catalogIconItems, loadAppIcons } from './appIcons';
+  import { catalogIconItems, initial, loadAppIcons, tile } from './appIcons';
   import {
     MAX_ICON_BYTES,
     arrayBufferToBase64,
@@ -268,8 +268,8 @@
                     />
                   </span>
                 {:else}
-                  <span class="w-9 h-9 rounded-md bg-fjord-border/60 flex items-center justify-center text-xs font-bold text-fjord-fg-muted">
-                    {item.name[0]?.toUpperCase() || '?'}
+                  <span class="w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold tracking-tight text-white" style="background:{tile(item.name)}">
+                    {initial(item.name)}
                   </span>
                 {/if}
                 <span class="w-full text-[11px] text-fjord-fg-secondary truncate text-center">{item.name}</span>
@@ -337,8 +337,8 @@
                     />
                   </span>
                 {:else}
-                  <span class="w-9 h-9 rounded-md bg-fjord-border/60 flex items-center justify-center text-xs font-bold text-fjord-fg-muted">
-                    {item.slug[0]?.toUpperCase() || '?'}
+                  <span class="w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold tracking-tight text-white" style="background:{tile(item.slug)}">
+                    {initial(item.slug)}
                   </span>
                 {/if}
                 <span class="w-full text-[11px] text-fjord-fg-secondary truncate text-center">{item.slug}</span>
