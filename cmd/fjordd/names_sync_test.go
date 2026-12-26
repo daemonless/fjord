@@ -29,12 +29,14 @@ import (
 )
 
 type probeMockProxy struct {
-	srv     *httptest.Server
-	mu      sync.Mutex
-	hosts   []providerHost
-	updated []providerHost
-	probed  []string
-	reach   map[string]bool
+	srv       *httptest.Server
+	mu        sync.Mutex
+	hosts     []providerHost
+	updated   []providerHost
+	probed    []string
+	reach     map[string]bool
+	probeResp map[string]probeResult
+	onProbe   func(target string, call int) (probeResult, bool)
 }
 
 func newProbeMockProxy(t *testing.T, reach map[string]bool) *probeMockProxy {
@@ -66,8 +68,21 @@ func newProbeMockProxy(t *testing.T, reach map[string]bool) *probeMockProxy {
 		target := addr + ":" + port
 		m.mu.Lock()
 		m.probed = append(m.probed, target)
+		callNum := len(m.probed)
+		fn := m.onProbe
+		custom, hasCustom := m.probeResp[target]
 		ok := m.reach[target]
 		m.mu.Unlock()
+		if fn != nil {
+			if pr, handled := fn(target, callNum); handled {
+				json.NewEncoder(w).Encode(pr)
+				return
+			}
+		}
+		if hasCustom {
+			json.NewEncoder(w).Encode(custom)
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{"reachable": ok, "https": false})
 	})
 	mux.HandleFunc("/api/v1/hosts", func(w http.ResponseWriter, r *http.Request) {
@@ -817,4 +832,146 @@ func TestSyncTargetsMidFlightAndRetryRefresh(t *testing.T) {
 	if gotAddr != "192.168.86.188" || gotPort != 3000 {
 		t.Fatalf("after retry refresh: target = %s:%d, want 192.168.86.188:3000", gotAddr, gotPort)
 	}
+}
+
+func TestSyncStackReprobesTLSOnLANAddressChange(t *testing.T) {
+	useTestLANNetwork(t)
+	useTestHostIPv4s(t, "198.51.100.10")
+	m := newProbeMockProxy(t, map[string]bool{
+		"198.51.100.55:8080": true,
+	})
+	m.probeResp = map[string]probeResult{
+		"198.51.100.55:8080": {Reachable: true, HTTPS: false, UntrustedCert: false},
+		"198.51.100.66:8443": {Reachable: true, HTTPS: true, UntrustedCert: true},
+	}
+
+	var h providerHost
+	h.ID, h.Name, h.Access, h.Ref = "h1", "app", "home", nameRef("t-lan-reprobe")
+	// Old colliding target had stale HTTPS=true, AcceptUntrusted=true.
+	h.Target.Address, h.Target.Port = "198.51.100.2", 8080
+	h.Target.HTTPS, h.Target.AcceptUntrusted = true, true
+	m.hosts = []providerHost{h}
+	p := m.provider(t)
+	ctx := context.Background()
+
+	st := &stack.Stack{
+		Name:    "t-lan-reprobe",
+		Compose: "services:\n  web:\n    image: app:latest\n    x-fjord-published:\n      - \"8080:8080\"\n    networks:\n      lan:\n        ipv4_address: 198.51.100.55\nnetworks:\n  lan:\n    external: true\nx-fjord:\n  web_port: \"8080\"\n",
+	}
+	status := engine.StackStatus{
+		State: "running",
+		Containers: []engine.ContainerStatus{
+			{Name: "t-lan-reprobe-web-1", Service: "web", State: "running", Addresses: map[string]string{"lan": "198.51.100.55"}},
+		},
+	}
+	if err := p.syncStack(ctx, st, status); err != nil {
+		t.Fatalf("syncStack to plain HTTP LAN IP: %v", err)
+	}
+	got := m.hosts[0].Target
+	if got.Address != "198.51.100.55" || got.Port != 8080 || got.HTTPS || got.AcceptUntrusted {
+		t.Fatalf("after move to plain HTTP LAN IP: target = %+v, want 198.51.100.55:8080 https=false acceptUntrusted=false", got)
+	}
+
+	// Steady state at the same LAN IP and port does not re-probe.
+	m.probed = nil
+	if err := p.syncStack(ctx, st, status); err != nil {
+		t.Fatalf("syncStack steady: %v", err)
+	}
+	if len(m.probed) != 0 {
+		t.Fatalf("expected zero probes when LAN target unchanged, got %v", m.probed)
+	}
+
+	// Moving to a self-signed TLS LAN target updates HTTPS and AcceptUntrusted to true.
+	st.Compose = "services:\n  web:\n    image: app:latest\n    x-fjord-published:\n      - \"8443:8443\"\n    networks:\n      lan:\n        ipv4_address: 198.51.100.66\nnetworks:\n  lan:\n    external: true\nx-fjord:\n  web_port: \"8443\"\n"
+	status.Containers[0].Addresses = map[string]string{"lan": "198.51.100.66"}
+	if err := p.syncStack(ctx, st, status); err != nil {
+		t.Fatalf("syncStack to HTTPS LAN IP: %v", err)
+	}
+	got = m.hosts[0].Target
+	if got.Address != "198.51.100.66" || got.Port != 8443 || !got.HTTPS || !got.AcceptUntrusted {
+		t.Fatalf("after move to HTTPS LAN IP: target = %+v, want 198.51.100.66:8443 https=true acceptUntrusted=true", got)
+	}
+}
+
+func TestSyncTargetsRetriesUntilNewLANIPReachableForTLSReprobe(t *testing.T) {
+	useTestLANNetwork(t)
+	useTestHostIPv4s(t, "198.51.100.10")
+
+	prevDelays := syncTargetRetryDelays
+	syncTargetRetryDelays = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond}
+	t.Cleanup(func() { syncTargetRetryDelays = prevDelays })
+
+	m := newProbeMockProxy(t, nil)
+	m.onProbe = func(target string, call int) (probeResult, bool) {
+		if call == 1 {
+			return probeResult{Reachable: false}, true
+		}
+		return probeResult{Reachable: true, HTTPS: false, UntrustedCert: false}, true
+	}
+
+	root := t.TempDir()
+	ensureInstance(root)
+	instanceID = loadSettings(root).Instance.ID
+	if err := saveNamesLinkKey(root, "k"); err != nil {
+		t.Fatal(err)
+	}
+	settings := loadSettings(root)
+	settings.NamesLink = &NamesLink{URL: m.srv.URL, ProxyName: "example.com"}
+	if err := saveSettings(root, settings); err != nil {
+		t.Fatal(err)
+	}
+
+	var h providerHost
+	h.ID, h.Name, h.Access, h.Ref = "h1", "app", "home", nameRef("t-lan-boot")
+	h.Target.Address, h.Target.Port = "198.51.100.2", 8080
+	h.Target.HTTPS, h.Target.AcceptUntrusted = true, true
+	m.hosts = []providerHost{h}
+
+	compose := "services:\n  web:\n    image: app:latest\n    x-fjord-published:\n      - \"8080:8080\"\n    networks:\n      lan:\n        ipv4_address: 198.51.100.77\nnetworks:\n  lan:\n    external: true\nx-fjord:\n  web_port: \"8080\"\n"
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	if err := mgr.Save(&stack.Stack{Name: "t-lan-boot", Compose: compose}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("t-lan-boot", &stack.State{SchemaVersion: 1, Engine: "podman", DesiredState: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	status := engine.StackStatus{
+		State: "running",
+		Containers: []engine.ContainerStatus{
+			{Name: "t-lan-boot-web-1", Service: "web", State: "running", Addresses: map[string]string{"lan": "198.51.100.77"}},
+		},
+	}
+	be := &dynamicStatusBackend{Backend: engine.Unavailable("podman"), status: status}
+	s := &server{
+		manager:   mgr,
+		fjordRoot: root,
+		backends:  map[string]engine.Backend{"podman": be},
+		defEngine: "podman",
+	}
+	if lp, err := s.findProvider(context.Background()); err != nil || lp == nil {
+		t.Fatalf("findProvider: %v", err)
+	} else if _, _, err := lp.status(context.Background()); err != nil {
+		t.Fatalf("pin: %v", err)
+	}
+
+	st, err := mgr.Get("t-lan-boot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.syncTargets(st, status)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		got := m.hosts[0].Target
+		m.mu.Unlock()
+		if got.Address == "198.51.100.77" && !got.HTTPS && !got.AcceptUntrusted {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	m.mu.Lock()
+	got := m.hosts[0].Target
+	m.mu.Unlock()
+	t.Fatalf("after retry re-probe: target = %+v, want 198.51.100.77:8080 https=false acceptUntrusted=false", got)
 }
