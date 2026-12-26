@@ -37,7 +37,7 @@ const detail = async (page) => (await page.request.get(BASE + '/api/stacks/' + N
     await warn.waitFor({ timeout: 30000 }).catch(() => {});
     const warnText = await warn.innerText().catch(() => '');
     await page.screenshot({ path: '/out/arch-wizard.png', fullPage: true });
-    note('wizard: says the tag has no build here', /:latest-aarch64 has no build for this host \(freebsd\/amd64\) — it is built for freebsd\/arm64/.test(warnText), `"${warnText}"`);
+    note('wizard: says the tag has no build here', /:latest-aarch64 has no build for this host \(freebsd\/amd64\); it is built for freebsd\/arm64\./.test(warnText), `"${warnText}"`);
     note('wizard: Install held, with the reason', (await install.isDisabled()) && (await install.getAttribute('title')) === warnText, `disabled ${await install.isDisabled()}, title "${await install.getAttribute('title')}"`);
     await custom.fill('');
     await page.getByText(/has no build for this host/).first().waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
@@ -102,7 +102,7 @@ const detail = async (page) => (await page.request.get(BASE + '/api/stacks/' + N
     await page.screenshot({ path: '/out/arch-apply.png', fullPage: true });
     console.log('--- Apply output:\n' + applied.split('\n').filter((l) => /\$ podman|\[error\]|\[warn\]|WARNING/.test(l)).join('\n') + '\n---');
     note('Apply: pulled the tag first', /\$ podman pull ghcr.io\/daemonless\/openspeedtest:latest-aarch64/.test(applied), 'podman pull line');
-    note('Apply: judged by the image, said as an [error]', /\[error\] openspeedtest: ghcr.io\/daemonless\/openspeedtest:latest-aarch64 is built for freebsd\/arm64; this host is freebsd\/amd64/.test(applied) && /\[error\] not started: pick a version built for freebsd\/amd64/.test(applied), 'error lines');
+    note('Apply: judged by the image, said as an [error]', /\[error\] openspeedtest: ghcr\.io\/daemonless\/openspeedtest:latest-aarch64 is built for freebsd\/arm64; expected freebsd\/amd64, so it cannot run here/.test(applied) && /\[error\] not started: pick a version built for freebsd\/amd64/.test(applied), 'error lines');
     d = await detail(page);
     note('Apply: the running container was left alone', d.status?.state === 'running' && d.status.containers[0]?.id === before, `${d.status?.state}, ${before.slice(0, 12)} -> ${(d.status?.containers?.[0]?.id || '').slice(0, 12)}`);
     note('Apply: still pending, banner still up', (d.state?.pending_services || []).includes('openspeedtest') && (await page.getByText(/still use the old configuration/).isVisible()), `pending ${(d.state?.pending_services || []).join(',')}`);

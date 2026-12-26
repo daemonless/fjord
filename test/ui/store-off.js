@@ -15,15 +15,15 @@ const note = (id, ok, msg) => console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${msg}
   const body = await page.locator('body').innerText();
   note('the store says no catalog is turned on', /No catalogs are turned on/.test(body), (body.match(/No catalogs[^\n]*/) || ['not said'])[0]);
   note('no Fetch button', !/Fetch Catalogs/.test(body), /Fetch Catalogs/.test(body) ? 'Fetch Catalogs still offered' : 'none');
-  const open = page.getByRole('button', { name: 'Open Catalogs settings' });
+  const open = page.getByRole('button', { name: 'Catalog settings' });
   const offered = await open.isVisible().catch(() => false);
-  note('a button to Settings is offered', offered, offered ? 'Open Catalogs settings' : 'missing');
+  note('a button to Settings is offered', offered, offered ? 'Catalog settings' : 'missing');
   if (offered) {
     await open.click();
     await sleep(1500);
     await page.screenshot({ path: '/out/store-off-2.png', fullPage: true });
-    const there = await page.getByRole('heading', { name: 'Catalogs' }).isVisible().catch(() => false);
-    note('it lands on Settings, Catalogs', there && /#\/settings\/catalogs$/.test(page.url()), `${page.url().replace(/.*#/, '#')}${there ? '' : ', no Catalogs heading'}`);
+    const there = await page.getByRole('tab', { name: 'Catalogs', selected: true }).isVisible().catch(() => false);
+    note('it lands on Settings, Catalogs', there && /#\/settings\/catalogs$/.test(page.url()), `${page.url().replace(/.*#/, '#')}${there ? '' : ', Catalogs tab not selected'}`);
   }
   await b.close();
 })();

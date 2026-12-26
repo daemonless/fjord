@@ -16,11 +16,10 @@ async function getRP(page, name) {
   return (await page.request.get(`${BASE}/api/stacks/${name}/restore-points`)).json();
 }
 
-async function waitJobsDone(page, kind) {
+async function waitScheduleDone(page, prevAt) {
   for (let i = 0; i < 60; i++) {
-    const j = (await (await page.request.get(`${BASE}/api/jobs`)).json()).jobs || [];
-    const hit = j.find((x) => x.kind === kind);
-    if (hit && hit.status !== 'running') return hit;
+    const s = await (await page.request.get(`${BASE}/api/settings/restore-points`)).json();
+    if (!s.running && s.last?.at && s.last.at !== prevAt) return s.last;
     await sleep(1000);
   }
   return null;
@@ -123,24 +122,30 @@ async function waitJobsDone(page, kind) {
       const rpAfterPol = await getRP(page, 't-rp');
       note('per-stack policy set to Daily', rpAfterPol.policy === 'daily', `policy=${rpAfterPol.policy}`);
 
-      // 2. Run Daily restore points now from Settings -> Maintenance.
-      for (const j of ((await (await page.request.get(`${BASE}/api/jobs`)).json()).jobs || [])) {
-        await page.request.post(`${BASE}/api/jobs/${j.id}/dismiss`, { headers: { Origin: BASE } }).catch(() => {});
+      // Stop syncthing before checking unchanged-skip so background writes
+      // between runs do not legitimately trigger a new snapshot.
+      await page.request.post(`${BASE}/api/stacks/t-rp/down`, { headers: { Origin: BASE } }).catch(() => {});
+      for (let i = 0; i < 30; i++) {
+        const d = await getDetail(page, 't-rp');
+        if (!d?.busy && d?.status?.state !== 'running') break;
+        await sleep(1000);
       }
+
+      // 2. Run Daily restore points now from Settings -> Maintenance.
+      const beforeRun1 = (await (await page.request.get(`${BASE}/api/settings/restore-points`)).json()).last?.at || '';
       await openPage(page, BASE + '/?t=' + Date.now() + '#/settings/maintenance');
       await sleep(1200);
       const rpRunBtn = page.getByText('Daily restore points').locator('xpath=ancestor::div[.//button][1]').getByRole('button', { name: 'Run now', exact: true });
       await rpRunBtn.click();
-      const job1 = await waitJobsDone(page, 'restore-points');
-      note('daily restore points Run now completed', job1?.status === 'done', job1 ? `${job1.status}: ${job1.summary}` : 'timeout');
+      const run1 = await waitScheduleDone(page, beforeRun1);
+      note('daily restore points Run now completed', !!run1 && (run1.failed || 0) === 0, run1 ? `${run1.saved} saved, ${run1.skipped} skipped, ${run1.failed} failed` : 'timeout');
 
-      // Dismiss and run again unchanged -> should skip unchanged (not add another daily snap).
-      if (job1) await page.request.post(`${BASE}/api/jobs/${job1.id}/dismiss`, { headers: { Origin: BASE } }).catch(() => {});
+      // Run again unchanged -> should skip unchanged (not add another daily snap).
       const snapsBefore = ((await getRP(page, 't-rp')).snapshots || []).length;
       await rpRunBtn.click();
-      const job2 = await waitJobsDone(page, 'restore-points');
+      const run2 = await waitScheduleDone(page, run1?.at || beforeRun1);
       const snapsAfter = ((await getRP(page, 't-rp')).snapshots || []).length;
-      note('second daily run skips unchanged without duplicate snapshot', job2?.status === 'done' && snapsAfter === snapsBefore, `${job2?.summary}; snaps ${snapsBefore}->${snapsAfter}`);
+      note('second daily run skips unchanged without duplicate snapshot', !!run2 && (run2.failed || 0) === 0 && snapsAfter === snapsBefore, `${run2 ? `${run2.saved} saved, ${run2.skipped} skipped` : 'timeout'}; snaps ${snapsBefore}->${snapsAfter}`);
 
       // 3. Delete t-rp keeping its app data (default unchecked), then clean it up from System -> Cleanup.
       await openPage(page, BASE + '/?t=' + Date.now() + '#/stacks/t-rp');
