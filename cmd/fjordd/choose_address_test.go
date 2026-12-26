@@ -118,7 +118,96 @@ func TestChooseAddressLeavesAHeldAddress(t *testing.T) {
 }
 
 func TestOnlyLANNetworks(t *testing.T) {
-	if onTheLAN(hostnet.Network{Type: "bridge"}) || !onTheLAN(hostnet.Network{Type: "macvlan"}) {
-		t.Error("only macvlan/ipvlan networks are on the LAN")
+	if onTheLAN(hostnet.Network{Type: "bridge"}) || !onTheLAN(hostnet.Network{Type: "macvlan"}) || !onTheLAN(hostnet.Network{Type: hostnet.LANType}) {
+		t.Error("only epair/macvlan/ipvlan networks are on the LAN")
+	}
+}
+
+func TestChooseAddressFreeBSDNetavarkPoolWithoutLeaseRange(t *testing.T) {
+	root := t.TempDir()
+	netDir := filepath.Join(root, "networks")
+	if err := os.MkdirAll(netDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Unmanaged bridge pool on FreeBSD with no lease_range (whole /24 starting at .2).
+	netJSON := `{
+  "name": "lanpool0",
+  "driver": "bridge",
+  "network_interface": "lanbridge",
+  "subnets": [{"subnet": "198.51.100.0/24", "gateway": "198.51.100.1"}],
+  "options": {"mode": "unmanaged"},
+  "ipam_options": {"driver": "host-local"}
+}`
+	if err := os.WriteFile(filepath.Join(netDir, "lanpool0.json"), []byte(netJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hostnet.UseNetavark(netDir))
+	// Parse as FreeBSD unmanaged bridge regardless of test OS.
+	oldA, oldC, oldL := addressAnswers, wireCheckable, linuxHost
+	wireCheckable = func() bool { return true }
+	linuxHost = false
+	t.Cleanup(func() { addressAnswers, wireCheckable, linuxHost = oldA, oldC, oldL })
+
+	n, ok := hostnet.Get("lanpool0")
+	if !ok {
+		t.Fatal("hostnet.Get(lanpool0) failed")
+	}
+	if n.Type != hostnet.LANType {
+		// On Linux CI, parseNetavark only maps unmanaged bridge -> LANType on GOOS=freebsd;
+		// verify explicit epair driver works across OSes and test >8 held low addresses.
+		epairJSON := strings.Replace(netJSON, `"driver": "bridge"`, `"driver": "epair"`, 1)
+		if err := os.WriteFile(filepath.Join(netDir, "lanpool0.json"), []byte(epairJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stacks := filepath.Join(root, "stacks")
+	if err := os.MkdirAll(filepath.Join(stacks, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	compose := "services:\n  web:\n    image: x\n    networks:\n      - lanpool0\nnetworks:\n  lanpool0:\n    external: true\n"
+	if err := os.WriteFile(filepath.Join(stacks, "app", "compose.yaml"), []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stacks, "app", "state.json"), []byte(`{"schema_version":1,"engine":"podman"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{
+		manager:   stack.NewManager(stacks),
+		fjordRoot: root,
+		backends:  map[string]engine.Backend{"podman": liveEngine{engine.Unavailable("podman"), nil}},
+	}
+
+	// Simulate 10 low static LAN hosts (.2 through .11) answering ARP so we also
+	// verify chooseAddresses steps past more than 8 occupied addresses.
+	heldOnWire := map[string]bool{
+		"198.51.100.2":  true,
+		"198.51.100.3":  true,
+		"198.51.100.4":  true,
+		"198.51.100.5":  true,
+		"198.51.100.6":  true,
+		"198.51.100.7":  true,
+		"198.51.100.8":  true,
+		"198.51.100.9":  true,
+		"198.51.100.10": true,
+		"198.51.100.11": true,
+	}
+	addressAnswers = func(_ context.Context, iface, ip string) (bool, bool) {
+		if iface != "lanbridge" {
+			t.Errorf("probed interface %q, want lanbridge", iface)
+		}
+		return heldOnWire[ip], true
+	}
+
+	st, err := s.manager.Get("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := s.chooseAddresses(context.Background(), st)
+	if got := pinnedIP(t, s, "app", "web"); got != "198.51.100.12" {
+		t.Fatalf("pinned %q, want 198.51.100.12 (note=%q)", got, note)
+	}
+	if !strings.Contains(note, "198.51.100.2") {
+		t.Fatalf("expected note to mention skipped .2, got %q", note)
 	}
 }
