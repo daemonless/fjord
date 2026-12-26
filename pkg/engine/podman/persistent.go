@@ -59,14 +59,18 @@ func (b *Backend) containerRunning(ctx context.Context, name string) bool {
 	return err == nil && strings.TrimSpace(string(out)) == "true"
 }
 
-func validatePodmanVolumeSpec(v compose.VolMount, forbidRoot string) (spec, canonKey string, err error) {
+func validatePodmanVolumeSpec(v compose.VolMount, forbidRoot string) (spec, dst, canonKey string, err error) {
+	return validatePodmanVolumeSpecForOS(v, forbidRoot, runtime.GOOS)
+}
+
+func validatePodmanVolumeSpecForOS(v compose.VolMount, forbidRoot, hostOS string) (spec, dst, canonKey string, err error) {
 	rawSrc := strings.TrimSpace(v.Source)
 	if rawSrc == "" {
 		rawSrc = strings.TrimSpace(v.Name)
 	}
 	rawDst := strings.TrimSpace(v.Dest)
 	if rawSrc == "" || rawDst == "" {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	var safeOpts []string
 	if v.ReadOnly {
@@ -75,25 +79,34 @@ func validatePodmanVolumeSpec(v compose.VolMount, forbidRoot string) (spec, cano
 	for _, o := range v.Options {
 		o = strings.TrimSpace(o)
 		switch o {
-		case "", "rw":
+		case "":
+			return "", "", "", fmt.Errorf("%w: empty mount option for %q", engine.ErrInvalidInput, rawDst)
+		case "rw":
 		case "ro":
 			if !slices.Contains(safeOpts, "ro") {
 				safeOpts = append(safeOpts, "ro")
 			}
-		case "z", "Z", "rslave", "rshared", "rprivate", "slave", "shared", "private":
+		case "z", "Z":
+			if hostOS != "linux" {
+				return "", "", "", fmt.Errorf("%w: SELinux mount option %q is only supported on Linux hosts; remove :%s", engine.ErrInvalidInput, o, o)
+			}
+			if !slices.Contains(safeOpts, o) {
+				safeOpts = append(safeOpts, o)
+			}
+		case "rslave", "rshared", "rprivate", "slave", "shared", "private":
 			if !slices.Contains(safeOpts, o) {
 				safeOpts = append(safeOpts, o)
 			}
 		default:
-			return "", "", fmt.Errorf("%w: unsupported mount option %q", engine.ErrInvalidInput, o)
+			return "", "", "", fmt.Errorf("%w: unsupported mount option %q", engine.ErrInvalidInput, o)
 		}
 	}
 
-	var src, dst string
+	var src string
 	if strings.HasPrefix(rawSrc, "/") {
 		s, d, ro, verr := engine.ValidateJailMount(rawSrc+":"+rawDst, forbidRoot)
 		if verr != nil {
-			return "", "", verr
+			return "", "", "", verr
 		}
 		if ro && !slices.Contains(safeOpts, "ro") {
 			safeOpts = append([]string{"ro"}, safeOpts...)
@@ -101,19 +114,19 @@ func validatePodmanVolumeSpec(v compose.VolMount, forbidRoot string) (spec, cano
 		src, dst = s, d
 	} else {
 		if !engine.ValidVolumeName(rawSrc) {
-			return "", "", fmt.Errorf("%w: invalid volume name %q", engine.ErrInvalidInput, rawSrc)
+			return "", "", "", fmt.Errorf("%w: invalid volume name %q", engine.ErrInvalidInput, rawSrc)
 		}
 		if !strings.HasPrefix(rawDst, "/") {
-			return "", "", fmt.Errorf("%w: volume destination %q must be absolute", engine.ErrInvalidInput, rawDst)
+			return "", "", "", fmt.Errorf("%w: volume destination %q must be absolute", engine.ErrInvalidInput, rawDst)
 		}
 		for _, seg := range strings.Split(rawDst, "/") {
 			if seg == ".." {
-				return "", "", fmt.Errorf("%w: volume destination %q must not contain '..'", engine.ErrInvalidInput, rawDst)
+				return "", "", "", fmt.Errorf("%w: volume destination %q must not contain '..'", engine.ErrInvalidInput, rawDst)
 			}
 		}
 		dst = filepath.Clean(rawDst)
 		if dst == "/" {
-			return "", "", fmt.Errorf("%w: mounting volume at '/' is not allowed", engine.ErrInvalidInput)
+			return "", "", "", fmt.Errorf("%w: mounting volume at '/' is not allowed", engine.ErrInvalidInput)
 		}
 		src = rawSrc
 	}
@@ -138,7 +151,7 @@ func validatePodmanVolumeSpec(v compose.VolMount, forbidRoot string) (spec, cano
 		optTail = ":" + strings.Join(nonRO, ",")
 	}
 	canonKey = src + "|" + dst + "|" + rwFlag + optTail
-	return spec, canonKey, nil
+	return spec, dst, canonKey, nil
 }
 
 // CreateJail creates and starts a persistent Podman container whose writable
@@ -212,19 +225,12 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		}
 	}
 
-	for _, m := range spec.Mounts {
-		if strings.TrimSpace(m) == "" {
-			continue
-		}
-		src, dst, ro, merr := engine.ValidateJailMount(m, forbidRoot)
-		if merr != nil {
-			fmt.Fprintf(out, "[error] %v\n", merr)
-			return merr
-		}
-		vspec := src + ":" + dst
-		if ro {
-			vspec += ":ro"
-		}
+	cleanMounts, merr := engine.ValidateJailMounts(spec.Mounts, forbidRoot)
+	if merr != nil {
+		fmt.Fprintf(out, "[error] %v\n", merr)
+		return merr
+	}
+	for _, vspec := range cleanMounts {
 		args = append(args, "-v", vspec)
 	}
 
@@ -435,12 +441,17 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 
 	var volSpecs []string
 	wantMounts := map[string]bool{}
+	seenDst := map[string]bool{}
 	for _, v := range svc.Volumes {
-		vspec, key, verr := validatePodmanVolumeSpec(v, forbidRoot)
+		vspec, dst, key, verr := validatePodmanVolumeSpec(v, forbidRoot)
 		if verr != nil {
 			return verr
 		}
 		if vspec != "" {
+			if seenDst[dst] {
+				return fmt.Errorf("%w: duplicate mount destination %q", engine.ErrInvalidInput, dst)
+			}
+			seenDst[dst] = true
 			volSpecs = append(volSpecs, vspec)
 			wantMounts[key] = true
 		}

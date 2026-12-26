@@ -27,7 +27,14 @@ func sameOrigin(r *http.Request) bool {
 	}
 	check := func(raw string) bool {
 		u, err := url.Parse(raw)
-		if err != nil || u.Host == "" {
+		if err != nil || u.Host == "" || u.User != nil {
+			return false
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return false
+		}
+		if r.TLS != nil && scheme != "https" {
 			return false
 		}
 		return strings.EqualFold(u.Host, r.Host)

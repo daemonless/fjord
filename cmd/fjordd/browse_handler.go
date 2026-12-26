@@ -46,10 +46,23 @@ func (s *server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 // are always directories). Defaults to the fjord root's parent so the picker
 // opens somewhere sensible. Only directories are listed; symlinks are followed
 // via os.Stat so mounted trees resolve.
+func hasPathControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *server) browseList(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	if path == "" {
 		path = "/"
+	}
+	if hasPathControlChars(path) {
+		http.Error(w, "invalid path", http.StatusBadRequest)
+		return
 	}
 	path = filepath.Clean(path)
 	if !filepath.IsAbs(path) {
@@ -108,6 +121,14 @@ func (s *server) browseMkdir(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Path, Name string }
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	if hasPathControlChars(req.Path) {
+		http.Error(w, "invalid path", http.StatusBadRequest)
+		return
+	}
+	if hasPathControlChars(req.Name) {
+		http.Error(w, "invalid directory name", http.StatusBadRequest)
 		return
 	}
 	base := filepath.Clean(req.Path)

@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/daemonless/fjord/pkg/compose"
+	"github.com/daemonless/fjord/pkg/engine"
 )
 
 type stubDoer func(*http.Request) (*http.Response, error)
@@ -61,5 +66,20 @@ func TestResolvePodmanGraphStorageZFS(t *testing.T) {
 		st.Path != "/var/db/containers/storage/zfs/graph/8847cd2a" ||
 		st.WritableBytes != 172032 || st.TotalBytes != 75296768 {
 		t.Fatalf("unexpected ZFS JailStorage: %+v", st)
+	}
+}
+
+func TestValidatePodmanVolumeSpecForOSSELinuxAndEmptyOption(t *testing.T) {
+	vol := compose.VolMount{Source: "/mnt/data", Dest: "/data", Options: []string{"z"}}
+	if _, _, _, err := validatePodmanVolumeSpecForOS(vol, "/var/db/fjord", "freebsd"); !errors.Is(err, engine.ErrInvalidInput) || !strings.Contains(err.Error(), "SELinux") {
+		t.Fatalf("freebsd :z got %v, want ErrInvalidInput mentioning SELinux", err)
+	}
+	spec, dst, _, err := validatePodmanVolumeSpecForOS(vol, "/var/db/fjord", "linux")
+	if err != nil || spec != "/mnt/data:/data:z" || dst != "/data" {
+		t.Fatalf("linux :z got (%q, %q, %v)", spec, dst, err)
+	}
+	emptyOpt := compose.VolMount{Source: "/mnt/data", Dest: "/data", Options: []string{"ro", ""}}
+	if _, _, _, err := validatePodmanVolumeSpecForOS(emptyOpt, "/var/db/fjord", "linux"); !errors.Is(err, engine.ErrInvalidInput) {
+		t.Fatalf("empty option got %v, want ErrInvalidInput", err)
 	}
 }

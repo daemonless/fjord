@@ -14,20 +14,23 @@ import (
 // stateSchemaVersion is written into every state.json we persist.
 const stateSchemaVersion = 1
 
-// validName matches safe stack names -- rejects "..", "/", and anything
-// else that could escape StacksDir when joined into a filesystem path.
-var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+// validName matches safe stack names: must start with an ASCII letter or
+// digit (no leading "-" CLI flag injection) and stay within 63 characters
+// (RFC 1123, interface, and jail limits).
+var validName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
 
-// ErrInvalidName is returned when a stack name fails validName.
+// ErrInvalidName is returned when a stack name fails ValidName.
 var ErrInvalidName = fmt.Errorf("invalid stack name")
 
 // ErrDeleting is Replace refusing a stack whose delete has begun.
 var ErrDeleting = fmt.Errorf("stack is being deleted")
 
-// ValidName reports whether name is safe to use as a stack directory / volume
-// path component (no traversal, no separators). Callers that build host paths
-// from a caller-supplied name must check this first.
-func ValidName(name string) bool { return validName.MatchString(name) }
+// ValidName reports whether name is safe to use as a stack directory, route
+// segment, or volume path component (no traversal, separators, leading dash,
+// overlong names, or reserved route names).
+func ValidName(name string) bool {
+	return validName.MatchString(name) && !strings.EqualFold(name, "reorder")
+}
 
 // validDisplayName is what a human may call a stack: letters, digits, spaces
 // and . _ - (no control chars, no slashes), up to 64 runes. Paths never use
@@ -632,6 +635,15 @@ func Slug(name, fallback string) string {
 // The id stays taken until release, which the caller defers past its Save:
 // "exists" alone left it free until then, so two installs at once both got
 // "radarr" and the second wrote over the first.
+func suffixedID(base string, n int) string {
+	suffix := fmt.Sprintf("-%d", n)
+	prefix := base
+	if len(prefix)+len(suffix) > 63 {
+		prefix = strings.TrimRight(prefix[:63-len(suffix)], "-_")
+	}
+	return prefix + suffix
+}
+
 func (m *Manager) AllocateName(name, fallback string) (id string, release func()) {
 	base := Slug(name, fallback)
 	if !ValidName(base) || base == "" {
@@ -644,7 +656,7 @@ func (m *Manager) AllocateName(name, fallback string) (id string, release func()
 				return id, func() { m.reserved.Delete(id) }
 			}
 		}
-		id = fmt.Sprintf("%s-%d", base, n)
+		id = suffixedID(base, n)
 	}
 }
 
@@ -662,7 +674,7 @@ func (m *Manager) NextName(name, fallback string) string {
 				return id
 			}
 		}
-		id = fmt.Sprintf("%s-%d", base, n)
+		id = suffixedID(base, n)
 	}
 }
 
@@ -868,7 +880,7 @@ func lockIn(locks *sync.Map, name string) func() {
 }
 
 func (m *Manager) saveState(name string, st *State) error {
-	if !validName.MatchString(name) {
+	if !ValidName(name) {
 		return ErrInvalidName
 	}
 	st.SchemaVersion = stateSchemaVersion
