@@ -56,6 +56,10 @@ type leftoverDir struct {
 // or not. The last matters: on jupiter /containers also holds the data of
 // containers Ansible runs, which no fjord stack knows about.
 func (s *server) findLeftovers(ctx context.Context) (leftovers, error) {
+	return s.listLeftovers(ctx, true)
+}
+
+func (s *server) listLeftovers(ctx context.Context, includeDetails bool) (leftovers, error) {
 	out := leftovers{Folders: []leftoverDir{}}
 	stacks := map[string]bool{}
 	var used []string
@@ -121,9 +125,11 @@ func (s *server) findLeftovers(ctx context.Context) (leftovers, error) {
 			f := leftoverDir{Name: e.Name()}
 			if d, ok := mounted[dir]; ok && d.Stack == e.Name() {
 				f.dataDir, f.tag = dataDir{Path: dir, Dataset: d.Name, Bytes: d.UsedBytes}, d.Stack
-			} else {
+			} else if includeDetails {
 				n, more := dirSize(dir, time.Second)
 				f.dataDir = dataDir{Path: dir, Bytes: n, More: more}
+			} else {
+				f.dataDir = dataDir{Path: dir}
 			}
 			listed[dir] = true
 			out.Folders = append(out.Folders, f)
@@ -144,7 +150,19 @@ func (s *server) findLeftovers(ctx context.Context) (leftovers, error) {
 			dataDir: dataDir{Path: mp, Dataset: d.Name, Bytes: d.UsedBytes}, Name: d.Stack, tag: d.Stack,
 		})
 	}
-	s.describeLeftovers(ctx, &out, listed)
+	if includeDetails {
+		s.describeLeftovers(ctx, &out, listed)
+	} else {
+		for _, r := range loadKeptRecords(s.fjordRoot) {
+			if r.SetAside && !listed[r.Path] && isRealDir(r.Path) {
+				out.Folders = append(out.Folders, leftoverDir{
+					dataDir: dataDir{Path: r.Path},
+					Name:    r.Name, AppID: r.AppID, Catalog: r.Catalog, Version: r.Version,
+					SetAside: true, Until: r.Until,
+				})
+			}
+		}
+	}
 	sort.Slice(out.Folders, func(i, j int) bool { return out.Folders[i].Path < out.Folders[j].Path })
 	return out, nil
 }
@@ -275,13 +293,19 @@ func (s *server) handleLeftovers(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "path required", 400)
 			return
 		}
-		found, err := s.findLeftovers(ctx)
+		cleanPath := filepath.Clean(req.Path)
+		if !s.beginLeftoverDelete(cleanPath) {
+			http.Error(w, cleanPath+" is already being removed", http.StatusConflict)
+			return
+		}
+		defer s.endLeftoverDelete(cleanPath)
+		found, err := s.listLeftovers(ctx, false)
 		if err != nil {
 			http.Error(w, "not removed: could not work out what is in use: "+err.Error(), 500)
 			return
 		}
 		for _, f := range found.Folders {
-			if f.Path == filepath.Clean(req.Path) {
+			if f.Path == cleanPath {
 				if err := s.removeLeftover(ctx, f); err != nil {
 					http.Error(w, "could not remove "+f.Path+": "+err.Error(), 500)
 					return

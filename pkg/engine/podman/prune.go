@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,26 @@ type diskImageEntry struct {
 	Names      []string
 }
 
+const diskUsageCacheTTL = 60 * time.Second
+
+type diskUsageCache struct {
+	mu      sync.Mutex
+	rows    []engine.DiskRow
+	fetched time.Time
+}
+
+// InvalidateDiskUsage clears the cached DiskUsage report so the next call
+// re-queries podman.
+func (b *Backend) InvalidateDiskUsage() {
+	if b == nil {
+		return
+	}
+	b.dfCache.mu.Lock()
+	b.dfCache.rows = nil
+	b.dfCache.fetched = time.Time{}
+	b.dfCache.mu.Unlock()
+}
+
 // DiskUsage builds the df report from the cheap listings. `podman system df`
 // (CLI and API alike) walks every layer and container to size them and takes
 // 10-30 s on a host with a few dozen images -- switching engines on the
@@ -31,7 +52,20 @@ type diskImageEntry struct {
 // second. Image bytes are exact (per-image Size; "unused" = no container on
 // it, which is what `image prune -a` reclaims). Containers and volumes are
 // reported as counts: sizing them is the slow part.
+// Results are cached briefly so tab switches and engine toggles stay fast on
+// hosts with hundreds of ZFS-backed images.
 func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
+	if b != nil {
+		b.dfCache.mu.Lock()
+		if len(b.dfCache.rows) > 0 && time.Since(b.dfCache.fetched) < diskUsageCacheTTL {
+			cached := make([]engine.DiskRow, len(b.dfCache.rows))
+			copy(cached, b.dfCache.rows)
+			b.dfCache.mu.Unlock()
+			return cached, nil
+		}
+		b.dfCache.mu.Unlock()
+	}
+
 	var (
 		imgs     []diskImageEntry
 		ctrs     []psEntry
@@ -131,7 +165,16 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		Type: "Local Volumes", Total: len(vols), Active: len(vols) - len(dangling),
 		Size: "-", Reclaimable: fmt.Sprintf("%d unused", len(dangling)), RawReclaimable: int64(len(dangling)),
 	}
-	return []engine.DiskRow{images, containers, volumes}, nil
+	rows := []engine.DiskRow{images, containers, volumes}
+	if b != nil {
+		saved := make([]engine.DiskRow, len(rows))
+		copy(saved, rows)
+		b.dfCache.mu.Lock()
+		b.dfCache.rows = saved
+		b.dfCache.fetched = time.Now()
+		b.dfCache.mu.Unlock()
+	}
+	return rows, nil
 }
 
 func isDanglingImage(names []string) bool {
@@ -164,8 +207,14 @@ func (b *Backend) listViaSocketOrCLI(ctx context.Context, sockURL string, v any,
 
 // listJSON runs `podman <args>` and decodes its JSON output into v.
 func listJSON(ctx context.Context, v any, args ...string) error {
-	out, err := exec.CommandContext(ctx, "podman", args...).Output()
+	cmd := exec.CommandContext(ctx, "podman", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
+		if msg := bestErrorLine(stderr.String()); msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
 		return err
 	}
 	return json.Unmarshal(out, v)
@@ -258,6 +307,7 @@ func (b *Backend) PruneCapabilities() engine.PruneCapabilities {
 // Buildah containers, so Build cleanup removes only non-appjail external build
 // containers instead of running `podman system prune --build` blindly.
 func (b *Backend) Prune(ctx context.Context, opts engine.PruneOptions) (engine.PruneReport, error) {
+	defer b.InvalidateDiskUsage()
 	var out strings.Builder
 	var errs []string
 	sock := ""
@@ -387,4 +437,24 @@ func firstNonEmptyLine(s string) string {
 		}
 	}
 	return s
+}
+
+func bestErrorLine(s string) string {
+	last := ""
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "error:") || strings.HasPrefix(lower, "fatal:") || strings.Contains(lower, "level=error") || strings.Contains(lower, "level=fatal") {
+			return line
+		}
+		if !strings.Contains(lower, "level=warning") && !strings.Contains(lower, "level=info") && !strings.Contains(lower, "level=debug") {
+			last = line
+		} else if last == "" {
+			last = line
+		}
+	}
+	return last
 }

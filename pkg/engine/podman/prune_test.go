@@ -128,3 +128,38 @@ func TestPruneBuildSkipsAppJailExternalContainersAndSurfacesErrors(t *testing.T)
 		t.Fatal("expected Prune error when podman exits 125")
 	}
 }
+
+func TestDiskUsageCachesAndInvalidates(t *testing.T) {
+	calls := 0
+	b := &Backend{
+		http: pruneDoerFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/v4.0.0/libpod/images/json" {
+				calls++
+				return pruneJSONResp(`[{"Id":"img1","Size":1000,"Containers":0,"Names":[]}]`), nil
+			}
+			return pruneJSONResp(`[]`), nil
+		}),
+	}
+	rows1, err := b.DiskUsage(context.Background())
+	if err != nil {
+		t.Fatalf("first DiskUsage: %v", err)
+	}
+	rows1[0].Total = 999 // mutating returned copy must not corrupt cache
+	rows2, err := b.DiskUsage(context.Background())
+	if err != nil {
+		t.Fatalf("cached DiskUsage: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 backend call with warm cache, got %d", calls)
+	}
+	if rows2[0].Total != 1 {
+		t.Fatalf("cache was mutated: got Total=%d, want 1", rows2[0].Total)
+	}
+	b.InvalidateDiskUsage()
+	if _, err := b.DiskUsage(context.Background()); err != nil {
+		t.Fatalf("DiskUsage after invalidate: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 2 backend calls after invalidate, got %d", calls)
+	}
+}

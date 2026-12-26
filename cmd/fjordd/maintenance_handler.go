@@ -4,10 +4,83 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
+	"sync"
 	"time"
 
 	"github.com/daemonless/fjord/pkg/engine"
 )
+
+type maintenanceState struct {
+	mu          sync.Mutex
+	pruning     bool
+	pruneEngine string
+	deleting    map[string]bool
+}
+
+func (s *server) beginPrune(engineName string) bool {
+	s.maint.mu.Lock()
+	defer s.maint.mu.Unlock()
+	if s.maint.pruning {
+		return false
+	}
+	s.maint.pruning = true
+	s.maint.pruneEngine = engineName
+	return true
+}
+
+func (s *server) endPrune() {
+	s.maint.mu.Lock()
+	s.maint.pruning = false
+	s.maint.pruneEngine = ""
+	s.maint.mu.Unlock()
+}
+
+func (s *server) beginLeftoverDelete(path string) bool {
+	s.maint.mu.Lock()
+	defer s.maint.mu.Unlock()
+	if s.maint.deleting == nil {
+		s.maint.deleting = make(map[string]bool)
+	}
+	if s.maint.deleting[path] {
+		return false
+	}
+	s.maint.deleting[path] = true
+	return true
+}
+
+func (s *server) endLeftoverDelete(path string) {
+	s.maint.mu.Lock()
+	delete(s.maint.deleting, path)
+	s.maint.mu.Unlock()
+}
+
+func (s *server) maintenanceStatus() (bool, string, []string) {
+	s.maint.mu.Lock()
+	defer s.maint.mu.Unlock()
+	deleting := make([]string, 0, len(s.maint.deleting))
+	for p := range s.maint.deleting {
+		deleting = append(deleting, p)
+	}
+	sort.Strings(deleting)
+	return s.maint.pruning, s.maint.pruneEngine, deleting
+}
+
+// handleMaintenanceStatus reports whether storage cleanup or any leftover
+// data deletion is currently running so newly opened tabs reflect live work.
+func (s *server) handleMaintenanceStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	pruning, pruneEngine, deleting := s.maintenanceStatus()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"pruning":     pruning,
+		"pruneEngine": pruneEngine,
+		"deleting":    deleting,
+	})
+}
 
 // maintenanceBackend picks the engine named by the request (query or body),
 // falling back to the default. Returns the resolved name for the response.
@@ -20,12 +93,22 @@ func (s *server) maintenanceBackend(name string) (engine.Backend, string) {
 	return s.primaryBackend(), s.defaultEngine()
 }
 
+type diskUsageCacheInvalidator interface {
+	InvalidateDiskUsage()
+}
+
 // handleDiskUsage reports reclaimable space and prune capabilities for one
-// engine (GET ?engine=<name>, default engine when omitted).
+// engine (GET ?engine=<name>&refresh=1, default engine when omitted).
 func (s *server) handleDiskUsage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	b, name := s.maintenanceBackend(r.URL.Query().Get("engine"))
+	q := r.URL.Query()
+	b, name := s.maintenanceBackend(q.Get("engine"))
+	if q.Get("refresh") == "1" {
+		if inv, ok := b.(diskUsageCacheInvalidator); ok {
+			inv.InvalidateDiskUsage()
+		}
+	}
 	rows, err := b.DiskUsage(ctx)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -53,7 +136,12 @@ func (s *server) handlePrune(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON payload", 400)
 		return
 	}
-	b, _ := s.maintenanceBackend(req.Engine)
+	b, name := s.maintenanceBackend(req.Engine)
+	if !s.beginPrune(name) {
+		http.Error(w, "cleanup is already running", http.StatusConflict)
+		return
+	}
+	defer s.endPrune()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
 	defer cancel()
 	report, err := b.Prune(ctx, req.PruneOptions)

@@ -4744,7 +4744,7 @@ msgstr "Groupe"
 #. 0: passing.length; 1: passing.length === 1 ? '' \\: 's'
 #: src/System.svelte
 msgid "{0} other check{1} passing"
-msgstr "{0} autre{1} contrôle{1} réussi{1}"
+msgstr "{0} autre(s) contrôle{1} réussi(s)"
 
 #. 0: passing.length
 #: src/System.svelte
@@ -8683,7 +8683,7 @@ msgstr "Aucun catalogue d'applications configuré. Ajoutez-en un dans Réglages 
 #. 0: hiddenUnsupported; 1: hiddenUnsupported === 1 ? '' \\: 's'; 2: hostArch
 #: src/AppStore.svelte
 msgid "{0} matching app{1} hidden (not built for {2})."
-msgstr "{0} application{1} correspondante{1} masquée{1} (non compilée{1} pour {2})."
+msgstr "{0} application{1} correspondante(s) masquée(s) (non compilée(s) pour {2})."
 
 #: src/AppStore.svelte
 msgid "Showing apps not built for <0/> too; they can't be installed here. <1>Hide</1>"
@@ -8692,7 +8692,7 @@ msgstr "Affiche aussi les applications non compilées pour <0/> ; elles ne peuve
 #. 0: hiddenUnsupported; 1: hiddenUnsupported === 1 ? '' \\: 's'
 #: src/AppStore.svelte
 msgid "{0} app{1} hidden (not built for <0/>). <1>Show</1>"
-msgstr "{0} application{1} masquée{1} (non compilée{1} pour <0/>). <1>Afficher</1>"
+msgstr "{0} application{1} masquée(s) (non compilée(s) pour <0/>). <1>Afficher</1>"
 
 #. 0: app.sources?.map((s) => s.catalog_name).join(', ')
 #. 0: app.sources?.map((s) => s.catalog_name).join(', ')
@@ -8919,7 +8919,7 @@ msgstr " (absent sur ce moteur)"
 #. 0: (kept[s.name] ?? []).length; 1: (kept[s.name] ?? []).length > 1 ? 's' \\: ''; 2: (kept[s.name] ?? []).length > 1 ? 'them' \\: 'it'
 #: src/ServiceResources.svelte
 msgid "{0} interface{1} kept until Save; set Type back to networks to get {2} back."
-msgstr "{0} interface{1} conservée{1} jusqu'à l'enregistrement ; remettez Type sur networks pour récupérer {2}."
+msgstr "{0} interface{1} conservée(s) jusqu'à l'enregistrement ; remettez Type sur networks pour récupérer {2}."
 
 #: src/ServiceResources.svelte
 msgid "private: this stack's own network, not reachable from your LAN"
@@ -9109,3 +9109,30 @@ msgstr "Utilisé par {0} ; détachez-le d'abord de ces piles"
 #: src/Volumes.svelte
 msgid "mounts <0/>; leave the password empty to reuse one already stored for this user and server."
 msgstr "monte <0/> ; laissez le mot de passe vide pour réutiliser celui déjà enregistré pour cet utilisateur et ce serveur."
+
+#. 0: defaultFor[e]; 1: e
+#: src/Networks.svelte
+msgid "{0} no longer exists on {1}"
+msgstr "{0} n'existe plus sur {1}"
+
+#. 0: pruneRunningEngine
+#: src/System.svelte
+msgid "Cleanup is running on {0}. This page refreshes when it finishes."
+msgstr "Le nettoyage est en cours sur {0}. Cette page s'actualisera une fois terminé."
+
+#: src/System.svelte
+msgid "Cleanup is running. This page refreshes when it finishes."
+msgstr "Le nettoyage est en cours. Cette page s'actualisera une fois terminé."
+
+#. 0: pruneError
+#: src/System.svelte
+msgid "Cleanup failed: {0}"
+msgstr "Échec du nettoyage : {0}"
+
+#: src/System.svelte
+msgid "<0/> Cleanup is running. Left-over app data will refresh when it finishes."
+msgstr "<0/> Le nettoyage est en cours. Les données d'applications restantes s'actualiseront une fois terminé."
+
+#: src/System.svelte
+msgid "<0/> Deleting…"
+msgstr "<0/> Suppression…"

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isoDate, isoDateTime } from './when';
   import { installAgain, type Leftover } from './keptData';
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import NetworkBackend from './NetworkBackend.svelte';
   import Icon from './Icon.svelte';
   import Banner from './Banner.svelte';
@@ -83,39 +83,49 @@
   // than one is enabled. Each engine reports which categories it can prune.
   type DiskRow = { type: string; total: number; active: number; size: string; reclaimable: string; rawReclaimable: number; note?: string };
   type Caps = { containers: boolean; images: boolean; allImages: boolean; volumes: boolean; networks: boolean; build: boolean };
+  const emptyCaps: Caps = { containers: false, images: false, allImages: false, volumes: false, networks: false, build: false };
   let df: DiskRow[] = [];
-  let caps: Caps = { containers: false, images: false, allImages: false, volumes: false, networks: false, build: false };
+  let caps: Caps = { ...emptyCaps };
   let pruneEngines: string[] = [];
   let pruneEngine = '';
   let pruneOpts = { containers: true, images: true, allImages: false, volumes: false, networks: false, build: false };
   let pruning = false;
+  let pruneError = '';
+  let pruneRunningEngine = '';
+  let maintPoll: ReturnType<typeof setInterval> | null = null;
   let confirmPrune = false;
   let dfLoading = false;
   let dfError = '';
   let dfSeq = 0;
-  async function loadDf() {
+  async function loadDf(refresh = false) {
     const seq = ++dfSeq;
     const reqEngine = pruneEngine;
     dfLoading = true;
     dfError = '';
+    const params = new URLSearchParams();
+    if (reqEngine) params.set('engine', reqEngine);
+    if (refresh) params.set('refresh', '1');
+    const qs = params.toString();
     try {
-      const r = await fetch('/api/maintenance/df' + (reqEngine ? `?engine=${encodeURIComponent(reqEngine)}` : ''), {
+      const r = await fetch('/api/maintenance/df' + (qs ? `?${qs}` : ''), {
         cache: 'no-store',
       });
       if (seq !== dfSeq) return;
       if (!r.ok) {
         df = [];
+        caps = { ...emptyCaps };
         dfError = (await r.text()).trim() || `HTTP ${r.status}`;
       } else {
         const d = await r.json();
         if (seq !== dfSeq) return;
         df = d.rows || [];
-        caps = d.capabilities || caps;
+        caps = d.capabilities || { ...emptyCaps };
         if (!pruneEngine) pruneEngine = d.engine || '';
       }
     } catch (e: any) {
       if (seq !== dfSeq) return;
       df = [];
+      caps = { ...emptyCaps };
       dfError = e?.message || 'Could not measure disk usage';
     }
     if (seq === dfSeq) dfLoading = false;
@@ -131,7 +141,12 @@
     } catch {}
   }
   async function pickPruneEngine(name: string) {
-    if (pruneEngine !== name) df = [];
+    if (pruneEngine !== name) {
+      df = [];
+      caps = { ...emptyCaps };
+      dfError = '';
+      pruneError = '';
+    }
     pruneEngine = name;
     confirmPrune = false;
     await loadDf();
@@ -139,9 +154,54 @@
   // Build leftovers go through `system prune --build`, which also takes stopped
   // containers, dangling images and unused networks; reflect that in the boxes.
   $: if (pruneOpts.build) pruneOpts.containers = pruneOpts.images = pruneOpts.networks = true;
+  function stopMaintPoll() {
+    if (maintPoll) {
+      clearInterval(maintPoll);
+      maintPoll = null;
+    }
+  }
+  function startMaintPoll() {
+    if (maintPoll) return;
+    maintPoll = setInterval(() => {
+      loadMaintenanceStatus();
+    }, 2000);
+  }
+  async function loadMaintenanceStatus() {
+    const wasPruning = pruning;
+    try {
+      const r = await fetch('/api/maintenance/status', { cache: 'no-store' });
+      if (!r.ok) return;
+      const d: { pruning?: boolean; pruneEngine?: string; deleting?: string[] } = await r.json();
+      const serverPruning = !!d.pruning;
+      const serverDeleting = d.deleting || [];
+      pruning = serverPruning;
+      pruneRunningEngine = d.pruneEngine || '';
+      if (serverDeleting.length > 0 || removingLeftovers.size > 0) {
+        const next = new Set([...localRemovingLeftovers, ...serverDeleting]);
+        const serverDone = [...removingLeftovers].some((p) => !localRemovingLeftovers.has(p) && !serverDeleting.includes(p));
+        removingLeftovers = next;
+        if (serverDone && !serverPruning) {
+          loadLeftovers();
+        }
+      }
+      if (serverPruning || serverDeleting.length > 0) {
+        startMaintPoll();
+      } else {
+        stopMaintPoll();
+        if (wasPruning) {
+          loadDf(true);
+          loadLeftovers();
+        }
+      }
+    } catch {}
+  }
+
   async function runPrune() {
     confirmPrune = false;
+    pruneError = '';
     pruning = true;
+    pruneRunningEngine = pruneEngine;
+    startMaintPoll();
     try {
       const r = await fetch('/api/maintenance/prune', {
         method: 'POST',
@@ -151,11 +211,14 @@
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
       const rep = await r.json();
       toast(rep.reclaimed ? `Reclaimed ${rep.reclaimed}` : 'Cleanup complete', { kind: 'success' });
-      await Promise.all([loadDf(), loadLeftovers()]);
+      await Promise.all([loadDf(true), loadLeftovers()]);
     } catch (e: any) {
-      toast(e.message || 'Cleanup failed', { kind: 'error' });
+      pruneError = e.message || 'Cleanup failed';
+      toast(pruneError, { kind: 'error' });
     } finally {
       pruning = false;
+      pruneRunningEngine = '';
+      loadMaintenanceStatus();
     }
   }
   $: anyPrune =
@@ -169,20 +232,24 @@
   let leftovers: Leftovers | null = null;
   let leftoversError = '';
   let confirmLeftover = '';
-  let removingLeftover = '';
+  let removingLeftovers = new Set<string>();
+  let localRemovingLeftovers = new Set<string>();
   async function loadLeftovers() {
     leftoversError = '';
     try {
       const r = await fetch('/api/maintenance/leftovers');
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
-      leftovers = await r.json();
+      const data: Leftovers = await r.json();
+      leftovers = data;
     } catch (e: any) {
       leftoversError = e.message;
     }
   }
   async function removeLeftover(path: string) {
+    if (removingLeftovers.has(path)) return;
     confirmLeftover = '';
-    removingLeftover = path;
+    localRemovingLeftovers = new Set([...localRemovingLeftovers, path]);
+    removingLeftovers = new Set([...removingLeftovers, path]);
     try {
       const r = await fetch('/api/maintenance/leftovers', {
         method: 'POST',
@@ -190,12 +257,19 @@
         body: JSON.stringify({ path }),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      if (leftovers) {
+        leftovers = { ...leftovers, folders: leftovers.folders.filter((f) => f.path !== path) };
+      }
       toast(`Removed ${path}`, { kind: 'success' });
     } catch (e: any) {
       toast(`Could not remove ${path}: ${e.message}`, { kind: 'error' });
     } finally {
-      removingLeftover = '';
-      loadLeftovers();
+      const localDone = new Set(localRemovingLeftovers);
+      localDone.delete(path);
+      localRemovingLeftovers = localDone;
+      const done = new Set(removingLeftovers);
+      done.delete(path);
+      removingLeftovers = done;
     }
   }
   // The App Store opens its install wizard for the app, under the name the
@@ -246,6 +320,7 @@
   }
   $: if (mounted && activeTab === 'cleanup' && !cleanupLoaded) {
     cleanupLoaded = true;
+    loadMaintenanceStatus();
     loadDf();
     loadPruneEngines();
     loadLeftovers();
@@ -254,6 +329,9 @@
   onMount(() => {
     mounted = true;
     loadNotices();
+  });
+  onDestroy(() => {
+    stopMaintPoll();
   });
 
   const STATUS = {
@@ -292,7 +370,7 @@
     {:else if activeTab === 'cleanup'}
       <button
         on:click={() => {
-          loadDf();
+          loadDf(true);
           loadLeftovers();
         }}
         class="flex items-center gap-2 bg-fjord-card hover:bg-fjord-border border border-fjord-border text-fjord-fg-secondary font-medium py-2 px-4 rounded-lg text-sm"
@@ -578,6 +656,17 @@
         >
           {#if pruning}<Spinner size={14} /> Cleaning…{:else}<Icon name="trash" size={14} /> Clean up{/if}
         </button>
+        {#if pruning}
+          <p class="text-xs text-fjord-fg-dim mt-2 max-w-2xl">
+            {#if pruneRunningEngine}
+              Cleanup is running on {pruneRunningEngine}. This page refreshes when it finishes.
+            {:else}
+              Cleanup is running. This page refreshes when it finishes.
+            {/if}
+          </p>
+        {:else if pruneError}
+          <p class="text-sm text-fjord-danger mt-2 max-w-2xl">Cleanup failed: {pruneError}</p>
+        {/if}
       {/if}
 
       <!-- Left-over app data -->
@@ -589,7 +678,11 @@
           Folders in your app-data locations that no stack and no container uses.
         {/if}
       </p>
-      {#if leftoversError}
+      {#if leftoversError && pruning}
+        <div class="flex items-center gap-2 text-fjord-fg-dim text-sm max-w-2xl">
+          <Spinner size={14} /> Cleanup is running. Left-over app data will refresh when it finishes.
+        </div>
+      {:else if leftoversError}
         <p class="text-sm text-fjord-danger max-w-2xl">Could not check: {leftoversError}</p>
       {:else if !leftovers}
         <div class="flex items-center gap-2 text-fjord-fg-dim text-sm"><Spinner size={14} /> Looking…</div>
@@ -601,7 +694,8 @@
         </div>
         <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border mb-2 max-w-2xl">
           {#each leftovers.folders as f (f.path)}
-            <div class="flex items-center gap-3 px-4 py-2.5 text-sm" data-leftover={f.path}>
+            {@const isRemoving = removingLeftovers.has(f.path)}
+            <div class="flex items-center gap-3 px-4 py-2.5 text-sm transition-opacity {isRemoving ? 'opacity-60' : ''}" data-leftover={f.path} aria-busy={isRemoving}>
               <div class="flex-1 min-w-0">
                 <div class="font-mono text-fjord-fg-body truncate" title={f.path}>{f.path}</div>
                 {#if f.setAside}
@@ -626,7 +720,11 @@
                 {/if}
               </div>
               <span class="shrink-0 text-xs text-fjord-fg-dim">{f.more ? 'more than ' : ''}{fmtBytes(f.bytes)}</span>
-              {#if confirmLeftover === f.path}
+              {#if isRemoving}
+                <span class="shrink-0 flex items-center gap-1.5 text-xs text-fjord-fg-muted">
+                  <Spinner size={14} /> Deleting…
+                </span>
+              {:else if confirmLeftover === f.path}
                 <button
                   on:click={() => removeLeftover(f.path)}
                   class="shrink-0 px-3 py-1 rounded-lg text-xs font-medium bg-fjord-danger hover:bg-fjord-danger-hover text-white"
@@ -646,11 +744,10 @@
                 {/if}
                 <button
                   on:click={() => (confirmLeftover = f.path)}
-                  disabled={removingLeftover === f.path}
                   aria-label="Remove {f.path}"
                   title="Remove this folder"
                   class="shrink-0 p-1.5 rounded-lg text-fjord-fg-muted hover:bg-fjord-danger hover:text-white transition-colors disabled:opacity-40"
-                  >{#if removingLeftover === f.path}<Spinner size={14} />{:else}<Icon name="trash" size={14} />{/if}</button
+                  ><Icon name="trash" size={14} /></button
                 >
               {/if}
             </div>
