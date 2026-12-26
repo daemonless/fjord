@@ -176,7 +176,7 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 	// The name becomes a host path component; the mux only canonicalises
 	// literal dots, so an escaped %2E%2E still arrives here as "..".
 	if !stack.ValidName(parts[0]) {
-		http.Error(w, "invalid stack name: use letters, digits, '_' or '-'", 400)
+		http.Error(w, "invalid stack name: start with a letter or digit and use letters, digits, '_' or '-' (max 63); 'reorder' is reserved", 400)
 		return
 	}
 

@@ -257,8 +257,8 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.Trim(jailSlugRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(req.Name)), "-"), "-_")
-	if !stack.ValidName(name) || name == "reorder" {
-		http.Error(w, "invalid jail name: use letters, digits, '_' or '-'", http.StatusBadRequest)
+	if !stack.ValidName(name) {
+		http.Error(w, "invalid jail name: start with a letter or digit and use letters, digits, '_' or '-' (max 63); 'reorder' is reserved", http.StatusBadRequest)
 		return
 	}
 	displayName := strings.TrimSpace(req.DisplayName)
@@ -318,21 +318,10 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 			cleanAllow = append(cleanAllow, a)
 		}
 	}
-	var cleanMounts []string
-	for _, m := range req.Mounts {
-		if strings.TrimSpace(m) == "" {
-			continue
-		}
-		src, dst, ro, merr := engine.ValidateJailMount(m, s.fjordRoot)
-		if merr != nil {
-			http.Error(w, merr.Error(), http.StatusBadRequest)
-			return
-		}
-		ms := src + ":" + dst
-		if ro {
-			ms += ":ro"
-		}
-		cleanMounts = append(cleanMounts, ms)
+	cleanMounts, merr := engine.ValidateJailMounts(req.Mounts, s.fjordRoot)
+	if merr != nil {
+		http.Error(w, merr.Error(), http.StatusBadRequest)
+		return
 	}
 	var cleanPkgs []string
 	for _, p := range req.Packages {

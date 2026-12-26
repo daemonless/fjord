@@ -113,11 +113,18 @@ func TestHandleJailCreateSecurityValidationAndComposeTruth(t *testing.T) {
 		code int
 	}{
 		{"reserved reorder", `{"name":"reorder","release":"alpine:3.21"}`, http.StatusBadRequest},
+		{"overlong jail name", `{"name":"` + strings.Repeat("a", 80) + `","release":"alpine:3.21"}`, http.StatusBadRequest},
 		{"local dir transport", `{"name":"dev","release":"dir:/var/db/fjord"}`, http.StatusBadRequest},
 		{"oci-archive transport", `{"name":"dev","release":"oci-archive:/etc/passwd"}`, http.StatusBadRequest},
 		{"ipv6 zone id", `{"name":"dev","release":"alpine:3.21","ip":"fe80::1%epair0b"}`, http.StatusBadRequest},
 		{"fjordRoot mount", `{"name":"dev","release":"alpine:3.21","mounts":["` + srv.fjordRoot + `:/mnt"]}`, http.StatusBadRequest},
 		{"colon U mount option", `{"name":"dev","release":"alpine:3.21","mounts":["/mnt/data:/data:U"]}`, http.StatusBadRequest},
+		{"trailing colon mount", `{"name":"dev","release":"alpine:3.21","mounts":["/mnt/data:/data:"]}`, http.StatusBadRequest},
+		{"trailing comma mount opt", `{"name":"dev","release":"alpine:3.21","mounts":["/mnt/data:/data:ro,"]}`, http.StatusBadRequest},
+		{"leading comma mount opt", `{"name":"dev","release":"alpine:3.21","mounts":["/mnt/data:/data:,ro"]}`, http.StatusBadRequest},
+		{"selinux z mount on freebsd", `{"name":"dev","release":"alpine:3.21","mounts":["/mnt/data:/data:z"]}`, http.StatusBadRequest},
+		{"selinux Z mount on freebsd", `{"name":"dev","release":"alpine:3.21","mounts":["/mnt/data:/data:Z"]}`, http.StatusBadRequest},
+		{"duplicate cleaned mount dest", `{"name":"dev","release":"alpine:3.21","mounts":["/mnt/a:/data","/mnt/b:/data/"]}`, http.StatusBadRequest},
 		{"apt remove pkg suffix", `{"name":"dev","release":"alpine:3.21","packages":["bash-"]}`, http.StatusBadRequest},
 		{"freebsd release on non-native engine", `{"name":"dev","release":"15.2-RELEASE"}`, http.StatusBadRequest},
 		{"linux disabled", `{"name":"dev","release":"ubuntu:24.04","platform":"linux"}`, http.StatusConflict},
@@ -227,5 +234,24 @@ func TestHandleJailBaseTagsRejectsUncatalogedRepo(t *testing.T) {
 	srv.handleJailBaseTags(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusNotFound, rec.Body.String())
+	}
+}
+
+func TestHandleStackRoutesRejectsReservedFlagAndOverlongNames(t *testing.T) {
+	be := &fakePersistentBackend{
+		planTestBackend: planTestBackend{caps: engine.Capabilities{PersistentJails: true}},
+	}
+	srv := newTestJailServer(t, be)
+	mux := http.NewServeMux()
+	srv.routes(mux)
+
+	body := `{"compose":"services:\n  app:\n    image: alpine:3.21\n"}`
+	for _, name := range []string{"reorder", "REORDER", "-leadingdash", "_leadingunderscore", strings.Repeat("a", 80)} {
+		req := httptest.NewRequest(http.MethodPost, "/api/stacks/"+name+"/save", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /api/stacks/%s/save status = %d, want 400 (body=%q)", name, rec.Code, rec.Body.String())
+		}
 	}
 }

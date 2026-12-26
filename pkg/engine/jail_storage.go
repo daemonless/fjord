@@ -224,8 +224,9 @@ func ValidateJailIP(raw string) (addr netip.Addr, prefixBits int, err error) {
 
 // ValidateJailMount validates a persistent jail/container bind mount spec
 // ("/host/path:/jail/path" with optional ":ro" or ":rw"), cleaning both paths,
-// rejecting extra colons/options (such as ":U"), whitespace/control characters,
-// root mounts ("/"), and any host path overlapping forbidRoot (e.g. /var/db/fjord).
+// rejecting extra colons, empty or unsupported options (such as ":U", ":z",
+// ":Z", ":ro,"), whitespace/control characters, root mounts ("/"), and any
+// host path overlapping forbidRoot (e.g. /var/db/fjord).
 func ValidateJailMount(raw, forbidRoot string) (src, dst string, readOnly bool, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -242,13 +243,27 @@ func ValidateJailMount(raw, forbidRoot string) (src, dst string, readOnly bool, 
 		return "", "", false, fmt.Errorf("%w: invalid mount format %q (expected /host:/container[:ro])", ErrInvalidInput, raw)
 	}
 	if len(parts) == 3 {
-		switch parts[2] {
-		case "ro":
-			readOnly = true
-		case "rw", "":
-			readOnly = false
-		default:
-			return "", "", false, fmt.Errorf("%w: unsupported mount option %q (only ro or rw allowed)", ErrInvalidInput, parts[2])
+		if parts[2] == "" {
+			return "", "", false, fmt.Errorf("%w: empty mount option in %q", ErrInvalidInput, raw)
+		}
+		var hasRO, hasRW bool
+		for _, opt := range strings.Split(parts[2], ",") {
+			switch opt {
+			case "":
+				return "", "", false, fmt.Errorf("%w: empty mount option in %q", ErrInvalidInput, raw)
+			case "ro":
+				hasRO = true
+				readOnly = true
+			case "rw":
+				hasRW = true
+			case "z", "Z":
+				return "", "", false, fmt.Errorf("%w: SELinux mount option %q is not supported for persistent jail mounts (only ro or rw allowed)", ErrInvalidInput, opt)
+			default:
+				return "", "", false, fmt.Errorf("%w: unsupported mount option %q (only ro or rw allowed)", ErrInvalidInput, opt)
+			}
+		}
+		if hasRO && hasRW {
+			return "", "", false, fmt.Errorf("%w: conflicting mount options ro and rw in %q", ErrInvalidInput, raw)
 		}
 	}
 	rawSrc, rawDst := parts[0], parts[1]
@@ -274,4 +289,30 @@ func ValidateJailMount(raw, forbidRoot string) (src, dst string, readOnly bool, 
 		}
 	}
 	return src, dst, readOnly, nil
+}
+
+// ValidateJailMounts validates and normalizes a list of persistent jail bind
+// mount specs, rejecting duplicate cleaned destination paths.
+func ValidateJailMounts(mounts []string, forbidRoot string) ([]string, error) {
+	seenDst := make(map[string]bool, len(mounts))
+	var clean []string
+	for _, m := range mounts {
+		if strings.TrimSpace(m) == "" {
+			continue
+		}
+		src, dst, ro, err := ValidateJailMount(m, forbidRoot)
+		if err != nil {
+			return nil, err
+		}
+		if seenDst[dst] {
+			return nil, fmt.Errorf("%w: duplicate mount destination %q", ErrInvalidInput, dst)
+		}
+		seenDst[dst] = true
+		spec := src + ":" + dst
+		if ro {
+			spec += ":ro"
+		}
+		clean = append(clean, spec)
+	}
+	return clean, nil
 }

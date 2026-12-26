@@ -2,8 +2,10 @@ package engine
 
 import (
 	"crypto/rand"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -87,12 +89,41 @@ func TestValidateJailMountProtectsFjordRootAndOptions(t *testing.T) {
 		"/var/db/fjord/stacks:/stacks",
 		"/var/db:/hostdb",
 		"/etc:/mnt:U",
+		"/mnt:/data:",
+		"/mnt:/data:ro,",
+		"/mnt:/data:,ro",
+		"/mnt:/data:ro,,rw",
+		"/mnt:/data:ro,rw",
+		"/mnt:/data:z",
+		"/mnt:/data:Z",
+		"/mnt:/data:ro,z",
 		"/mnt/../var/db/fjord:/mnt",
 		"relative:/mnt",
 		"/mnt/with space:/mnt",
 	} {
 		if _, _, _, err := ValidateJailMount(bad, "/var/db/fjord"); err == nil {
 			t.Fatalf("expected ValidateJailMount(%q) to fail", bad)
+		} else if !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ValidateJailMount(%q): error = %v, want ErrInvalidInput", bad, err)
 		}
+	}
+	if _, _, _, err := ValidateJailMount("/mnt:/data:z", "/var/db/fjord"); err == nil || !strings.Contains(err.Error(), "SELinux") {
+		t.Fatalf("expected actionable SELinux error, got %v", err)
+	}
+	if _, _, ro, err := ValidateJailMount("/mnt/media:/media:rw", "/var/db/fjord"); err != nil || ro {
+		t.Fatalf("valid rw mount failed: ro=%v err=%v", ro, err)
+	}
+}
+
+func TestValidateJailMountsRejectsDuplicateDestinations(t *testing.T) {
+	got, err := ValidateJailMounts([]string{"", "/mnt/a:/data/:ro", "/mnt/b:/logs:rw"}, "/var/db/fjord")
+	if err != nil {
+		t.Fatalf("valid mount list failed: %v", err)
+	}
+	if len(got) != 2 || got[0] != "/mnt/a:/data:ro" || got[1] != "/mnt/b:/logs" {
+		t.Fatalf("got = %+v", got)
+	}
+	if _, err := ValidateJailMounts([]string{"/mnt/a:/data", "/mnt/b:/data/"}, "/var/db/fjord"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("duplicate cleaned dest: err = %v, want ErrInvalidInput", err)
 	}
 }

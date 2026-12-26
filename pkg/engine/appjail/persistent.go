@@ -860,6 +860,7 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 
 	forbidRoot := engine.FjordRootFromEnv()
 	var fstabArgs []string
+	seenDst := map[string]bool{}
 	for _, m := range spec.Mounts {
 		if strings.TrimSpace(m) == "" {
 			continue
@@ -870,6 +871,13 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 			fmt.Fprintf(out, "[error] %v\n", merr)
 			return merr
 		}
+		if seenDst[dst] {
+			err := fmt.Errorf("%w: duplicate mount destination %q", engine.ErrInvalidInput, dst)
+			removeEpairDHCPHelper(spec.Name)
+			fmt.Fprintf(out, "[error] %v\n", err)
+			return err
+		}
+		seenDst[dst] = true
 		mode := "rw"
 		if ro {
 			mode = "ro"
@@ -1106,6 +1114,7 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		opts string
 	}
 	var vols []cleanVol
+	seenDst := map[string]bool{}
 	for _, v := range svc.Volumes {
 		if strings.TrimSpace(v.Dest) == "" || (strings.TrimSpace(v.Source) == "" && strings.TrimSpace(v.Name) == "") {
 			continue
@@ -1117,12 +1126,20 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 			}
 			return fmt.Errorf("named volumes (%s) are not supported on AppJail jails; mount a host folder instead", volName)
 		}
+		optRO, oerr := directorMountOptions(v.Options)
+		if oerr != nil {
+			return fmt.Errorf("%w: %v", engine.ErrInvalidInput, oerr)
+		}
 		src, dst, ro, verr := engine.ValidateJailMount(v.Source+":"+v.Dest, forbidRoot)
 		if verr != nil {
 			return verr
 		}
+		if seenDst[dst] {
+			return fmt.Errorf("%w: duplicate mount destination %q", engine.ErrInvalidInput, dst)
+		}
+		seenDst[dst] = true
 		opts := "rw"
-		if v.ReadOnly || ro {
+		if v.ReadOnly || ro || optRO {
 			opts = "ro"
 		}
 		vols = append(vols, cleanVol{src: src, dst: dst, opts: opts})

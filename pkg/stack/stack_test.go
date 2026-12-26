@@ -3,6 +3,7 @@ package stack
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -120,5 +121,77 @@ func TestAllocateNameConcurrentInstallsGetTheirOwnIDs(t *testing.T) {
 			t.Fatalf("%q handed out twice: %v", id, ids)
 		}
 		seen[id] = true
+	}
+}
+
+func TestValidNameRejectsFlagReservedAndOverlong(t *testing.T) {
+	maxName := strings.Repeat("a", 63)
+	for _, ok := range []string{"a", "0", "app-1_2", maxName} {
+		if !ValidName(ok) {
+			t.Errorf("ValidName(%q) = false, want true", ok)
+		}
+	}
+	tooLong := strings.Repeat("a", 64)
+	for _, bad := range []string{"", "-leadingdash", "_leadingunderscore", "reorder", "REORDER", "Reorder", tooLong, "..", "a/b", "a b"} {
+		if ValidName(bad) {
+			t.Errorf("ValidName(%q) = true, want false", bad)
+		}
+	}
+
+	m := NewManager(t.TempDir())
+	for _, bad := range []string{"-leadingdash", "_lead", "reorder", "REORDER", tooLong} {
+		if err := m.Save(&Stack{Name: bad, Compose: "services: {}\n"}); err != ErrInvalidName {
+			t.Errorf("Save(%q) = %v, want ErrInvalidName", bad, err)
+		}
+		if _, err := m.Get(bad); err != ErrInvalidName {
+			t.Errorf("Get(%q) = %v, want ErrInvalidName", bad, err)
+		}
+		if err := m.SaveState(bad, &State{SchemaVersion: stateSchemaVersion}); err != ErrInvalidName {
+			t.Errorf("SaveState(%q) = %v, want ErrInvalidName", bad, err)
+		}
+		if _, err := m.LoadState(bad); err != ErrInvalidName {
+			t.Errorf("LoadState(%q) = %v, want ErrInvalidName", bad, err)
+		}
+	}
+
+	// Delete still refuses leading dash, leading underscore, and overlong names,
+	// while remaining able to remove a pre-existing legacy "reorder" dir.
+	for _, bad := range []string{"-leadingdash", "_lead", tooLong} {
+		if err := m.Delete(bad); err != ErrInvalidName {
+			t.Errorf("Delete(%q) = %v, want ErrInvalidName", bad, err)
+		}
+	}
+	legacyReorder := filepath.Join(m.StacksDir, "reorder")
+	if err := os.MkdirAll(legacyReorder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Delete("reorder"); err != nil {
+		t.Errorf("Delete(legacy reorder) = %v, want nil", err)
+	}
+}
+
+func TestAllocateAndNextNameStayReservedSafeAndWithinLimit(t *testing.T) {
+	m := NewManager(t.TempDir())
+	if got := m.NextName("Reorder", "reorder"); got != "stack" {
+		t.Fatalf("NextName(reorder) = %q, want stack", got)
+	}
+	id, release := m.AllocateName("Reorder", "reorder")
+	release()
+	if id != "stack" {
+		t.Fatalf("AllocateName(reorder) = %q, want stack", id)
+	}
+
+	base := strings.Repeat("a", 62)
+	if err := os.MkdirAll(filepath.Join(m.StacksDir, base), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	next := m.NextName(base, "fallback")
+	if !ValidName(next) || len(next) > 63 || !strings.HasSuffix(next, "-2") {
+		t.Fatalf("NextName(62-char colliding) = %q (len=%d)", next, len(next))
+	}
+	got, rel2 := m.AllocateName(base, "fallback")
+	rel2()
+	if got != next {
+		t.Fatalf("AllocateName(62-char colliding) = %q, want %q", got, next)
 	}
 }

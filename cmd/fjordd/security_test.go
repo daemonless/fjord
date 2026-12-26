@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
@@ -182,5 +183,53 @@ func TestUIContentSecurityPolicy(t *testing.T) {
 				t.Errorf("GET %s CSP %q missing %q", path, csp, directive)
 			}
 		}
+	}
+}
+
+func TestSameOriginHardening(t *testing.T) {
+	cases := []struct {
+		name    string
+		host    string
+		origin  string
+		referer string
+		sfs     string
+		useTLS  bool
+		want    bool
+	}{
+		{"absent headers", "127.0.0.1:3567", "", "", "", false, true},
+		{"matching http", "127.0.0.1:3567", "http://127.0.0.1:3567", "", "same-origin", false, true},
+		{"matching https on tls", "127.0.0.1:3567", "https://127.0.0.1:3567", "", "same-origin", true, true},
+		{"https behind tls proxy", "app.local:8443", "https://app.local:8443", "", "same-origin", false, true},
+		{"userinfo in origin", "127.0.0.1:3567", "http://evil@127.0.0.1:3567", "", "", false, false},
+		{"empty userinfo in origin", "127.0.0.1:3567", "http://@127.0.0.1:3567", "", "", false, false},
+		{"userinfo in referer", "127.0.0.1:3567", "", "http://evil@127.0.0.1:3567/settings", "", false, false},
+		{"ftp scheme origin", "127.0.0.1:3567", "ftp://127.0.0.1:3567", "", "", false, false},
+		{"ws scheme origin", "127.0.0.1:3567", "ws://127.0.0.1:3567", "", "", false, false},
+		{"javascript scheme origin", "127.0.0.1:3567", "javascript://127.0.0.1:3567/%0aalert(1)", "", "", false, false},
+		{"ftp scheme referer", "127.0.0.1:3567", "", "ftp://127.0.0.1:3567/page", "", false, false},
+		{"http origin to tls server", "127.0.0.1:3567", "http://127.0.0.1:3567", "", "", true, false},
+		{"opaque null origin", "127.0.0.1:3567", "null", "", "", false, false},
+		{"cross-site fetch metadata", "127.0.0.1:3567", "http://127.0.0.1:3567", "", "cross-site", false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://"+tc.host+"/api/stacks", nil)
+			req.Host = tc.host
+			if tc.useTLS {
+				req.TLS = &tls.ConnectionState{}
+			}
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.referer != "" {
+				req.Header.Set("Referer", tc.referer)
+			}
+			if tc.sfs != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.sfs)
+			}
+			if got := sameOrigin(req); got != tc.want {
+				t.Fatalf("sameOrigin() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
