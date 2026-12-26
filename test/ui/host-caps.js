@@ -17,7 +17,7 @@ const note = (id, ok, msg) => console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${msg}
     await openPage(page, BASE + '/#/store');
     await page.getByPlaceholder(/Search apps/).fill(app);
     await sleep(1000);
-    await page.getByRole('button', { name: /^Install/ }).first().click();
+    await page.locator('[role="button"]').filter({ has: page.locator('h3', { hasText: new RegExp('^' + app.replace(/-/g, '[ -]') + '$', 'i') }) }).getByRole('button', { name: /^Install/ }).click();
     await install.waitFor();
     await page.getByRole('button', { name: /^Options/ }).first().click().catch(() => {});
     await sleep(800);

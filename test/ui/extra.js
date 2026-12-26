@@ -40,8 +40,7 @@ async function openWizard(page, search, name) {
   await page.getByLabel('Name', { exact: true }).fill(name);
 }
 async function openOptions(page) {
-  const net = page.getByText('Networking', { exact: true });
-  if (await net.count() && await net.first().isVisible()) return;
+  if ((await page.getByRole('button', { name: /^Options/ }).first().getAttribute('aria-expanded')) === 'true') return;
   await page.getByRole('button', { name: /^Options/ }).first().click();
   await sleep(500);
 }
@@ -56,6 +55,11 @@ async function pickEngine(page, engine) {
 async function setupScreen(page) {
   await openPage(page, BASE + '/#/setup');
   await sleep(2000);
+  const cont = page.getByRole('button', { name: /^Continue/ });
+  if (await cont.isVisible().catch(() => false)) {
+    await cont.click();
+    await sleep(1000);
+  }
   const fold = page.getByText(/Everything fjord checked \((\d+)\)/);
   const label = await fold.innerText();
   const want = +label.match(/\((\d+)\)/)[1];

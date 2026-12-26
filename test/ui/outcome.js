@@ -37,10 +37,10 @@ const detail = async (page) => (await page.request.get(BASE + '/api/stacks/' + N
     // 1. The page, as someone opening it later would see it.
     await openPage(page, BASE + '/?t=' + Date.now() + '#/stacks/' + NAME);
     await sleep(2000);
-    const banner = page.getByText(/Install failed at/).first();
+    const banner = page.locator('[role="alert"]').filter({ hasText: /Install failed at/ }).first();
     const bannerText = await banner.innerText().catch(() => '');
     await page.screenshot({ path: '/out/outcome-failed.png', fullPage: true });
-    note('stack page says the install failed, with the reason', /^Install failed at (\d{4}-\d\d-\d\d )?\d\d?:\d\d( [AP]M)? — .+/.test(bannerText), `"${bannerText}"`);
+    note('stack page says the install failed, with the reason', /Install failed at (\d{4}-\d\d-\d\d )?\d\d?:\d\d( [AP]M)?\n.+/.test(bannerText), `"${bannerText}"`);
     // Read again: the failure is recorded as the install ends, which can be
     // a moment after busy clears.
     d = await detail(page).catch(() => ({}));

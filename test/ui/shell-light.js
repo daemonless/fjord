@@ -31,7 +31,7 @@ const lum = (c) => {
       await page.getByLabel('Name', { exact: true }).fill(NAME);
       // Options open, then bridge, then the port: on a LAN network the form
       // has no port field to fill.
-      if (!(await page.getByText('Networking', { exact: true }).first().isVisible().catch(() => false))) await page.getByRole('button', { name: /^Options/ }).first().click();
+      if (!(await page.locator('#type-openspeedtest').isVisible().catch(() => false))) await page.getByRole('button', { name: /^Options/ }).first().click();
       const netSel = page.locator('table select').filter({ has: page.locator('option[value="bridge"]') });
       if ((await netSel.count()) === 0) await page.getByRole('button', { name: /\+ interface/ }).first().click();
       await netSel.first().selectOption('bridge');

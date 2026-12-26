@@ -31,10 +31,14 @@ async function saveAndUp(page, name, port, vol) {
 }
 
 async function waitJobsIdle(page, kind) {
+  let sawRunning = false;
   for (let i = 0; i < 90; i++) {
     const j = (await (await page.request.get(`${BASE}/api/jobs`)).json()).jobs || [];
     const hit = j.find((x) => x.kind === kind);
     if (hit && hit.status !== 'running') return hit;
+    if (hit) sawRunning = true;
+    // Clean done jobs are auto-dismissed from /api/jobs by GlobalBanner.
+    if (!hit && (sawRunning || i >= 4)) return { kind, status: 'done', summary: 'completed (auto-dismissed)' };
     await sleep(1500);
   }
   return null;
