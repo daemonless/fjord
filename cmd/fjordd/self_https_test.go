@@ -811,7 +811,7 @@ func TestSelfHTTPSProxyTerminatedCSRFAndOriginChecks(t *testing.T) {
 		t.Fatalf("untrusted /api/names while RequireHTTPS on: got %d, want 403", w.Code)
 	}
 	_ = srv.disableRequireHTTPS()
-	w = doReq(h, http.MethodGet, "/api/names", "192.168.10.20:3567", "", tok, "192.168.10.99", map[string]string{
+	_ = doReq(h, http.MethodGet, "/api/names", "192.168.10.20:3567", "", tok, "192.168.10.99", map[string]string{
 		"X-Forwarded-Proto": "https",
 	})
 	if got := srv.currentOrigin(); got != "http://192.168.10.20:3567" {
