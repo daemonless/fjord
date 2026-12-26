@@ -44,7 +44,15 @@ func appDataZFSFix(ctx context.Context, loc string, plan dataset.LocationPlan) s
 			clean, clean, ds, clean, clean, clean, clean, clean, ds, clean,
 		)
 	}
-	return fmt.Sprintf("zfs create -o mountpoint=/containers %s/containers", pool)
+	if clean != "/containers" {
+		if cPlan := appDataPlanLoc(ctx, "/containers"); cPlan.AlreadyDataset && cPlan.Dataset != "" {
+			return ""
+		}
+	}
+	if clean == "/containers" {
+		return fmt.Sprintf("# Stop apps using /containers first, then move it onto its own ZFS dataset:\nzfs create -o mountpoint=/containers.zfs-new %s/containers\ncp -a /containers/. /containers.zfs-new/\nmv /containers /containers.pre-zfs\nzfs set mountpoint=/containers %s/containers\n# Verify apps start cleanly, then remove /containers.pre-zfs", pool, pool)
+	}
+	return fmt.Sprintf("# For new apps only (existing data in %s stays where it is unless moved):\nzfs create -o mountpoint=/containers %s/containers", clean, pool)
 }
 
 func appDataZFSCheck(ctx context.Context, loc string) (Check, bool) {
@@ -67,6 +75,11 @@ func appDataZFSCheck(ctx context.Context, loc string) (Check, bool) {
 			}
 			if p.Creatable {
 				return Warn, fmt.Sprintf("%s is a plain folder on the OS root dataset; create %s so new apps get ZFS restore points", loc, p.Dataset)
+			}
+			if filepath.Clean(loc) != "/containers" {
+				if cPlan := appDataPlanLoc(pctx, "/containers"); cPlan.AlreadyDataset && cPlan.Dataset != "" {
+					return Warn, fmt.Sprintf("%s is a plain folder; /containers is already on ZFS dataset %s (choose /containers in Settings -> Storage for new apps)", loc, cPlan.Dataset)
+				}
 			}
 			if p.Reason != "" {
 				return Warn, fmt.Sprintf("%s is a plain folder (%s); move it to a ZFS dataset so new apps get restore points", loc, p.Reason)

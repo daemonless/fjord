@@ -132,4 +132,27 @@ func TestAppDataZFSCheck(t *testing.T) {
 			t.Fatalf("Probe() = (%v, %q)", st, detail)
 		}
 	})
+
+	t.Run("existing /containers dataset is not overwritten", func(t *testing.T) {
+		stubAppDataZFSHooks(t, true, "zfast",
+			func(loc string) dataset.LocationPlan {
+				if loc == "/containers" {
+					return dataset.LocationPlan{Path: loc, Dataset: "zfast/containers", AlreadyDataset: true}
+				}
+				return dataset.LocationPlan{Path: loc, Reason: "plain folder under /var/db"}
+			},
+			nil,
+		)
+		chk, ok := appDataZFSCheck(ctx, "/var/db/fjord/containers")
+		if !ok {
+			t.Fatal("expected check")
+		}
+		if chk.Fix != "" {
+			t.Fatalf("expected empty Fix when /containers is already a ZFS dataset, got %q", chk.Fix)
+		}
+		st, detail := chk.Probe(ctx)
+		if st != Warn || !strings.Contains(detail, "zfast/containers") {
+			t.Fatalf("Probe() = (%v, %q)", st, detail)
+		}
+	})
 }

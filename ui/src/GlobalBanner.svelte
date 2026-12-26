@@ -201,6 +201,12 @@
             >
               {#if fixing[c.id]}<Spinner size={12} /> Working…{:else}{c.action || 'Fix'}{/if}
             </button>
+          {:else if c.id === 'app-data-zfs'}
+            <button
+              type="button"
+              on:click={() => (location.hash = '#/settings/storage')}
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-card hover:bg-fjord-border border border-fjord-border text-fjord-fg-body"
+            >Storage settings</button>
           {/if}
         </svelte:fragment>
 
