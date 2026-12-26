@@ -24,7 +24,24 @@
   import { browserZone } from './setupPlan';
   import { copyText } from './clipboard';
   import { toast } from './toast';
-  import { names, linkProvider, unlinkProvider, renameSelf } from './names';
+  import {
+    names,
+    deviceTrust,
+    trustPage,
+    linkProvider,
+    unlinkProvider,
+    renameSelf,
+    loadSelfHTTPS,
+    publishSelfHTTPS,
+    unpublishSelfHTTPS,
+    setRequireHTTPS,
+    confirmRequireHTTPS,
+    probeSelfHTTPSPing,
+    isLoopbackHost,
+    isSelfHTTPSOrigin,
+    isBlockedPlainHTTP,
+    type SelfHTTPSState,
+  } from './names';
   import NamesPrompt from './NamesPrompt.svelte';
   // Names tab: this fjord's name as a proxy lists it, and a proxy on another
   // machine linked by the link from its Connected apps page.
@@ -36,18 +53,206 @@
   let linkError = '';
   async function doLink() {
     linkBusy = true; linkError = '';
-    try { const p = await linkProvider(linkText); linkText = ''; toast(`Linked to ${p.provider}: your apps can get names like radarr.${p.domain}`, { kind: 'success' }); }
+    try { const p = await linkProvider(linkText); linkText = ''; await loadSelfHttpsState(); toast(`Linked to ${p.provider}: your apps can get names like radarr.${p.domain}`, { kind: 'success' }); }
     catch (err: any) { linkError = err?.message || String(err); }
     finally { linkBusy = false; }
   }
   async function doUnlink() {
-    try { await unlinkProvider(); toast('Unlinked. Names it gave stay on the proxy; fjord no longer changes them.'); }
+    try { await unlinkProvider(); selfHttps = null; selfPingState = 'idle'; clearConfirmTick(); toast('Unlinked. Names it gave stay on the proxy; fjord no longer changes them.'); }
     catch (err: any) { toast(`Could not unlink: ${err?.message || err}`, { kind: 'error' }); }
   }
   async function saveSelf() {
     try { await renameSelf(selfName); selfEdited = false; toast(`Proxies now list this fjord as "fjord on ${selfName}"`, { kind: 'success' }); }
     catch (err: any) { toast(`Could not rename: ${err?.message || err}`, { kind: 'error' }); }
   }
+
+  let selfHttps: SelfHTTPSState | null = null;
+  let selfHttpsName = 'fjord';
+  let selfHttpsBusy = false;
+  let selfHttpsError = '';
+  let selfPingState: 'idle' | 'checking' | 'ok' | 'unreachable' = 'idle';
+  let lastPingHostname = '';
+  let confirmSeconds = 0;
+  let confirmPollAttempts = 0;
+  let confirmTimer: ReturnType<typeof setInterval> | undefined;
+  let confirmRevertPoll: ReturnType<typeof setTimeout> | undefined;
+  let selfHttpsLoadedKey = '';
+
+  function clearConfirmTick() {
+    clearInterval(confirmTimer);
+    confirmTimer = undefined;
+    clearTimeout(confirmRevertPoll);
+    confirmRevertPoll = undefined;
+  }
+
+  function scheduleRevertPoll(st: SelfHTTPSState) {
+    clearTimeout(confirmRevertPoll);
+    confirmRevertPoll = setTimeout(async () => {
+      const next = await loadSelfHttpsState(true);
+      if ((!next || next.pendingConfirm) && confirmPollAttempts < 6) {
+        confirmPollAttempts += 1;
+        scheduleRevertPoll(next ?? st);
+      } else {
+        confirmPollAttempts = 0;
+      }
+    }, 1000);
+  }
+
+  function syncConfirmCountdown(st: SelfHTTPSState | null) {
+    clearConfirmTick();
+    if (!st?.pendingConfirm || !st.pendingConfirmUntil) {
+      confirmSeconds = 0;
+      confirmPollAttempts = 0;
+      return;
+    }
+    const update = () => {
+      const target = Date.parse(st.pendingConfirmUntil || '');
+      const rem = Number.isNaN(target) ? 0 : Math.max(0, Math.ceil((target - Date.now()) / 1000));
+      confirmSeconds = rem;
+      if (rem === 0) {
+        clearConfirmTick();
+        confirmPollAttempts = 0;
+        scheduleRevertPoll(st);
+      }
+    };
+    update();
+    if (confirmSeconds > 0) {
+      confirmPollAttempts = 0;
+      confirmTimer = setInterval(update, 1000);
+    }
+  }
+
+  onDestroy(clearConfirmTick);
+
+  async function checkSelfHttpsPing(hostname = selfHttps?.hostname || '') {
+    if (!hostname) {
+      selfPingState = 'idle';
+      return;
+    }
+    selfPingState = 'checking';
+    const ok = await probeSelfHTTPSPing(hostname);
+    if (selfHttps?.hostname === hostname) {
+      selfPingState = ok ? 'ok' : 'unreachable';
+    }
+  }
+
+  async function loadSelfHttpsState(fromRevertPoll = false): Promise<SelfHTTPSState | null> {
+    try {
+      const st = await loadSelfHTTPS();
+      selfHttps = st;
+      if (st.name) selfHttpsName = st.name;
+      if (!fromRevertPoll || !st.pendingConfirm) {
+        syncConfirmCountdown(st);
+      }
+      if (st.enabled && st.hostname && st.hostname !== lastPingHostname) {
+        lastPingHostname = st.hostname;
+        checkSelfHttpsPing(st.hostname);
+      } else if (!st.enabled) {
+        lastPingHostname = '';
+        selfPingState = 'idle';
+      }
+      return st;
+    } catch {
+      return null;
+    }
+  }
+
+  function refreshSelfHttpsTab(provider?: string, ready?: boolean) {
+    const key = `${provider || ''}:${ready ? '1' : '0'}`;
+    if (key === selfHttpsLoadedKey && selfHttps !== null) return;
+    selfHttpsLoadedKey = key;
+    loadSelfHttpsState();
+  }
+
+  async function doPublishSelfHttps() {
+    selfHttpsBusy = true;
+    selfHttpsError = '';
+    try {
+      const st = await publishSelfHTTPS(selfHttpsName.trim() || 'fjord');
+      selfHttps = st;
+      if (st.name) selfHttpsName = st.name;
+      lastPingHostname = st.hostname || '';
+      syncConfirmCountdown(st);
+      toast(`Published https://${st.hostname}`, { kind: 'success' });
+      if (st.hostname) await checkSelfHttpsPing(st.hostname);
+    } catch (err: any) {
+      selfHttpsError = err?.message || String(err);
+    } finally {
+      selfHttpsBusy = false;
+    }
+  }
+
+  async function doUnpublishSelfHttps() {
+    selfHttpsBusy = true;
+    selfHttpsError = '';
+    try {
+      const st = await unpublishSelfHTTPS();
+      selfHttps = st;
+      lastPingHostname = '';
+      selfPingState = 'idle';
+      syncConfirmCountdown(st);
+      toast('Removed Fjord HTTPS address');
+    } catch (err: any) {
+      toast(err?.message || 'Could not remove HTTPS address', { kind: 'error' });
+    } finally {
+      selfHttpsBusy = false;
+    }
+  }
+
+  async function doToggleRequireHttps(next: boolean) {
+    if (!selfHttps) return;
+    selfHttpsBusy = true;
+    try {
+      const st = await setRequireHTTPS(next);
+      selfHttps = st;
+      syncConfirmCountdown(st);
+      if (!next) {
+        toast('Plain HTTP access allowed again', { kind: 'success' });
+      }
+    } catch (err: any) {
+      selfHttps = { ...selfHttps, requireHttps: !next };
+      toast(err?.message || 'Could not update HTTPS requirement', { kind: 'error' });
+    } finally {
+      selfHttpsBusy = false;
+    }
+  }
+
+  async function doConfirmSelfHttps() {
+    selfHttpsBusy = true;
+    try {
+      const st = await confirmRequireHTTPS();
+      selfHttps = st;
+      syncConfirmCountdown(st);
+      toast('HTTPS required on LAN', { kind: 'success' });
+    } catch (err: any) {
+      toast(err?.message || 'Could not confirm HTTPS access', { kind: 'error' });
+      await loadSelfHttpsState();
+    } finally {
+      selfHttpsBusy = false;
+    }
+  }
+
+  $: onSelfHttpsOrigin =
+    typeof location !== 'undefined' && isSelfHTTPSOrigin(location.protocol, location.hostname, selfHttps?.hostname);
+  $: onLoopbackOrigin = typeof location !== 'undefined' && isLoopbackHost(location.hostname);
+  $: blockedPlainHttpOrigin =
+    typeof location !== 'undefined' && isBlockedPlainHTTP(location.protocol, location.hostname, !!selfHttps?.requireHttps);
+  $: requireSwitchDisabled =
+    !selfHttps ||
+    selfHttpsBusy ||
+    blockedPlainHttpOrigin ||
+    (!selfHttps.requireHttps && (!selfHttps.canRequire || selfPingState !== 'ok'));
+  $: requireDisabledNote =
+    !selfHttps || selfHttps.requireHttps
+      ? ''
+      : !selfHttps.canRequire && selfHttps.cannotRequireReason
+        ? selfHttps.cannotRequireReason
+        : selfPingState === 'checking'
+          ? 'Checking HTTPS reachability before allowing Require HTTPS.'
+          : selfPingState !== 'ok'
+            ? 'Verify HTTPS reachability above before requiring HTTPS.'
+            : '';
+  $: selfTrustHref = $names.provider ? trustPage($names, nameStacks, $deviceTrust) : '';
   import RestartChoice from './RestartChoice.svelte';
   import { DEFAULT_RETRIES } from './restartPolicy';
 
@@ -167,8 +372,9 @@
   // A linked proxy has no page here: the apps it has not named yet are
   // offered on this tab instead.
   let nameStacks: any[] = [];
-  $: if (tab === 'names' && $names.linked && $names.ready && !nameStacks.length)
+  $: if (tab === 'names' && $names.provider && $names.ready && !nameStacks.length)
     fetch('/api/stacks').then((r) => (r.ok ? r.json() : [])).then((s) => (nameStacks = s || [])).catch(() => {});
+  $: if (activeTab === 'names') refreshSelfHttpsTab($names.provider, $names.ready);
   const dispatch = createEventDispatcher();
   const locale = currentLocale();
   // Every ISO 8601 date format there is, then a few that are not.
@@ -2656,6 +2862,134 @@
             {#if linkError}<p class="text-xs text-fjord-warning mt-2">{linkError}</p>{/if}
           {/if}
         </div>
+        {#if $names.provider}
+          <div>
+            <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Fjord HTTPS address</h3>
+            {#if !$names.ready}
+              <p class="text-xs text-fjord-fg-dim">Available once the reverse proxy is ready.</p>
+            {:else if !selfHttps?.enabled}
+              <form on:submit|preventDefault={doPublishSelfHttps} class="flex gap-2 flex-wrap items-center" data-self-https-publish>
+                <div class="flex items-center rounded-md bg-fjord-inset border border-fjord-border focus-within:border-fjord-accent overflow-hidden">
+                  <input
+                    bind:value={selfHttpsName}
+                    placeholder="fjord"
+                    spellcheck="false"
+                    autocomplete="off"
+                    maxlength="40"
+                    aria-label="Fjord HTTPS subdomain"
+                    class="w-36 px-3 py-1.5 bg-transparent text-sm font-mono text-fjord-fg-body focus:outline-none"
+                  />
+                  {#if $names.domain}
+                    <span class="pr-3 text-sm font-mono text-fjord-fg-dim select-none">.{$names.domain}</span>
+                  {/if}
+                </div>
+                <button
+                  disabled={selfHttpsBusy}
+                  class="px-4 py-1.5 rounded-md text-sm font-medium text-white bg-fjord-accent hover:bg-fjord-accent-hover disabled:opacity-40"
+                >{selfHttpsBusy ? 'Publishing…' : 'Publish'}</button>
+              </form>
+              {#if selfHttpsError}<p class="text-xs text-fjord-warning mt-2">{selfHttpsError}</p>{/if}
+            {:else}
+              <div class="bg-fjord-card border border-fjord-border rounded-lg divide-y divide-fjord-border" data-self-https-card>
+                <div class="p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div class="min-w-0 space-y-1">
+                    <a
+                      href="https://{selfHttps.hostname}"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-sm font-mono text-fjord-accent hover:underline break-all"
+                    >https://{selfHttps.hostname}</a>
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                      {#if selfPingState === 'checking'}
+                        <span class="inline-flex items-center gap-1.5 text-fjord-fg-dim"><Spinner size={12} /> Checking reachability…</span>
+                      {:else if selfPingState === 'ok'}
+                        <span class="text-fjord-success">Reachable over HTTPS</span>
+                      {:else if selfPingState === 'unreachable'}
+                        {#if $deviceTrust === 'untrusted' && selfTrustHref}
+                          <span class="text-fjord-warning">Certificate not trusted in this browser.</span>
+                          <a href={selfTrustHref} target="_blank" rel="noopener noreferrer" class="text-fjord-accent hover:underline">Trust certificate</a>
+                        {:else}
+                          <span class="text-fjord-warning">Not reachable from this browser yet.</span>
+                        {/if}
+                      {/if}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    {#if selfPingState !== 'ok' && selfPingState !== 'checking'}
+                      <button
+                        type="button"
+                        on:click={() => checkSelfHttpsPing()}
+                        class="px-3 py-1.5 rounded-md text-xs font-medium bg-fjord-card border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg"
+                      >Check again</button>
+                    {/if}
+                    <button
+                      type="button"
+                      on:click={doUnpublishSelfHttps}
+                      disabled={selfHttpsBusy || blockedPlainHttpOrigin}
+                      class="px-3 py-1.5 rounded-md text-sm font-medium bg-fjord-card border border-fjord-border text-fjord-fg-secondary hover:text-fjord-danger hover:border-fjord-danger/40 disabled:opacity-40"
+                    >Remove</button>
+                  </div>
+                </div>
+                <div class="p-4 space-y-2.5">
+                  <div class="flex items-center justify-between gap-4">
+                    <span class="text-sm font-medium text-fjord-fg">Require HTTPS on LAN</span>
+                    <Switch
+                      checked={selfHttps.requireHttps}
+                      disabled={requireSwitchDisabled}
+                      label="Require HTTPS on LAN"
+                      on:change={(e) => doToggleRequireHttps(e.detail)}
+                    />
+                  </div>
+                  {#if requireDisabledNote}
+                    <p class="text-xs text-fjord-fg-dim max-w-prose">{requireDisabledNote}</p>
+                  {/if}
+                  {#if selfHttps.pendingConfirm}
+                    <div class="rounded-lg border border-fjord-accent/40 bg-fjord-accent/10 p-3 flex flex-wrap items-center justify-between gap-3" data-self-https-confirm>
+                      {#if onSelfHttpsOrigin}
+                        <p class="text-xs text-fjord-fg-body max-w-prose">Confirm within {confirmSeconds}s to keep HTTPS required, or plain HTTP returns automatically.</p>
+                        <div class="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            on:click={doConfirmSelfHttps}
+                            disabled={selfHttpsBusy}
+                            class="px-3 py-1.5 rounded-md text-xs font-semibold bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-50"
+                          >Confirm HTTPS access</button>
+                          <button
+                            type="button"
+                            on:click={() => doToggleRequireHttps(false)}
+                            disabled={selfHttpsBusy}
+                            class="px-3 py-1.5 rounded-md text-xs font-medium border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg"
+                          >Cancel</button>
+                        </div>
+                      {:else}
+                        <p class="text-xs text-fjord-fg-body max-w-prose">Open the HTTPS address and confirm within {confirmSeconds}s, or plain HTTP returns automatically.</p>
+                        <div class="flex items-center gap-2 shrink-0">
+                          <a
+                            href="https://{selfHttps.hostname}/#/settings/names"
+                            class="px-3 py-1.5 rounded-md text-xs font-semibold bg-fjord-accent hover:bg-fjord-accent-hover text-white"
+                          >Open HTTPS address</a>
+                          {#if onLoopbackOrigin}
+                            <button
+                              type="button"
+                              on:click={() => doToggleRequireHttps(false)}
+                              disabled={selfHttpsBusy}
+                              class="px-3 py-1.5 rounded-md text-xs font-medium border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg"
+                            >Cancel</button>
+                          {/if}
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
+                  {#if selfHttps.requireHttps}
+                    <p class="text-xs text-fjord-fg-dim max-w-prose">
+                      Loopback and the host CLI stay open. On the host, run <code class="font-mono">fjord allow-http</code> to allow HTTP again.
+                    </p>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
         <div>
           <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">This fjord</h3>
           <p class="text-xs text-fjord-fg-dim mb-3">How a proxy lists it when more than one fjord is connected. Its id{#if $names.self}&nbsp;(<span class="font-mono">{$names.self.id}</span>){/if} never changes.</p>

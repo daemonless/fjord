@@ -50,6 +50,8 @@ msgstr "{0} and {1}"
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
+#: src/Settings.svelte
+#: src/Settings.svelte
 #: src/SetupWizard.svelte
 #: src/SetupWizard.svelte
 #: src/StackDetail.svelte
@@ -1117,6 +1119,7 @@ msgid "Checking…"
 msgstr "Checking…"
 
 #: src/HistoryList.svelte
+#: src/Settings.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
 msgid "Check again"
@@ -1912,6 +1915,7 @@ msgstr "IPv6 gateway"
 
 #: src/JailPackages.svelte
 #: src/ServiceResources.svelte
+#: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
@@ -8520,3 +8524,112 @@ msgstr "Change…"
 #: src/StackDetail.svelte
 msgid "Icon"
 msgstr "Icon"
+
+#. 0: st.hostname
+#: src/Settings.svelte
+msgid "Published https://{0}"
+msgstr "Published https://{0}"
+
+#: src/Settings.svelte
+msgid "Removed Fjord HTTPS address"
+msgstr "Removed Fjord HTTPS address"
+
+#: src/Settings.svelte
+msgid "Could not remove HTTPS address"
+msgstr "Could not remove HTTPS address"
+
+#: src/Settings.svelte
+msgid "Plain HTTP access allowed again"
+msgstr "Plain HTTP access allowed again"
+
+#: src/Settings.svelte
+msgid "Could not update HTTPS requirement"
+msgstr "Could not update HTTPS requirement"
+
+#: src/Settings.svelte
+msgid "HTTPS required on LAN"
+msgstr "HTTPS required on LAN"
+
+#: src/Settings.svelte
+msgid "Could not confirm HTTPS access"
+msgstr "Could not confirm HTTPS access"
+
+#: src/Settings.svelte
+msgid "Checking HTTPS reachability before allowing Require HTTPS."
+msgstr "Checking HTTPS reachability before allowing Require HTTPS."
+
+#: src/Settings.svelte
+msgid "Verify HTTPS reachability above before requiring HTTPS."
+msgstr "Verify HTTPS reachability above before requiring HTTPS."
+
+#: src/Settings.svelte
+msgid "Available once the reverse proxy is ready."
+msgstr "Available once the reverse proxy is ready."
+
+#: src/Settings.svelte
+msgid "Fjord HTTPS subdomain"
+msgstr "Fjord HTTPS subdomain"
+
+#: src/Settings.svelte
+msgid "Publishing…"
+msgstr "Publishing…"
+
+#: src/Settings.svelte
+msgid "Publish"
+msgstr "Publish"
+
+#: src/Settings.svelte
+msgid "<0/> Checking reachability…"
+msgstr "<0/> Checking reachability…"
+
+#: src/Settings.svelte
+msgid "Reachable over HTTPS"
+msgstr "Reachable over HTTPS"
+
+#: src/Settings.svelte
+msgid "Certificate not trusted in this browser."
+msgstr "Certificate not trusted in this browser."
+
+#: src/Settings.svelte
+msgid "Trust certificate"
+msgstr "Trust certificate"
+
+#: src/Settings.svelte
+msgid "Not reachable from this browser yet."
+msgstr "Not reachable from this browser yet."
+
+#. 0: selfHttps.hostname
+#: src/Settings.svelte
+msgid "https://{0}"
+msgstr "https://{0}"
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "Require HTTPS on LAN"
+msgstr "Require HTTPS on LAN"
+
+#: src/Settings.svelte
+msgid "Confirm HTTPS access"
+msgstr "Confirm HTTPS access"
+
+#. 0: confirmSeconds
+#: src/Settings.svelte
+msgid "Confirm within {0}s to keep HTTPS required, or plain HTTP returns automatically."
+msgstr "Confirm within {0}s to keep HTTPS required, or plain HTTP returns automatically."
+
+#: src/Settings.svelte
+msgid "Open HTTPS address"
+msgstr "Open HTTPS address"
+
+#. 0: confirmSeconds
+#: src/Settings.svelte
+msgid "Open the HTTPS address and confirm within {0}s, or plain HTTP returns automatically."
+msgstr "Open the HTTPS address and confirm within {0}s, or plain HTTP returns automatically."
+
+#: src/Settings.svelte
+msgid "Loopback and the host CLI stay open. On the host, run <0/> to allow HTTP again."
+msgstr "Loopback and the host CLI stay open. On the host, run <0/> to allow HTTP again."
+
+#: src/Settings.svelte
+msgid "Fjord HTTPS address"
+msgstr "Fjord HTTPS address"

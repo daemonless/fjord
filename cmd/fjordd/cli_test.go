@@ -206,7 +206,9 @@ func setupCLITestServer(t *testing.T) (string, *server, *cliMockBackend) {
 	top := http.NewServeMux()
 	top.Handle("/api/", guardMutations(mux))
 	top.Handle("/catalog/", mux)
-	handler := guardHost(newHostAllow("netlab", "", ""), gate.wrap(top))
+	srv.hostAllow = newDynamicHostAllow(newHostAllow("netlab", "", ""))
+	srv.initSelfHTTPS()
+	handler := guardHost(srv.hostAllow, srv.requireHTTPS(gate.wrap(top)))
 
 	sockPath := filepath.Join(sockDir, "fjordd.sock")
 	go serveLocalSocket(sockPath, handler)
@@ -395,5 +397,95 @@ func TestCLILifecycleAndInstallOverUnixSocket(t *testing.T) {
 	}
 	if !strings.Contains(out, "Deleted radarr-movies") {
 		t.Errorf("delete output = %q", out)
+	}
+}
+
+func TestCLIAllowHTTPOnlineAndOffline(t *testing.T) {
+	// 1. Online over fjordd.sock when RequireHTTPS is active.
+	sockPath, srv, _ := setupCLITestServer(t)
+	if err := updateSettings(srv.fjordRoot, func(st *savedSettings) {
+		st.SelfHTTPS = &SelfHTTPSSettings{
+			Enabled:      true,
+			Name:         "fjord",
+			Hostname:     "fjord.apps.test",
+			HostID:       "h1",
+			RequireHTTPS: true,
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.initSelfHTTPS()
+	if !srv.isRequireHTTPSEnforced() {
+		t.Fatal("expected RequireHTTPS active before allow-http")
+	}
+	code, out, errStr := runCLIWithSocket(t, sockPath, "", "allow-http")
+	if code != 0 {
+		t.Fatalf("online allow-http failed (code=%d): out=%q err=%q", code, out, errStr)
+	}
+	if !strings.Contains(out, "Require HTTPS is off") {
+		t.Errorf("unexpected online allow-http output: %q", out)
+	}
+	if srv.isRequireHTTPSEnforced() {
+		t.Fatal("RequireHTTPS still enforced in daemon after allow-http")
+	}
+	if got := loadSettings(srv.fjordRoot).SelfHTTPS; got == nil || got.RequireHTTPS {
+		t.Fatalf("RequireHTTPS still true on disk after online allow-http: %+v", got)
+	}
+
+	// 2. Offline fallback against settings.json when fjordd is stopped.
+	offlineRoot := t.TempDir()
+	if err := saveSettings(offlineRoot, savedSettings{
+		DefaultEngine: "podman",
+		SelfHTTPS: &SelfHTTPSSettings{
+			Enabled:      true,
+			Name:         "fjord",
+			Hostname:     "fjord.apps.test",
+			HostID:       "h1",
+			RequireHTTPS: true,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FJORD_SOCKET", "")
+	t.Setenv("FJORD_URL", "")
+	var outBuf, errBuf bytes.Buffer
+	code = runCLI([]string{"fjord", "allow-http", "--data-dir", offlineRoot}, strings.NewReader(""), &outBuf, &errBuf)
+	if code != 0 {
+		t.Fatalf("offline allow-http failed (code=%d): out=%q err=%q", code, outBuf.String(), errBuf.String())
+	}
+	if !strings.Contains(outBuf.String(), "settings.json") {
+		t.Errorf("unexpected offline allow-http output: %q", outBuf.String())
+	}
+	got := loadSettings(offlineRoot)
+	if got.DefaultEngine != "podman" || got.SelfHTTPS == nil || !got.SelfHTTPS.Enabled || got.SelfHTTPS.Hostname != "fjord.apps.test" || got.SelfHTTPS.RequireHTTPS {
+		t.Fatalf("offline allow-http did not preserve fields cleanly: %+v", got)
+	}
+	fi, err := os.Stat(settingsPath(offlineRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("settings.json perm = %o, want 0600", fi.Mode().Perm())
+	}
+
+	// 3. Running offline allow-http again is a no-op and does not error.
+	code = runCLI([]string{"fjord", "allow-http", "--data-dir", offlineRoot}, strings.NewReader(""), &outBuf, &errBuf)
+	if code != 0 {
+		t.Fatalf("idempotent offline allow-http failed (code=%d): %q", code, errBuf.String())
+	}
+
+	// 4. Corrupt settings.json must NOT be wiped by offline allow-http.
+	corruptRoot := t.TempDir()
+	if err := os.WriteFile(settingsPath(corruptRoot), []byte("{bad json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errBuf.Reset()
+	code = runCLI([]string{"fjord", "allow-http", "--data-dir", corruptRoot}, strings.NewReader(""), &outBuf, &errBuf)
+	if code == 0 {
+		t.Fatal("expected offline allow-http to refuse corrupt settings.json")
+	}
+	raw, _ := os.ReadFile(settingsPath(corruptRoot))
+	if string(raw) != "{bad json" {
+		t.Fatalf("corrupt settings.json was overwritten: %q", string(raw))
 	}
 }

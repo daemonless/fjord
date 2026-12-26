@@ -396,3 +396,94 @@ export async function renameSelf(name: string): Promise<void> {
   if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
   await loadNames();
 }
+
+export type SelfHTTPSState = {
+  enabled: boolean;
+  name: string;
+  hostname?: string;
+  hostId?: string;
+  requireHttps: boolean;
+  pendingConfirm: boolean;
+  pendingConfirmUntil?: string;
+  secondsRemaining?: number;
+  providerReady: boolean;
+  domain?: string;
+  trustName?: string;
+  trustUrl?: string;
+  canRequire: boolean;
+  cannotRequireReason?: string;
+};
+
+export async function loadSelfHTTPS(): Promise<SelfHTTPSState> {
+  const res = await fetch('/api/settings/self-https', { cache: 'no-store' });
+  if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function publishSelfHTTPS(name: string): Promise<SelfHTTPSState> {
+  const res = await fetch('/api/settings/self-https', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+  await loadNames();
+  return res.json();
+}
+
+export async function unpublishSelfHTTPS(): Promise<SelfHTTPSState> {
+  const res = await fetch('/api/settings/self-https', { method: 'DELETE' });
+  if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+  await loadNames();
+  return res.json();
+}
+
+export async function setRequireHTTPS(require: boolean): Promise<SelfHTTPSState> {
+  const res = await fetch('/api/settings/self-https/require', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ require }),
+  });
+  if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function confirmRequireHTTPS(): Promise<SelfHTTPSState> {
+  const res = await fetch('/api/settings/self-https/confirm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function probeSelfHTTPSPing(hostname: string): Promise<boolean> {
+  if (!hostname) return false;
+  try {
+    const res = await fetch(`https://${hostname}/api/ping`, {
+      mode: 'cors',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => null);
+    return !!data?.ok && !!data?.https;
+  } catch {
+    return false;
+  }
+}
+
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.replace(/\.$/, '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]' || h.endsWith('.localhost');
+}
+
+export function isSelfHTTPSOrigin(protocol: string, browserHost: string, targetHost?: string): boolean {
+  if (protocol !== 'https:' || !targetHost) return false;
+  return browserHost.replace(/\.$/, '').toLowerCase() === targetHost.replace(/\.$/, '').toLowerCase();
+}
+
+export function isBlockedPlainHTTP(protocol: string, browserHost: string, requireHttps: boolean): boolean {
+  return requireHttps && protocol === 'http:' && !isLoopbackHost(browserHost);
+}

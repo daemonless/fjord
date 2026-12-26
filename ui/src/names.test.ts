@@ -1,5 +1,27 @@
-import { describe, it, expect, vi } from 'vitest';
-import { openUrl, canFinishSetup, nameTargets, nameLabel, unnamed, trustPage, opensByName, freeName, freeLabels, nameOwner, hasWebPort, type NamesState } from './names';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import {
+  openUrl,
+  canFinishSetup,
+  nameTargets,
+  nameLabel,
+  unnamed,
+  trustPage,
+  opensByName,
+  freeName,
+  freeLabels,
+  nameOwner,
+  hasWebPort,
+  loadSelfHTTPS,
+  publishSelfHTTPS,
+  unpublishSelfHTTPS,
+  setRequireHTTPS,
+  confirmRequireHTTPS,
+  probeSelfHTTPSPing,
+  isLoopbackHost,
+  isSelfHTTPSOrigin,
+  isBlockedPlainHTTP,
+  type NamesState,
+} from './names';
 
 // serviceLinks and appUrl fall back to the page's host.
 vi.stubGlobal('location', { hostname: '192.168.4.103' });
@@ -178,5 +200,64 @@ describe('trustPage', () => {
   });
   it('goes by address when it cannot', () => {
     expect(trustPage(p, [proxyStack], 'no-dns')).toBe('http://192.168.4.103/trust');
+  });
+});
+
+describe('selfHTTPS helpers', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('probes /api/ping and checks both ok and https flags', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, https: true }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, https: false }) })
+      .mockRejectedValueOnce(new Error('network error'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await probeSelfHTTPSPing('fjord.apps.lan')).toBe(true);
+    expect(await probeSelfHTTPSPing('fjord.apps.lan')).toBe(false);
+    expect(await probeSelfHTTPSPing('fjord.apps.lan')).toBe(false);
+    expect(await probeSelfHTTPSPing('')).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith('https://fjord.apps.lan/api/ping', expect.objectContaining({ mode: 'cors', cache: 'no-store' }));
+  });
+
+  it('calls self-https publish, require, confirm, and delete endpoints', async () => {
+    const sample = { enabled: true, name: 'fjord', hostname: 'fjord.apps.lan', requireHttps: false, pendingConfirm: false, providerReady: true, canRequire: true };
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url === '/api/names') return { ok: true, json: async () => ready };
+      return { ok: true, json: async () => sample };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await loadSelfHTTPS()).toEqual(sample);
+    await publishSelfHTTPS('fjord');
+    await setRequireHTTPS(true);
+    await confirmRequireHTTPS();
+    await unpublishSelfHTTPS();
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/settings/self-https', expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/settings/self-https/require', expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/settings/self-https/confirm', expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/settings/self-https', expect.objectContaining({ method: 'DELETE' }));
+  });
+
+  it('classifies HTTP, loopback, and matching HTTPS origins accurately', () => {
+    expect(isLoopbackHost('localhost')).toBe(true);
+    expect(isLoopbackHost('127.0.0.1')).toBe(true);
+    expect(isLoopbackHost('[::1]')).toBe(true);
+    expect(isLoopbackHost('app.localhost')).toBe(true);
+    expect(isLoopbackHost('192.168.10.20')).toBe(false);
+
+    expect(isSelfHTTPSOrigin('https:', 'FJORD.APPS.LAN.', 'fjord.apps.lan')).toBe(true);
+    expect(isSelfHTTPSOrigin('http:', 'fjord.apps.lan', 'fjord.apps.lan')).toBe(false);
+    expect(isSelfHTTPSOrigin('https:', '192.168.10.20', 'fjord.apps.lan')).toBe(false);
+
+    expect(isBlockedPlainHTTP('http:', '192.168.10.20', true)).toBe(true);
+    expect(isBlockedPlainHTTP('http:', 'localhost', true)).toBe(false);
+    expect(isBlockedPlainHTTP('http:', '127.0.0.1', true)).toBe(false);
+    expect(isBlockedPlainHTTP('https:', 'fjord.apps.lan', true)).toBe(false);
+    expect(isBlockedPlainHTTP('http:', '192.168.10.20', false)).toBe(false);
   });
 });

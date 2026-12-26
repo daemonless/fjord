@@ -148,21 +148,27 @@ func (s *server) handleNamesLink(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "a stack installed here already gives names; delete it to link a proxy elsewhere instead", 400)
 			return
 		}
-		if err := s.linkProvider(r.Context(), base, code, requestOrigin(r)); err != nil {
+		if err := s.linkProvider(r.Context(), base, code, s.trustedRequestOrigin(r)); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
+		if p := s.linkedProvider(); p != nil {
+			s.syncTrustedProxies(r.Context(), p)
+		}
 		writeJSONValue(w, s.namesState(r.Context()))
 	case http.MethodDelete:
+		s.cleanupSelfHTTPSOnUnlink(r.Context())
 		settingsMu.Lock()
 		st := loadSettings(s.fjordRoot)
 		st.NamesLink = nil
+		st.SelfHTTPS = nil
 		err := saveSettings(s.fjordRoot, st)
 		settingsMu.Unlock()
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		s.clearSelfHTTPSRuntime()
 		os.Remove(filepath.Join(s.fjordRoot, "secrets", "names-linked.json"))
 		os.Remove(namesLinkKeyPath(s.fjordRoot))
 		writeJSONValue(w, s.namesState(r.Context()))

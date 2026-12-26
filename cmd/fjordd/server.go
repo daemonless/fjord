@@ -44,7 +44,9 @@ type server struct {
 	helloMu        sync.Mutex
 	hello          string
 	origin         string
-	defEngine      string // default engine for new installs
+	hostAllow      *dynamicHostAllow // runtime Host allowlist (updated when SelfHTTPS is published)
+	selfHTTPS      selfHTTPSState    // runtime Self-HTTPS / 60s RequireHTTPS confirmation state
+	defEngine      string            // default engine for new installs
 	cat            *catalog.Cache
 	fjordRoot      string            // parent of the stacks dir; provisioned volumes live here
 	hist           *history.Log      // what happened to each stack; nil in tests that don't need it
@@ -260,6 +262,10 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/settings/catalog-refresh", s.handleCatalogRefreshSettings)
 	mux.HandleFunc("/api/settings/timezone", s.handleTimezoneSettings)
 	mux.HandleFunc("/api/settings/linux-containers", s.handleLinuxContainersSettings)
+	mux.HandleFunc("/api/settings/self-https", s.handleSelfHTTPS)
+	mux.HandleFunc("/api/settings/self-https/require", s.handleSelfHTTPSRequire)
+	mux.HandleFunc("/api/settings/self-https/confirm", s.handleSelfHTTPSConfirm)
+	mux.HandleFunc("/api/ping", s.handlePing)
 	mux.HandleFunc("/api/autoupdate", s.handleAutoUpdate)
 	mux.HandleFunc("/api/autoupdate/run", s.handleAutoUpdate)
 	mux.HandleFunc("/api/autoupdate/resume", s.handleAutoUpdate)

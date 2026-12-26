@@ -24,10 +24,12 @@ const sessionCookie = "fjord_session"
 // the UI's files and /healthz stay open. With FJORD_AUTH=none, only loopback
 // and the trusted proxies get in at all.
 type authGate struct {
-	store   *authStore
-	off     bool
-	proxies []netip.Prefix
-	limit   *signinLimit
+	store      *authStore
+	off        bool
+	proxies    []netip.Prefix
+	proxyMu    sync.RWMutex
+	dynProxies []netip.Prefix
+	limit      *signinLimit
 }
 
 // openPaths need no session: the page asks them before anyone signs in.
@@ -35,6 +37,7 @@ var openPaths = map[string]bool{
 	"/api/auth/state": true,
 	"/api/auth/login": true,
 	"/api/auth/setup": true,
+	"/api/ping":       true,
 }
 
 type localSocketKey struct{}
@@ -105,12 +108,63 @@ func loopbackListen(listen string) bool {
 }
 
 func (g *authGate) trusted(a netip.Addr) bool {
+	u := a.Unmap()
 	for _, p := range g.proxies {
-		if p.Contains(a.Unmap()) {
+		if p.Contains(u) {
+			return true
+		}
+	}
+	g.proxyMu.RLock()
+	defer g.proxyMu.RUnlock()
+	for _, p := range g.dynProxies {
+		if p.Contains(u) {
 			return true
 		}
 	}
 	return false
+}
+
+func (g *authGate) setDynamicProxies(addrs []string) {
+	if g == nil {
+		return
+	}
+	seen := map[netip.Prefix]bool{}
+	var prefixes []netip.Prefix
+	for _, s := range addrs {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			a, aerr := netip.ParseAddr(s)
+			if aerr != nil {
+				continue
+			}
+			u := a.Unmap()
+			p = netip.PrefixFrom(u, u.BitLen())
+		}
+		p = p.Masked()
+		if !seen[p] {
+			seen[p] = true
+			prefixes = append(prefixes, p)
+		}
+	}
+	g.proxyMu.Lock()
+	g.dynProxies = prefixes
+	g.proxyMu.Unlock()
+}
+
+func (g *authGate) hasTrustedProxies() bool {
+	if g == nil {
+		return false
+	}
+	if len(g.proxies) > 0 {
+		return true
+	}
+	g.proxyMu.RLock()
+	defer g.proxyMu.RUnlock()
+	return len(g.dynProxies) > 0
 }
 
 // clientAddr is the address a person signs in from: the peer, or the
