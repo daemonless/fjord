@@ -411,7 +411,7 @@
               {:else if stack.state?.persistent_jail}
                 <DistroMark distro={stackJailDistro(stack, hostOS)} size={18} rounded="rounded" />
               {:else}
-                <span class="w-4 h-4 rounded shrink-0 flex items-center justify-center text-[9px] font-bold text-fjord-fg" style="background:{tile(label(stack))}">{initial(label(stack))}</span>
+                <span class="w-4 h-4 rounded shrink-0 flex items-center justify-center text-[8px] font-bold tracking-tighter text-fjord-fg" style="background:{tile(label(stack))}">{initial(label(stack))}</span>
               {/if}
               <span class="truncate">{label(stack)}</span>
               {#if stack.state?.persistent_jail}

@@ -511,7 +511,7 @@
                 <img src={iconUrl} alt="" class="w-4 h-4 rounded shrink-0 object-contain" />
               {:else if r.stack || r.displayName}
                 <span
-                  class="w-4 h-4 rounded shrink-0 flex items-center justify-center text-[9px] font-bold text-white"
+                  class="w-4 h-4 rounded shrink-0 flex items-center justify-center text-[8px] font-bold tracking-tighter text-white"
                   style="background: {tile(r.displayName || r.stack || r.container)}"
                 >{initial(r.displayName || r.stack || r.container)}</span>
               {:else}
@@ -588,7 +588,7 @@
               <img src={iconUrl} alt="" class="w-5 h-5 rounded shrink-0 object-contain" />
             {:else if g.stack}
               <span
-                class="w-5 h-5 rounded shrink-0 flex items-center justify-center text-[10px] font-bold text-white"
+                class="w-5 h-5 rounded shrink-0 flex items-center justify-center text-[9px] font-bold tracking-tighter text-white"
                 style="background: {tile(g.label)}"
               >{initial(g.label)}</span>
             {:else}

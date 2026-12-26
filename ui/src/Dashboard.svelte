@@ -53,7 +53,7 @@
   $: problems = stacks.map((s) => ({ s, p: problem(s) })).filter((x) => x.p);
   $: stoppedByYou = stacks.filter((s) => s.state?.desired_state === 'stopped').length;
 
-  import { appIcons, loadAppIcons, iconFor, tile } from './appIcons';
+  import { appIcons, loadAppIcons, iconFor, initial, tile } from './appIcons';
   // Resolve a stack's catalog icon: by its stored app_id first (stable), then by
   $: iconOf = (s: Stack) => iconFor($appIcons, s);
   let info: Record<string, { tag?: string; nativeRelease?: boolean; distro?: JailDistro; link?: string; byName?: boolean; more?: string[] }> = {};
@@ -478,10 +478,10 @@
                     <DistroMark distro={info[s.name].distro!} size={44} />
                   {:else}
                     <div
-                      class="w-11 h-11 rounded-lg flex items-center justify-center font-bold text-fjord-fg text-base"
+                      class="w-11 h-11 rounded-lg flex items-center justify-center font-bold text-fjord-fg text-base tracking-tight"
                       style="background:{tile(s.displayName || s.name)}"
                     >
-                      {(s.displayName || s.name)[0]?.toUpperCase()}
+                      {initial(s.displayName || s.name)}
                     </div>
                   {/if}
                   {#if s.state?.engine === 'podman'}
@@ -670,8 +670,8 @@
               {:else if s.state?.persistent_jail && info[s.name]?.distro}
                 <DistroMark distro={info[s.name].distro!} size={36} />
               {:else}
-                <div class="w-9 h-9 rounded-lg flex items-center justify-center font-bold text-fjord-fg text-sm" style="background:{tile(s.displayName || s.name)}">
-                  {(s.displayName || s.name)[0]?.toUpperCase()}
+                <div class="w-9 h-9 rounded-lg flex items-center justify-center font-bold text-fjord-fg text-sm tracking-tight" style="background:{tile(s.displayName || s.name)}">
+                  {initial(s.displayName || s.name)}
                 </div>
               {/if}
               {#if s.state?.engine === 'podman'}
