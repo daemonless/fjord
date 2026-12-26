@@ -109,10 +109,10 @@ func platform(cfg Config) platformInfo {
 			ID: "fdescfs", Name: "crash restarts with published ports (fdescfs on /dev/fd)", Engine: "podman", HostOnly: true,
 			Probe:    fdescProbe("/dev/fd"),
 			Install:  mountFdesc("/dev/fd", "/etc/fstab"),
-			Commands: fdescCommands,
+			Commands: fdescCommandsFor("/dev/fd", "/etc/fstab"),
 			Action:   "Mount fdescfs on /dev/fd",
 			Why:      "conmon holds a container's published ports and closes them when the container exits, finding them through /dev/fd. Without fdescfs mounted there, a crashed container that publishes a port is never restarted: the restart finds its own port still taken.",
-			Fix:      strings.Join(fdescCommands, "\n"),
+			Fix:      strings.Join(fdescCommandsFor("/dev/fd", "/etc/fstab"), "\n"),
 		},
 		{
 			ID: "ocijail", Name: "ocijail runtime", Engine: "podman", HostOnly: true,
@@ -1367,6 +1367,15 @@ var fdescCommands = []string{
 	"echo 'fdesc /dev/fd fdescfs rw 0 0' >> /etc/fstab",
 }
 
+// fdescCommandsFor returns the mount commands to show: omits the fstab append
+// when fstab already mounts fdescfs on dir.
+func fdescCommandsFor(dir, fstab string) []string {
+	if b, err := os.ReadFile(fstab); err == nil && fstabMounts(string(b), dir, "fdescfs") {
+		return []string{"mount -t fdescfs fdesc " + dir}
+	}
+	return fdescCommands
+}
+
 // fdescProbe asks /dev/fd what conmon asks it: does it list a file this
 // process has open? Without fdescfs it lists only 0-2. Looking for fdescfs in
 // the mount table is not enough: one mounted elsewhere (/compat/linux/dev/fd)
@@ -1387,6 +1396,9 @@ func fdescProbe(dir string) func(context.Context) (Status, string) {
 			if e.Name() == want {
 				return OK, "fdescfs is mounted on " + dir
 			}
+		}
+		if b, err := os.ReadFile("/etc/fstab"); err == nil && fstabMounts(string(b), dir, "fdescfs") {
+			return Warn, dir + " lists only stdin, stdout and stderr: fdescfs is in /etc/fstab but not mounted"
 		}
 		return Warn, dir + " lists only stdin, stdout and stderr: fdescfs is not mounted there"
 	}

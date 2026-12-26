@@ -48,3 +48,15 @@ func TestAddFdescFstabOnce(t *testing.T) {
 		t.Fatalf("fstab now %q, want %q", b, want)
 	}
 }
+
+func TestFdescCommandsForOmitsExistingFstabLine(t *testing.T) {
+	fstab := filepath.Join(t.TempDir(), "fstab")
+	os.WriteFile(fstab, []byte("/dev/ada0p2 / ufs rw 1 1\n"), 0o644)
+	if got := fdescCommandsFor("/dev/fd", fstab); len(got) != 2 {
+		t.Fatalf("without fstab line: got %v, want 2 commands", got)
+	}
+	os.WriteFile(fstab, []byte("/dev/ada0p2 / ufs rw 1 1\nfdesc /dev/fd fdescfs rw 0 0\n"), 0o644)
+	if got := fdescCommandsFor("/dev/fd", fstab); len(got) != 1 || got[0] != "mount -t fdescfs fdesc /dev/fd" {
+		t.Fatalf("with fstab line: got %v, want mount only", got)
+	}
+}
