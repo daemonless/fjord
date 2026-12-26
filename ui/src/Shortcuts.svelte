@@ -11,6 +11,7 @@
   class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-50 p-4"
   on:click|self={() => dispatch('close')}
   role="dialog"
+  aria-modal="true"
   aria-label="Keyboard shortcuts"
   tabindex="-1"
 >

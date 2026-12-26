@@ -544,10 +544,10 @@
 <!-- Centred by m-auto, not items-center: flex centring pushes content taller
      than the screen off the TOP, where overflow-y cannot scroll to it -- the
      doctor list outgrew the viewport and its first checks were unreachable. -->
-<div class="h-screen flex bg-fjord-bg text-fjord-fg-body p-6 overflow-y-auto">
+<div class="h-screen flex bg-fjord-bg text-fjord-fg-body p-4 sm:p-6 overflow-y-auto">
   <div class="w-full max-w-2xl m-auto">
     <!-- step indicator -->
-    <div class="flex items-center gap-2 mb-6">
+    <div class="flex items-center flex-wrap gap-x-3 gap-y-2 mb-6">
       {#each visibleSteps as s, n}
         <button
           on:click={() => s.i < step && (step = s.i)}
@@ -707,13 +707,11 @@
               folders pick it up at install instead of asking. Turn it off if this host isn't a media box.
             </div>
           </div>
-          <button
-            on:click={toggleHomelab}
-            aria-label={homelab ? 'Disable Homelab folder presets' : 'Enable Homelab folder presets'}
-            class="shrink-0 relative w-11 h-6 rounded-full transition-colors {homelab ? 'bg-fjord-accent' : 'bg-fjord-border'}"
-          >
-            <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform {homelab ? 'translate-x-5' : ''}"></span>
-          </button>
+          <Switch
+            checked={homelab}
+            label={homelab ? 'Disable Homelab folder presets' : 'Enable Homelab folder presets'}
+            on:change={() => toggleHomelab()}
+          />
         </div>
 
         {#if homelab && presets.length}
@@ -779,6 +777,7 @@
                 {:else}
                   <button
                     on:click={() => (confirmRemove = c.id)}
+                    aria-label="Remove {c.name}"
                     title="Remove this catalog"
                     class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={14} /></button
                   >
@@ -786,9 +785,9 @@
               </div>
             {/each}
           </div>
-          <p class="text-xs text-fjord-fg-dim mb-4">{totalApps} apps ready. The default is the daemonless catalog; remove it or add your own below — all of this is editable later under Settings → Catalogs.</p>
+          <p class="text-xs text-fjord-fg-dim mb-4">{totalApps} apps ready. The default is the daemonless catalog; remove it or add your own below. All of this is editable later under Settings → Catalogs.</p>
         {:else}
-          <p class="text-xs text-fjord-warning mb-4">No catalog configured — the store will be empty until one is added.</p>
+          <p class="text-xs text-fjord-warning mb-4">No catalog configured; the store will be empty until one is added.</p>
         {/if}
         {#if availableCatalogs.length > 0}
           <div class="mt-4" data-available-catalogs>

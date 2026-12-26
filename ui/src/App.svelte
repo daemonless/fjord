@@ -157,7 +157,7 @@
     preloadJailBases('', true);
   }
   let daemonVersion = ''; // shown under the sidebar
-  let drawerOpen = true; // bottom panel — open by default
+  let drawerOpen = true; // bottom panel: open by default
   let stackDetail: StackDetail | null = null;
   try {
     const d = localStorage.getItem('fjord.drawerOpen');
@@ -257,7 +257,9 @@
     // The tab is part of a stack's address (Services has none), so a refresh
     // or a link lands on it rather than back on Services.
     const h = selectedStack
-      ? '#/stacks/' + encodeURIComponent(selectedStack.name) + (activeTab === 'net' || isDraft ? '' : '/' + (activeTab === 'daemons' ? 'services' : activeTab))
+      ? isDraft
+        ? '#/stacks/new'
+        : '#/stacks/' + encodeURIComponent(selectedStack.name) + (activeTab === 'net' ? '' : '/' + (activeTab === 'daemons' ? 'services' : activeTab))
       : currentView === 'jail'
         ? '#/jails/new'
       : currentView === 'store'
@@ -747,6 +749,10 @@
       const dec = decodeURIComponent(name);
       const found = stacks.find((s) => s.name === dec);
       if (!found) {
+        if (dec === 'new') {
+          await selectStack(newStackDraft());
+          return;
+        }
         // A link to a stack that is not here -- mistyped, deleted, or with a
         // stray character ("mariadb:" from a pasted sentence). It used to
         // open an empty new-stack editor under that name, whose Logs tab then
@@ -1078,7 +1084,7 @@
       // A streamed action answers 200 before it knows how it ends, so its
       // outcome is in the output: the daemon marks every failure "[error]".
       // Reading only the status made a failed update look like a success.
-      const outcome = actionOutcome(logs[name], 'Failed — see Output');
+      const outcome = actionOutcome(logs[name], 'Failed: see Output');
       execStatus[name] = outcome.status;
       execMessage[name] = outcome.message;
       if (outcome.status === 'error' && watching) drawerOpen = true;
@@ -1497,7 +1503,7 @@
         loadStacks();
       })();
       if (!(await readRun(key, res, mine))) return;
-      const outcome = actionOutcome(logs[key], 'Failed — see Output');
+      const outcome = actionOutcome(logs[key], 'Failed: see Output');
       execStatus[key] = outcome.status;
       execMessage[key] = outcome.message;
       if (outcome.status === 'error' && stillWatching(key)) drawerOpen = true;
@@ -1593,22 +1599,40 @@
         <button on:click={() => (navOpen = true)} aria-label="Menu" class="w-10 h-10 grid place-items-center rounded-md text-fjord-fg-secondary hover:text-fjord-fg hover:bg-fjord-border">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
-        <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-        <div class="flex items-center gap-2 text-base font-bold tracking-widest text-fjord-fg cursor-pointer" on:click={() => { selectStack(null); currentView = 'stacks'; }}>
+        <button
+          type="button"
+          class="flex items-center gap-2 text-base font-bold tracking-widest text-fjord-fg cursor-pointer rounded-md px-1.5 py-1 hover:bg-fjord-border/40 transition-colors"
+          on:click={() => {
+            if (!confirmDiscardIfDirty(undefined)) return;
+            selectStack(null);
+            currentView = 'stacks';
+          }}
+        >
           <Icon name="mountain" size={18} class="text-fjord-accent" />
           <span><span class="text-fjord-accent">F</span>JORD</span>
-        </div>
+        </button>
+        <div class="flex-1"></div>
+        <button
+          type="button"
+          on:click={toggleTheme}
+          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          class="w-9 h-9 flex items-center justify-center rounded-lg text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors shrink-0"
+          ><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button
+        >
       </div>
+    {:else}
+      <!-- Theme toggle: floats in main's right gutter so it stays top-right in
+           every view without colliding with each view's own action row. -->
+      <button
+        type="button"
+        on:click={toggleTheme}
+        title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        class="absolute top-4 right-4 z-30 w-8 h-8 flex items-center justify-center rounded-lg text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors"
+        ><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button
+      >
     {/if}
-    <!-- Theme toggle: floats in main's right gutter so it stays top-right in
-         every view without colliding with each view's own action row. -->
-    <button
-      on:click={toggleTheme}
-      title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-      aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-      class="absolute top-4 right-4 z-30 w-8 h-8 flex items-center justify-center rounded-lg text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors"
-      ><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button
-    >
     <GlobalBanner
       {conditions}
       {currentView}
@@ -1679,15 +1703,22 @@
         onDismissFailure={dismissFailure}
       />
     {:else if currentView === 'store'}
-      <div class="p-6 h-full overflow-hidden">
-        <AppStore stackIds={stacks.map((s) => s.name)} on:install={handleInstall} />
+      <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
+        <AppStore
+          stackIds={stacks.map((s) => s.name)}
+          on:install={handleInstall}
+          on:open={(e) => {
+            const f = stacks.find((s) => s.name === e.detail);
+            if (f) selectStack(f);
+          }}
+        />
       </div>
     {:else if currentView === 'volumes'}
-      <div class="p-6 h-full overflow-hidden">
+      <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
         {#key viewEpoch}<Volumes />{/key}
       </div>
     {:else if currentView === 'networks'}
-      <div class="p-6 h-full overflow-hidden">
+      <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
         {#key viewEpoch}<Networks
           on:selectStack={(e) => {
             const found = stacks.find((s) => s.name === e.detail);
@@ -1700,7 +1731,7 @@
         />{/key}
       </div>
     {:else if currentView === 'adopt'}
-      <div class="p-6 h-full overflow-hidden">
+      <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
         {#key viewEpoch}<Adopt
           on:back={() => (currentView = 'stacks')}
           on:adopted={async (e) => {
@@ -1736,11 +1767,11 @@
         }}
       />{/key}
     {:else if currentView === 'system'}
-      <div class="p-6 h-full overflow-hidden">
+      <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
         {#key viewEpoch}<System tab={systemTab} on:tab={(e) => (systemTab = e.detail)} />{/key}
       </div>
     {:else if currentView === 'settings'}
-      <div class="p-6 h-full overflow-hidden">
+      <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
         {#key viewEpoch}<Settings
           tab={settingsTab}
           on:tab={(e) => (settingsTab = e.detail)}
@@ -1753,7 +1784,7 @@
       </div>
     {:else}
       <!-- Default landing: dashboard overview of all stacks -->
-      <div class="p-6 h-full overflow-hidden">
+      <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
         <Dashboard
           {stacks}
           {hostOS}

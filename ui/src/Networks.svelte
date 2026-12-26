@@ -222,12 +222,12 @@
       // Not podman's: every engine has one. podman's is the network it calls
       // "podman", appjail's is its NAT virtualnet -- the same deal either way,
       // and naming one engine made it read as unavailable on the other.
-      detail: "The engine's own bridge — a private address behind NAT, reached on the ports it publishes on this host.",
+      detail: "The engine's own bridge: a private address behind NAT, reached on the ports it publishes on this host.",
     },
     {
       name: 'host',
       // podman's --network=host; appjail's alias + ip4_inherit + ip6_inherit.
-      detail: "This host's own stack — no address and no port mapping of its own, so it binds host ports directly.",
+      detail: "This host's own stack: no address and no port mapping of its own, so it binds host ports directly.",
     },
     {
       name: 'none',
@@ -282,7 +282,7 @@
     stackOwned(n)
       ? `made by ${n.ownedBy}`
       : leftover(n)
-        ? 'left over from a deleted stack — nothing needs it, safe to delete'
+        ? 'left over from a deleted stack; nothing needs it, safe to delete'
         : "the engine's own default network";
   let showPrivate = false;
 
@@ -807,7 +807,7 @@
     try {
       const res = await fetch(`/api/networks/${encodeURIComponent(name)}/remake?engine=${encodeURIComponent(engineOf(name))}`, { method: 'POST' });
       if (!res.ok) throw new Error(await res.text());
-      toast(`${name} is made again — start its stacks`, { kind: 'success' });
+      toast(`${name} is made again; start its stacks`, { kind: 'success' });
       await load();
     } catch (e: any) {
       toast(e.message || 'Could not make the network again', { kind: 'error' });
@@ -839,7 +839,7 @@
           Host ports currently published or reserved by containers on this host.
         {:else}
           Give a stack its own address instead of publishing ports on the host. Attach one when
-          installing, or from a stack's <b class="text-fjord-fg-muted">Resources</b> tab.
+          installing, or from a stack's <b class="text-fjord-fg-muted">Services</b> tab.
         {/if}
       </p>
     </div>
@@ -944,7 +944,7 @@
                  thing rather than as "this one cannot be deleted". -->
             <span
               class="shrink-0 text-xs px-2 py-1 text-fjord-fg-faint cursor-not-allowed"
-              title="Built in — always available, nothing to delete">Delete</span
+              title="Built in: always available, nothing to delete">Delete</span
             >
           </div>
         {/each}
@@ -956,7 +956,7 @@
           <div class="px-4 py-3 text-sm text-fjord-fg-dim">
             {kinds.length === 0
               ? kindsNote || 'This engine cannot create networks on this host.'
-              : 'No networks yet — create one to give stacks an address of their own.'}
+              : 'No networks yet; create one to give stacks an address of their own.'}
           </div>
         {/if}
         {#snippet netRow(n: Network)}
@@ -1033,13 +1033,13 @@
                    now made it look like a safe thing to tidy away. -->
               <span
                 class="text-xs px-2 py-1 text-fjord-fg-faint cursor-not-allowed"
-                title="The engine's own default network — it makes this one itself, and the bridge mode needs it"
+                title="The engine's own default network: it makes this one itself, and the bridge mode needs it"
                 >Delete</span
               >
             {:else if n.usedBy?.length}
               <span
                 class="text-xs px-2 py-1 text-fjord-fg-faint cursor-not-allowed"
-                title="In use by {n.usedBy.join(', ')} — detach those first">Delete</span
+                title="In use by {n.usedBy.join(', ')}; detach those first">Delete</span
               >
             {:else if confirmDelete === n.name}
               <button on:click={() => del(n.name)} class="text-xs px-2 py-1 rounded bg-fjord-danger hover:bg-fjord-danger-hover text-white">Delete</button>
@@ -1100,7 +1100,7 @@
               >{privateNets.length} {privateNets.length === 1 ? 'network' : 'networks'} not reachable
               from your LAN</span
             >
-            <span class="text-fjord-fg-faint">— {privateSummary}</span>
+            <span class="text-fjord-fg-faint">({privateSummary})</span>
           </button>
           {#if showPrivate}
             {#each privateNets as n}{@render netRow(n)}{/each}
@@ -1161,12 +1161,12 @@
             </div>
             <p class="text-xs text-fjord-fg-faint">
               {#if !kind?.shared}
-                Only <span class="font-mono">{forEngine}</span> stacks can attach to it — each engine makes its own
+                Only <span class="font-mono">{forEngine}</span> stacks can attach to it: each engine makes its own
                 kind of private network, and neither can join the other's.
               {:else if forEngine === 'appjail'}
-                One bridge, one segment — this only narrows the form to what appjail can do.
+                One bridge, one segment; this only narrows the form to what appjail can do.
               {:else if forEngine}
-                One bridge, one segment — this only narrows the form to what {forEngine} can do.
+                One bridge, one segment; this only narrows the form to what {forEngine} can do.
               {:else}
                 Either engine can attach to it.
               {/if}
@@ -1199,7 +1199,7 @@
                     on:change={(e) => rerenderSetup(i, { interface: e.currentTarget.value })}
                     class="text-xs bg-fjord-bg border border-fjord-border rounded px-1.5 py-0.5 text-fjord-fg">
                     {#each kind.parentInterfaces as n}
-                      <option value={n.name}>{n.name}{n.detail ? ` — ${n.detail}` : ''}</option>
+                      <option value={n.name}>{n.name}{n.detail ? ` (${n.detail})` : ''}</option>
                     {/each}
                   </select>
                 </label>
@@ -1236,7 +1236,7 @@
             {#if kind.parentSetups?.length}
               <p class="text-sm text-fjord-fg-secondary">
                 No {kind.parentLabel?.toLowerCase()} on this host yet. A {kind.parentLabel?.toLowerCase()} is
-                persistent host configuration, so fjord does not create one — here is what to add:
+                persistent host configuration, so fjord does not create one. Here is what to add:
               </p>
               {#each setups as ps, i}{@render setupCard(ps, i)}{/each}
               <div class="flex items-center gap-2">
@@ -1253,7 +1253,7 @@
             {:else}
               <p class="text-sm text-fjord-fg-secondary">
                 No {kind.parentLabel?.toLowerCase()} on this host yet. A {kind.parentLabel?.toLowerCase()} is
-                persistent host configuration, so fjord does not create one — make one on the host, then
+                persistent host configuration, so fjord does not create one; make one on the host, then
                 reopen this dialog.
               </p>
             {/if}
@@ -1286,7 +1286,7 @@
                 </button>
               </div>
               <span class="text-xs text-fjord-fg-dim">
-                A range nothing else uses — appjail creates the bridge and takes the first address as
+                A range nothing else uses; appjail creates the bridge and takes the first address as
                 the gateway.
               </span>
             </div>
@@ -1340,7 +1340,7 @@
                       <span class="font-sans">from {chosenParent.name}'s DHCP server</span>
                     {:else if wire[chosenParent.name]?.reason}
                       <span class="font-sans" title={wire[chosenParent.name].reason}
-                        >nothing answered DHCP on {chosenParent.name} — type the subnet; fjord could not check it</span
+                        >nothing answered DHCP on {chosenParent.name}; type the subnet because fjord could not check it</span
                       >
                     {:else}
                       <span>no address on this host yet</span>
@@ -1448,7 +1448,7 @@
 
           {#if !advanced && addressSource === 'dhcp' && !isPrivate}
             <p class="text-xs text-fjord-fg-dim -mt-1">
-              Addresses come from the DHCP server on that segment, using each container's MAC — so
+              Addresses come from the DHCP server on that segment, using each container's MAC, so
               your existing reservations apply and nothing here has to know the subnet.
             </p>
           {:else if !kind?.supportsDhcp && kind?.addressNote}
@@ -1480,7 +1480,7 @@
               {#if addressSource === 'pool' || addressSource === 'static'}
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div class="flex flex-col gap-1">
-                    <label class="text-xs font-semibold text-fjord-fg-muted" for="n-subnet6">IPv6 subnet <span class="font-normal text-fjord-fg-faint">— optional</span></label>
+                    <label class="text-xs font-semibold text-fjord-fg-muted" for="n-subnet6">IPv6 subnet <span class="font-normal text-fjord-fg-faint">(optional)</span></label>
                     <input id="n-subnet6" bind:value={form.subnet6} placeholder="fd00:4:103::/64" class={inputCls} />
                   </div>
                   {#if kind?.needsGateway}
@@ -1508,7 +1508,7 @@
                   </div>
                 </div>
                 <p class="text-xs text-fjord-fg-dim -mt-2">
-                  Containers get an address from this range — podman's IPAM picks one; a jail needs an
+                  Containers get an address from this range: podman's IPAM picks one; a jail needs an
                   address you choose from it. Your router knows nothing about the range, so keep it clear
                   of whatever it leases.{#if chosenParent?.hostIp}
                     This host is <span class="font-mono text-fjord-fg-muted">{chosenParent.hostIp}</span> on

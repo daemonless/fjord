@@ -59,5 +59,5 @@ export function changeSentence(c: Changes): string {
   if (!tail.length) return head;
   // "built <day>" joins the head with a comma; the rest follows a dash.
   const [first, ...rest] = built ? tail : ['', ...tail];
-  return head + (first ? `, ${first}` : '') + (rest.length ? ` — ${rest.join(' — ')}` : '');
+  return head + (first ? `, ${first}` : '') + (rest.length ? `, ${rest.join(', ')}` : '');
 }

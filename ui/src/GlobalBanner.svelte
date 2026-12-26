@@ -164,7 +164,7 @@
 
 {#if active}
   <div
-    class="shrink-0 border-b border-fjord-border bg-fjord-bg/95 pl-4 pr-14 sm:pl-6 sm:pr-14 py-2 z-20"
+    class="shrink-0 border-b border-fjord-border bg-fjord-bg/95 px-4 md:pl-6 md:pr-14 py-2 z-20"
     data-global-banner
     data-jobs-banner={active.kind === 'job' ? '' : undefined}
   >

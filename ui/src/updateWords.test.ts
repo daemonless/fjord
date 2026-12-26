@@ -12,18 +12,18 @@ describe('changeSentence', () => {
         createdTo: '2026-09-22T03:00:00Z',
         packages: true,
       }),
-    ).toBe('New build of the same version (10.11.19), built 2026-09-22 — no package changes');
+    ).toBe('New build of the same version (10.11.19), built 2026-09-22, no package changes');
   });
 
   it('a version bump names both versions and the packages', () => {
     expect(changeSentence({ class: 'patch', versionFrom: '0.0.63', versionTo: '0.0.64', packages: true, changed: [1] })).toBe(
-      'New patch version, 0.0.63 → 0.0.64 — 1 package changed',
+      'New patch version, 0.0.63 → 0.0.64, 1 package changed',
     );
   });
 
   it('a major version asks for the release notes', () => {
     expect(changeSentence({ class: 'major', versionFrom: '1.4', versionTo: '2.0', packages: false })).toBe(
-      'New major version, 1.4 → 2.0 — read its release notes first',
+      'New major version, 1.4 → 2.0, read its release notes first',
     );
   });
 

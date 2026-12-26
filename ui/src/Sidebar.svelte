@@ -241,14 +241,14 @@
 <aside
   class="shrink-0 bg-fjord-bg flex flex-col {narrow ? (navOpen ? 'fixed inset-y-0 left-0 z-40 w-[85vw] max-w-xs shadow-2xl border-r border-fjord-border' : 'hidden') : ''}"
   style={narrow ? '' : `width:${sidebarWidth}px`}>
-  <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-  <div
-    class="flex items-center gap-2.5 text-xl font-bold tracking-widest text-fjord-fg cursor-pointer px-5 py-4 border-b border-fjord-border"
+  <button
+    type="button"
+    class="w-full text-left flex items-center gap-2.5 text-xl font-bold tracking-widest text-fjord-fg cursor-pointer px-5 py-4 border-b border-fjord-border hover:bg-fjord-border/30 transition-colors"
     on:click={() => dispatch('navigate', { view: 'stacks' })}
   >
     <Icon name="mountain" size={20} class="text-fjord-accent" />
     <span><span class="text-fjord-accent">F</span>JORD</span>
-  </div>
+  </button>
 
   <div class="p-3 flex gap-2 border-b border-fjord-border">
     <input
@@ -304,7 +304,7 @@
                 ? 'text-fjord-danger border-fjord-danger/40 hover:bg-fjord-danger/10'
                 : id === 'updates'
                   ? 'text-fjord-warning border-fjord-warning/40 hover:bg-fjord-warning/10'
-                  : 'text-fjord-fg-dim border-fjord-border hover:text-fjord-fg-secondary'}">{text} {n}</button
+                  : 'text-fjord-fg-dim border-fjord-border hover:text-fjord-fg-secondary'}">{text} <span class="tabular-nums">{n}</span></button
           >
         {/if}
       {/each}
@@ -360,7 +360,7 @@
             <EngineMark engine={group} size={13} strokeWidth={2.25} />
           {/if}
           <span class="truncate">{group || 'Ungrouped'}</span>
-          <span class="text-fjord-fg-faint normal-case">{items.length}</span>
+          <span class="text-fjord-fg-faint normal-case tabular-nums">{items.length}</span>
         </button>
       {/if}
       {#if !collapsedGroups[group]}
@@ -379,15 +379,22 @@
             </div>
           {/if}
           {#each items as stack (stack.name)}
-            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
             <div
+              role="button"
+              tabindex="0"
               draggable={draggableStacks}
               on:dragstart={() => (dragName = stack.name)}
               on:dragend={clearDrag}
               on:dragover={(e) => onRowDragOver(e, stack.name)}
               on:drop={() => commitReorder(stack.name, dropAfter, groupOf(stack.name))}
               on:click={() => dispatch('select', stack)}
-              class="flex items-center gap-3 py-2 pl-4 pr-4 {draggableStacks
+              on:keydown={(e) => {
+                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  dispatch('select', stack);
+                }
+              }}
+              class="flex items-center gap-3 py-2 pl-4 pr-4 focus:outline-none focus-visible:bg-fjord-border/60 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-fjord-accent {draggableStacks
                 ? 'cursor-grab active:cursor-grabbing'
                 : 'cursor-pointer'} text-sm transition-colors border-y-2 border-transparent {selectedStack?.name ===
                 stack.name && currentView === 'stacks'
@@ -432,7 +439,7 @@
     {/each}
     {#if fleetBehindCount > 0}
       <div class="px-4 pt-3 flex items-center justify-between gap-2 text-[11px] text-fjord-warning/80">
-        <span class="flex items-center gap-1.5">
+        <span class="flex items-center gap-1.5 tabular-nums">
           <Icon name="arrow-up" size={11} />
           {fleetBehindCount} update{fleetBehindCount === 1 ? '' : 's'} available
         </span>
@@ -511,7 +518,7 @@
     <button
       on:click={() => dispatch('navigate', { view: 'system' })}
       title="System: this host and fjord"
-      class="px-4 pb-3 text-left text-[11px] text-fjord-fg-faint hover:text-fjord-fg-dim">fjord {daemonVersion}</button
+      class="px-4 pb-3 text-left text-[11px] text-fjord-fg-faint hover:text-fjord-fg-dim tabular-nums">fjord {daemonVersion}</button
     >
   {/if}
 </aside>

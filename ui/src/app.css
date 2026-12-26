@@ -8,11 +8,13 @@
   --color-fjord-card: #28282c;
   --color-fjord-border: #3b3b40;
   --color-fjord-inset: #161619; /* form fields, terminals, editors */
-  --color-fjord-accent: #3584e4;
-  --color-fjord-accent-hover: #4a90e9; /* dark theme: hover lightens */
+  --color-fjord-accent: #1c71d8;
+  --color-fjord-accent-hover: #2c7ce0; /* dark theme: hover lightens */
+  --color-fjord-accent-text: #70a8ed; /* dark text/links: >= 4.9:1 even on accent/20 */
+  --color-fjord-accent-text-hover: #8cb9f2;
   --color-fjord-success: #33d17a;
-  --color-fjord-danger: #ed333b;
-  --color-fjord-danger-hover: #f24d53;
+  --color-fjord-danger: #f66151;
+  --color-fjord-danger-hover: #ff7b6b;
   --color-fjord-warning: #f8e45c;
 
   /* Foreground ladder, lightest first. Components address text through these
@@ -46,21 +48,46 @@
   --color-fjord-card: #ffffff;
   --color-fjord-border: #dcdce1;
   --color-fjord-inset: #f0f0f3;
-  --color-fjord-accent: #1a66c4;      /* darkened for AA on white, tinted pills, and white button text */
-  --color-fjord-accent-hover: #1453a1;/* hover darkens */
-  --color-fjord-success: #26a269;     /* Green 5, not Green 3 */
+  --color-fjord-accent: #1c71d8;      /* Blue 4: passes AA with white text on solid buttons */
+  --color-fjord-accent-hover: #1a5fb4;/* Blue 5: crisp darker hover */
+  --color-fjord-accent-text: #1a5fb4; /* Blue 5: >= 4.8:1 on bg, card, and accent/20 */
+  --color-fjord-accent-text-hover: #154d94;
+  --color-fjord-success: #166b43;     /* Green 6: >= 5.2:1 on bg, card, and success/15 */
   --color-fjord-danger: #c01c28;      /* Red 4 */
   --color-fjord-danger-hover: #a51d2d;/* Red 5 */
-  --color-fjord-warning: #8a5a00;     /* darkened for AA on white and tinted pills */
+  --color-fjord-warning: #8c5d00;     /* Amber 7: >= 4.6:1 on bg, card, and warning/15 */
 
   --color-fjord-fg: #121217;
   --color-fjord-fg-strong: #1d1d22;
   --color-fjord-fg-body: #2a2a31;
   --color-fjord-fg-secondary: #45454e;
-  --color-fjord-fg-muted: #61616b;
-  --color-fjord-fg-dim: #7c7c87;
-  --color-fjord-fg-faint: #9a9aa4;
-  --color-fjord-neutral: #8b8b95;
+  --color-fjord-fg-muted: #575761;
+  --color-fjord-fg-dim: #63636e;
+  --color-fjord-fg-faint: #6c6c77;
+  --color-fjord-neutral: #6b6b76;
+}
+
+/* Keep solid accent buttons dark enough for white text while ensuring accent
+ * links and labels stay AA-readable on both dark and light surfaces. */
+@layer utilities {
+  .text-fjord-accent {
+    color: var(--color-fjord-accent-text);
+  }
+  .text-fjord-accent\/90 {
+    color: color-mix(in oklab, var(--color-fjord-accent-text) 90%, transparent);
+  }
+  .text-fjord-accent-hover {
+    color: var(--color-fjord-accent-text-hover);
+  }
+  .hover\:text-fjord-accent:hover {
+    color: var(--color-fjord-accent-text);
+  }
+  .hover\:text-fjord-accent-hover:hover {
+    color: var(--color-fjord-accent-text-hover);
+  }
+  .group:hover .group-hover\:text-fjord-accent {
+    color: var(--color-fjord-accent-text);
+  }
 }
 
 /* Native widgets (scrollbars, form controls, spellcheck) follow the theme. */
@@ -76,15 +103,29 @@ body {
 }
 
 /* Visible keyboard focus (HIG: keyboard navigation must be discoverable).
- * Text fields keep their border-accent treatment instead of a ring. */
+ * Text fields highlight their border + subtle ring so keyboard focus stays
+ * visible even when a field omits focus:border-fjord-accent. */
 :focus-visible {
   outline: 2px solid color-mix(in srgb, var(--color-fjord-accent) 75%, transparent);
   outline-offset: 1px;
 }
-input:focus-visible,
+input:not([type='checkbox']):not([type='radio']):focus-visible,
 select:focus-visible,
 textarea:focus-visible {
   outline: none;
+  border-color: var(--color-fjord-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-fjord-accent) 45%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Subtle dual-theme contrast plate so dark and light monochrome SVGs stay readable. */

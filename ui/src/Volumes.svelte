@@ -244,7 +244,7 @@
               </div>
             {/if}
             {#if v.usedBy?.length}
-              <span class="text-xs px-2 py-1 text-fjord-fg-faint cursor-not-allowed" title="In use by {v.usedBy.join(', ')} — detach it from those stacks first">Delete</span>
+              <span class="text-xs px-2 py-1 text-fjord-fg-faint cursor-not-allowed" title="In use by {v.usedBy.join(', ')}; detach it from those stacks first">Delete</span>
             {:else if forceDelete === v.name}
               <button on:click={() => del(v.name, true)} class="text-xs px-2 py-1 rounded bg-fjord-danger hover:bg-fjord-danger-hover text-white" title="Remove even though a container has it mounted">Force Remove</button>
               <button on:click={() => (forceDelete = '')} class="text-xs px-2 py-1 rounded text-fjord-fg-muted hover:text-fjord-fg">Cancel</button>
@@ -336,7 +336,7 @@
             <input type="checkbox" bind:checked={form.ro} class="accent-fjord-accent" /> Read-only
           </label>
           {#if smbPreview}
-            <p class="text-xs text-fjord-fg-dim">mounts <span class="font-mono text-fjord-fg-muted">{smbPreview}</span> — leave the password empty to reuse one already stored for this user and server.</p>
+            <p class="text-xs text-fjord-fg-dim">mounts <span class="font-mono text-fjord-fg-muted">{smbPreview}</span>; leave the password empty to reuse one already stored for this user and server.</p>
           {/if}
           {#if hostOS === 'freebsd'}
             <p class="flex items-start gap-1.5 text-xs text-fjord-warning"><Icon name="alert" size={12} class="shrink-0 mt-0.5" /><span>FreeBSD's built-in SMB client only speaks SMB1, which most servers refuse. If the server also exports NFS, use that instead.</span></p>

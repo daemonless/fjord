@@ -133,6 +133,6 @@
     {/if}
   </div>
   {#if kind === 'volume' && namedVolumes.length === 0}
-    <p class="text-xs text-fjord-fg-faint mt-2">No named volumes yet — create one on the Volumes page.</p>
+    <p class="text-xs text-fjord-fg-faint mt-2">No named volumes yet; create one on the Volumes page.</p>
   {/if}
 </div>

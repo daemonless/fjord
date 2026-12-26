@@ -313,6 +313,7 @@
           <button
             type="button"
             on:click={() => (query = '')}
+            aria-label="Clear filter"
             title="Clear filter"
             class="absolute right-2.5 top-1/2 -translate-y-1/2 text-fjord-fg-dim hover:text-fjord-fg"
           ><Icon name="close" size={13} /></button>
@@ -542,6 +543,7 @@
                 <button
                   type="button"
                   on:click={() => copyEndpoint(r)}
+                  aria-label="Copy {targetHostFor(r)}:{r.hostPort}"
                   title="Copy {targetHostFor(r)}:{r.hostPort}"
                   class="p-1 rounded hover:bg-fjord-border text-fjord-fg-dim hover:text-fjord-fg transition-colors"
                 >
@@ -637,6 +639,7 @@
                 <button
                   type="button"
                   on:click={() => copyEndpoint(p)}
+                  aria-label="Copy {targetHostFor(p)}:{p.hostPort}"
                   title="Copy {targetHostFor(p)}:{p.hostPort}"
                   class="ml-0.5 text-fjord-fg-faint hover:text-fjord-fg"
                 ><Icon name={copiedKey === rowIdentity(p) ? 'check' : 'copy'} size={11} class={copiedKey === rowIdentity(p) ? 'text-fjord-ok' : ''} /></button>

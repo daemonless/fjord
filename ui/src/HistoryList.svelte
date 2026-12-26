@@ -1,5 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
+  import EmptyState from './EmptyState.svelte';
+  import Spinner from './Spinner.svelte';
   import { isoDate, isoDateTime } from './when';
   import {
     canRestoreAppOnly,
@@ -548,9 +550,21 @@
 </script>
 
 {#if loading}
-  <p class="text-sm text-fjord-fg-muted">Loading...</p>
+  <div class="flex items-center gap-2 py-4 text-sm text-fjord-fg-muted">
+    <Spinner size={16} /> Loading history…
+  </div>
 {:else if failedToLoad}
-  <p class="text-sm text-fjord-fg-muted">History could not be read.</p>
+  <EmptyState
+    icon="alert"
+    title="History could not be read"
+    description="Could not load history from the daemon."
+    actionLabel="Retry"
+    on:action={() => {
+      loading = true;
+      failedToLoad = false;
+      load(stack, reload + 1);
+    }}
+  />
 {:else}
 <div class={stack ? 'max-w-4xl' : ''}>
   {#if statusNote}

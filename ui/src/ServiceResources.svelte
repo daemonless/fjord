@@ -199,7 +199,7 @@
   // only for networks; bridge is one of them.
   const TYPES: { id: string; text: string }[] = [
     { id: 'networks', text: 'One or more interfaces, each on a network.' },
-    { id: 'host', text: "No interface of its own — it binds this host's ports directly." },
+    { id: 'host', text: "No interface of its own: it binds this host's ports directly." },
     { id: 'none', text: 'No network at all: nothing in and nothing out.' },
   ];
   const isBuiltIn = (n: string) => n === 'bridge' || ALONE.includes(n);
@@ -314,7 +314,7 @@
     '': 'bg-fjord-neutral',
   };
   const dot = (s?: string) => DOT[s ?? ''] ?? 'bg-fjord-warning';
-  const mountLabel = (v: ServiceVolume) => v.source || v.name || '—';
+  const mountLabel = (v: ServiceVolume) => v.source || v.name || '-';
 
   // The collapsed line has to answer "where is this one" on its own, or every
   // row has to be opened to read the page.
@@ -365,8 +365,8 @@
             <button
               on:click={() => dispatch('openUpdate')}
               title={u.state === 'upgrade'
-                ? `A newer version of ${u.tag} is published — see what an update would change`
-                : `A newer image is published for ${u.tag} — see what an update would change`}
+                ? `A newer version of ${u.tag} is published; see what an update would change`
+                : `A newer image is published for ${u.tag}; see what an update would change`}
               class="shrink-0 ml-3 inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/30 hover:bg-fjord-warning/25"
               ><Icon name="arrow-up" size={10} />{u.state === 'upgrade'
                 ? `${u.fromVersion ? `v${u.fromVersion} → ` : ''}v${u.toVersion}`
@@ -412,7 +412,7 @@
             <span class="flex-1">
               Roll <b>{s.name}</b> back to <span class="font-mono">{rollbacks[s.name].ref}</span>, which it ran until
               {day(rollbacks[s.name].at)}? It is pinned there until you unpin it. This does not undo changes the new
-              version made to its data — an app that migrated its database keeps the new schema.
+              version made to its data: an app that migrated its database keeps the new schema.
             </span>
             <button on:click={() => (confirmRollback = '')} class="shrink-0 px-2 py-1 rounded text-fjord-fg-muted hover:text-fjord-fg">Cancel</button>
             <button
@@ -434,7 +434,7 @@
             <div class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1 text-xs">
               <span class="text-fjord-fg-dim">{persistentJail ? 'created from' : s.image && nativeFreeBSDRelRe.test(s.image) ? 'release' : 'image'}</span>
               <span class="font-mono text-fjord-fg-body break-all">
-                {s.image ?? '—'}
+                {s.image ?? '-'}
                 {#if versionable && s.image}
                   <button
                     on:click={() => dispatch('version', { service: s.name, image: s.image ?? '' })}
@@ -443,7 +443,7 @@
                 {/if}
               </span>
               <span class="text-fjord-fg-dim">{persistentJail && hostOS === 'freebsd' ? 'jail' : 'container'}</span>
-              <span class="font-mono text-fjord-fg-body">{s.container ?? '—'}</span>
+              <span class="font-mono text-fjord-fg-body">{s.container ?? '-'}</span>
             </div>
             {/if}
 
@@ -459,7 +459,7 @@
                 >
                   {#each TYPES as t}
                     <option value={t.id} disabled={unsupportedModes.includes(t.id) && t.id !== serviceType(edits[s.name] ?? [])}>
-                      {t.id}{unsupportedModes.includes(t.id) ? ' — not on this engine' : ''}
+                      {t.id}{unsupportedModes.includes(t.id) ? ' (not on this engine)' : ''}
                     </option>
                   {/each}
                 </select>
@@ -468,7 +468,7 @@
               {#if serviceType(edits[s.name] ?? []) !== 'networks'}
                 {#if (kept[s.name] ?? []).length}
                   <p class="text-xs text-fjord-fg-dim">
-                    {(kept[s.name] ?? []).length} interface{(kept[s.name] ?? []).length > 1 ? 's' : ''} kept until Save — set
+                    {(kept[s.name] ?? []).length} interface{(kept[s.name] ?? []).length > 1 ? 's' : ''} kept until Save; set
                     Type back to networks to get {(kept[s.name] ?? []).length > 1 ? 'them' : 'it'} back.
                   </p>
                 {/if}
@@ -520,10 +520,10 @@
                                 {#if g.label === 'bridge'}
                                   {@const blocked = bridgeAlone && (edits[s.name] ?? []).length > 1 && !builtin}
                                   <option value="bridge" disabled={blocked}>
-                                    bridge — built in: NAT, published ports{blocked ? ' (only on its own on this engine)' : ''}
+                                    bridge: built in (NAT, published ports){blocked ? ' (only on its own on this engine)' : ''}
                                   </option>
                                   {#if offerPrivateSpec}
-                                    <option value="private">private — this stack's own network, not reachable from your LAN</option>
+                                    <option value="private">private: this stack's own network, not reachable from your LAN</option>
                                   {/if}
                                 {/if}
                                 {#each g.nets as n}
@@ -533,7 +533,7 @@
                                   {@const clash = sameBridgeAs(s.name, i, n)}
                                   <option value={n.name} disabled={!!clash}>
                                     {n.name}{n.subnet ? ` (${n.subnet}${n.subnet6 ? ' + IPv6' : ''})` : n.subnet6 ? ' (IPv6)' : ''}{clash
-                                      ? ` — same bridge as ${clash}`
+                                      ? ` (same bridge as ${clash})`
                                       : ''}
                                   </option>
                                 {/each}
@@ -544,7 +544,7 @@
                                  declares itself is not missing: compose makes it. -->
                             {#if r.network && !byName(r.network) && !isBuiltIn(r.network) && !(offerPrivateSpec && r.network === 'private')}
                               {#if r.own}
-                                <option value={r.network}>{r.network} — this stack's own network, made by its compose</option>
+                                <option value={r.network}>{r.network}: this stack's own network, made by its compose</option>
                               {:else}
                                 <option value={r.network}>{r.network} (not on this host)</option>
                               {/if}
@@ -562,7 +562,7 @@
                           on:input={(e) => setField(s.name, i, 'ip', e.currentTarget.value)}
                           placeholder={builtin
                             ? 'from the engine'
-                            : `${s.live?.[r.network] ? s.live[r.network] + ' — ' : ''}${net?.addressSource === 'dhcp' ? 'from DHCP' : 'from the network'}`}
+                            : `${s.live?.[r.network] ? s.live[r.network] + ', ' : ''}${net?.addressSource === 'dhcp' ? 'from DHCP' : 'from the network'}`}
                           class="w-full bg-fjord-inset border rounded-lg px-2 py-1.5 font-mono text-fjord-fg-body disabled:opacity-60 {problem
                             ? 'border-fjord-danger'
                             : 'border-fjord-border'}"
@@ -570,13 +570,13 @@
                         <!-- Only where the network has a v6 segment: a box you
                              cannot put anything in is worse than no box. -->
                         {#if net && !net.subnet6 && r.network && !isBuiltIn(r.network)}
-                          <div class="mt-1 text-[10px] text-fjord-fg-faint">IPv4 only — add an IPv6 segment on Networks</div>
+                          <div class="mt-1 text-[10px] text-fjord-fg-faint">IPv4 only; add an IPv6 segment on Networks</div>
                         {/if}
                         {#if net?.subnet6}
                           <input
                             value={r.ip6 ?? ''}
                             on:input={(e) => setField(s.name, i, 'ip6', e.currentTarget.value)}
-                            placeholder="IPv6 — from the network"
+                            placeholder="IPv6, from the network"
                             class="mt-1 w-full bg-fjord-inset border rounded-lg px-2 py-1.5 font-mono text-fjord-fg-body {problem
                               ? 'border-fjord-danger'
                               : 'border-fjord-border'}"
@@ -586,7 +586,7 @@
                       <td class="block @3xl:table-cell @3xl:py-1.5 @3xl:pr-2">
                         <div class="@3xl:hidden text-[11px] text-fjord-fg-dim mb-0.5">MAC</div>
                         {#if builtin}
-                          <input disabled placeholder="—" class="w-full bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1.5 font-mono disabled:opacity-60" />
+                          <input disabled placeholder="-" class="w-full bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1.5 font-mono disabled:opacity-60" />
                         {:else}
                           <div class="flex gap-1">
                             <input
@@ -618,6 +618,7 @@
                         {:else}
                           <button
                             on:click={() => (confirmRemove = `${s.name}:${i}`)}
+                            aria-label="Remove this interface"
                             title="Remove this interface"
                             class="ml-1 align-middle text-fjord-fg-dim hover:text-fjord-danger transition-colors"
                             ><Icon name="trash" size={13} /></button
@@ -630,7 +631,7 @@
                         {#if !planning}<td class="hidden @3xl:table-cell"></td>{/if}
                         <td colspan="4" class="block @3xl:table-cell pb-1.5 text-fjord-warning">
                           {s.name} reaches the rest of this stack over {r.network || 'this interface'}. Remove it
-                          and nothing else in the stack can talk to {s.name} — it will keep running and stop answering.
+                          and nothing else in the stack can talk to {s.name}; it will keep running and stop answering.
                         </td>
                       </tr>
                     {/if}
@@ -660,7 +661,7 @@
               {#if isolated.has(s.name)}
                 <p class="text-xs text-fjord-warning mt-1">
                   Nothing else in this stack shares a network with <b>{s.name}</b>, so its own
-                  parts can no longer reach it — it will keep running and stop answering them.
+                  parts can no longer reach it; it will keep running and stop answering them.
                   Put it back on a network one of them is also on.
                 </p>
               {/if}
@@ -672,9 +673,9 @@
                   >+ interface</button
                 >
                 {#if !canAdd(s.name)}
-                  <span class="text-xs text-fjord-fg-dim">No other network to add — make one on the Networks page.</span>
+                  <span class="text-xs text-fjord-fg-dim">No other network to add; make one on the Networks page.</span>
                 {:else if bridgeAlone && (edits[s.name] ?? []).some((r) => !r.network || r.network === 'bridge')}
-                  <span class="text-xs text-fjord-fg-dim">On this engine bridge stands alone — pick a network instead to add more.</span>
+                  <span class="text-xs text-fjord-fg-dim">On this engine bridge stands alone; pick a network instead to add more.</span>
                 {/if}
               </div>
               {/if}
@@ -810,7 +811,8 @@
                         {:else}
                           <button
                             on:click={() => (confirmUnmount = `${s.name}:${v.dest}`)}
-                            title="Unmount this — the files stay, the stack stops seeing them"
+                            aria-label="Unmount"
+                            title="Unmount this: the files stay, the stack stops seeing them"
                             class="ml-1 align-middle text-fjord-fg-dim hover:text-fjord-danger transition-colors"
                             ><Icon name="trash" size={13} /></button
                           >

@@ -86,17 +86,17 @@
         // starts it there), so start it here and say if it did not.
         try {
           await startStack(id);
-          toast(`Adopted ${c.name} — running as a stack`, { kind: 'success' });
+          toast(`Adopted ${c.name}: running as a stack`, { kind: 'success' });
         } catch (e: any) {
           toast(`Adopted ${c.name}, but it did not start: ${e.message}. Open it on the Stacks page.`, { kind: 'error', timeout: 12000 });
         }
       } else {
         toast(
           isProject(c)
-            ? `Imported ${c.name} — fjord manages it now`
+            ? `Imported ${c.name}: fjord manages it now`
             : start || started
-              ? `Adopted ${c.name} — starting`
-              : `Adopted ${c.name} — stopped, as it was`,
+              ? `Adopted ${c.name}: starting`
+              : `Adopted ${c.name}: stopped, as it was`,
           { kind: 'success' },
         );
       }
@@ -116,7 +116,7 @@
     <div class="max-w-3xl">
       <h2 class="text-2xl font-bold text-fjord-fg">{embedded ? 'Already running on this host' : 'Adopt existing containers'}</h2>
       <div class="text-sm text-fjord-fg-dim">
-        Containers and jails on this host that no stack owns — started by hand, a script, or another tool.
+        Containers and jails on this host that no stack owns (started by hand, a script, or another tool).
         Adopting one turns what the engine recorded into a stack: same image, mounts, network address and name.
         {#if embedded}Nothing here has to be done now; the Stacks page can adopt them later.{/if}
       </div>
@@ -151,7 +151,7 @@
     {#if loading}
       <div class="flex items-center gap-3 text-fjord-fg-dim text-sm"><Spinner size={18} /> Looking for containers…</div>
     {:else if !list.length}
-      <div class="text-sm text-fjord-fg-dim">Nothing to adopt — every container on this host already belongs to a stack.</div>
+      <div class="text-sm text-fjord-fg-dim">Nothing to adopt: every container on this host already belongs to a stack.</div>
     {:else}
       <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border bg-fjord-card max-w-4xl">
         {#each list as c (c.engine + ':' + c.id)}

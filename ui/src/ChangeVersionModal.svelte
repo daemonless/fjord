@@ -67,7 +67,7 @@
       if (!r.ok) return; // the registry could not say; fjordd checks the pulled image too
       const d = await r.json();
       if (t === checkedTag && d.runsHere === false)
-        noBuild = `:${t} has no build for this host (${d.host}) — it is built for ${(d.platforms || []).join(', ')}.`;
+        noBuild = `:${t} has no build for this host (${d.host}); it is built for ${(d.platforms || []).join(', ')}.`;
     } catch {}
   }
 
@@ -147,11 +147,11 @@
   on:click|self={() => dispatch('close')}
   role="dialog"
   aria-modal="true"
-  aria-label="Change Version — {name}"
+  aria-label="Change Version: {name}"
   tabindex="-1"
 >
   <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-md p-6">
-    <h3 class="text-lg font-bold text-fjord-fg mb-1">Change Version — {name}</h3>
+    <h3 class="text-lg font-bold text-fjord-fg mb-1">Change Version: {name}</h3>
     <p class="text-fjord-fg-muted text-sm mb-5">
       Currently running <span class="font-mono text-fjord-fg-body">:{currentTag}</span>{#if currentlyPinned}
         <span class="text-fjord-accent font-medium inline-flex items-center gap-1"> · <Icon name="pin" size={11} /> pinned</span>{/if}

@@ -553,11 +553,11 @@
   // different tag -- Change Version -- and nothing is gained by recreating.
   $: updateButtonReason =
     updateInfo?.state === 'current'
-      ? 'Up to date — nothing to pull'
+      ? 'Up to date: nothing to pull'
       : updateInfo?.state === 'pinned'
-        ? 'Pinned to an exact image — nothing to pull'
+        ? 'Pinned to an exact image: nothing to pull'
         : updateInfo?.state === 'upgrade' && multiImage && !updateInfo.pinServices
-          ? `A newer version is published (v${updateInfo.toVersion}) — set it in the compose editor`
+          ? `A newer version is published (v${updateInfo.toVersion}); set it in the compose editor`
           : '';
   // A single-image stack behind by a VERSION: Update takes it there. It used
   // to be refused ("use Change Version"), so a downgraded stack showed an
@@ -648,7 +648,7 @@
     let dest = at.trim().replace(/\/+$/, '');
     if (!dest) {
       dest = '/' + (slugOfName(set.name) || set.id);
-      toast(`Mounting "${set.name}" at ${dest} — type a container path first to choose another`, { kind: 'info' });
+      toast(`Mounting "${set.name}" at ${dest} (type a container path first to choose another)`, { kind: 'info' });
     }
     const folders = set.folders.map(expandSetPath).filter(Boolean);
     // Sub-folder names: basename, else parent-basename, else a numeric suffix,
@@ -789,7 +789,7 @@
           : 'idle'
   ) as 'idle' | 'running' | 'error';
   // Down to the stay-up check: the actions are back, and say what using one does.
-  $: watchNote = stack && execStatus[stack.name] === 'watching' ? 'Checking it stays up — any action ends the check' : '';
+  $: watchNote = stack && execStatus[stack.name] === 'watching' ? 'Checking it stays up; any action ends the check' : '';
   // One sentence about the stack, under the actions: what fjord is doing,
   // else what a container reports (named when the stack has several), else
   // the missing address, else the engine's lag. In the header's chip row
@@ -810,11 +810,11 @@
   $: busyReason = !stack
     ? ''
     : busyStepNow
-      ? `${busyStepNow} — actions come back when it finishes`
+      ? `${busyStepNow}; actions come back when it finishes`
       : stack.busy
-        ? `${BUSY_LABEL[stack.busy] ?? 'Busy…'} — actions come back when it finishes`
+        ? `${BUSY_LABEL[stack.busy] ?? 'Busy…'} Actions come back when it finishes`
         : execStatus[stack.name] === 'running'
-          ? `${execMessage[stack.name] || 'Working…'} — actions come back when it finishes`
+          ? `${execMessage[stack.name] || 'Working…'} Actions come back when it finishes`
           : '';
 
   // Why Restart and If unhealthy are disabled on the Settings tab: both
@@ -1180,6 +1180,7 @@
       <button
         on:click={() => (actionsMenuOpen = !actionsMenuOpen)}
         disabled={busyNow}
+        aria-label="More actions"
         title={busyReason || 'More Actions'}
         class="flex items-center px-2.5 py-2 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-border/70 hover:text-fjord-fg transition-colors disabled:opacity-40"
         ><Icon name="menu" size={16} /></button
@@ -1299,7 +1300,7 @@
     >
       <span class="flex-1">
         <b>Switch to {engineSwitch}?</b> It replaces this {stack.director ? 'director file and Makejail' : 'compose.yaml'}
-        with {draftFiles(engineSwitch)} — your edits are lost.
+        with {draftFiles(engineSwitch)}; your edits are lost.
       </span>
       <button
         on:click={() => (engineSwitch = '')}
@@ -1338,7 +1339,7 @@
             {#if deletePlan.appData.length}
               <span class="block mt-2 text-xs">
                 <span class="font-medium text-fjord-fg-secondary">Its app data</span>
-                {deleteData ? '— deleted with it:' : '— kept on disk unless you tick below:'}
+                {deleteData ? '(deleted with it):' : '(kept on disk unless you tick below):'}
                 {#each deletePlan.appData as d}
                   <span class="block font-mono {deleteData ? 'text-fjord-danger' : 'text-fjord-success'}"
                     >{d.path} <span class="font-sans text-fjord-fg-dim">({d.more ? 'more than ' : ''}{fmtBytes(d.bytes)}{#if d.dataset}, <span title="The ZFS dataset {d.dataset}: deleting it removes its snapshots too">with its snapshots</span>{/if})</span></span
@@ -1347,14 +1348,14 @@
               </span>
               <label class="flex items-center gap-2 mt-1.5 text-xs cursor-pointer">
                 <input type="checkbox" bind:checked={deleteData} class="accent-fjord-danger" />
-                Also delete its app data — this cannot be undone
+                Also delete its app data; this cannot be undone
               </label>
             {/if}
             {#if deletePlan.keeps.length}
               <span class="block mt-2 text-xs text-fjord-fg-dim">
                 Not touched:
                 {#each deletePlan.keeps as k}
-                  <span class="block"><span class="font-mono text-fjord-fg-secondary">{k.path}</span> — {k.why}</span>
+                  <span class="block"><span class="font-mono text-fjord-fg-secondary">{k.path}</span>: {k.why}</span>
                 {/each}
               </span>
             {/if}
@@ -1809,25 +1810,30 @@
          files as pills. Revert and Save sit at the end of the tab row
          whenever there is an edit, on every tab. -->
     <div class="flex flex-wrap items-end gap-x-6 gap-y-2 border-b border-fjord-border text-sm font-medium px-1">
-      {#each topTabs as [k, l]}
-        {@const on = !(drawerOpen && drawerMaximized) && (k === 'files' ? inFiles : activeTab === k)}
-        <button
-          data-tab={k === 'net' ? (isPersistentJail ? 'resources' : 'services') : k}
-          on:click={() => {
-            if (drawerMaximized) drawerMaximized = false;
-            activeTab =
-              k === 'files'
-                ? inFiles
-                  ? activeTab
-                  : !isDirector && lastFile === 'makejail'
-                    ? 'compose'
-                    : lastFile
-                : (k as typeof activeTab);
-          }}
-          class="pb-2.5 pt-1 -mb-px border-b-2 {on ? 'text-fjord-fg border-fjord-accent' : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}"
-          >{l}</button
-        >
-      {/each}
+      <div role="tablist" aria-label="Stack sections" class="flex flex-wrap items-end gap-x-6 gap-y-2">
+        {#each topTabs as [k, l]}
+          {@const on = !(drawerOpen && drawerMaximized) && (k === 'files' ? inFiles : activeTab === k)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={on}
+            data-tab={k === 'net' ? (isPersistentJail ? 'resources' : 'services') : k}
+            on:click={() => {
+              if (drawerMaximized) drawerMaximized = false;
+              activeTab =
+                k === 'files'
+                  ? inFiles
+                    ? activeTab
+                    : !isDirector && lastFile === 'makejail'
+                      ? 'compose'
+                      : lastFile
+                  : (k as typeof activeTab);
+            }}
+            class="pb-2.5 pt-1 -mb-px border-b-2 {on ? 'text-fjord-fg border-fjord-accent' : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}"
+            >{l}</button
+          >
+        {/each}
+      </div>
       <div class="flex-1"></div>
       {#if (isDirty || saving) && !isDraft}
         <div class="flex items-center gap-2 pb-1.5">
@@ -2150,7 +2156,7 @@
                  compose yet, so every answer here would be a guess. -->
             <div class="flex items-center gap-2 text-sm text-fjord-fg-muted">
               <Spinner size={14} />
-              Still installing — this fills in as soon as the stack is written.
+              Still installing; this fills in as soon as the stack is written.
             </div>
           {:else}
           <!-- Answers given at install, not status: here with the

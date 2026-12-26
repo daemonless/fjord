@@ -165,7 +165,7 @@
       {#if loading}
         <div class="flex items-center gap-2 px-4 py-3 text-fjord-fg-dim text-sm"><Spinner size={16} /> Loading…</div>
       {:else if error}
-        <div class="px-4 py-3 text-xs text-fjord-fg-dim">{error}</div>
+        <div class="px-4 py-3 text-xs text-fjord-fg-dim">{error}. You can still create it below and select it.</div>
       {:else if entries.length === 0}
         <div class="px-4 py-3 text-xs text-fjord-fg-faint italic">No sub-directories yet. Create one below or select this folder.</div>
       {:else}

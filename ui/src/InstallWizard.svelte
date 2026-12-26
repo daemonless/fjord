@@ -368,7 +368,7 @@
       if (key === checkedKey) {
         platformLinuxCompat = Boolean(d.linuxCompat);
         if (d.runsHere === false)
-          noBuild = `:${t} has no build for this host (${d.host}) — it is built for ${(d.platforms || []).join(', ')}.`;
+          noBuild = `:${t} has no build for this host (${d.host}); it is built for ${(d.platforms || []).join(', ')}.`;
       }
     } catch {}
   }
@@ -649,7 +649,7 @@
             : ipProblem
             ? ipProblem
             : ipRequired && !netIP.trim()
-              ? `${netChoice} allocates nothing — give this app an address`
+              ? `${netChoice} allocates nothing; give this app an address`
               : needAddress.length
                 ? `Give an address: ${needAddress.join(', ')} (in Networking above)`
                 : needsCapabilityApproval
@@ -907,7 +907,7 @@
   let netChoice = '';
   const BUILT_IN = [
     { name: 'bridge', detail: 'A private address behind NAT, reached on the ports it publishes on this host.' },
-    { name: 'host', detail: "No address or port mapping of its own — it binds this host's ports directly." },
+    { name: 'host', detail: "No address or port mapping of its own; it binds this host's ports directly." },
     { name: 'none', detail: 'No network at all: nothing in and nothing out.' },
   ];
   const builtIn = (name: string) => BUILT_IN.some((b) => b.name === name);
@@ -1299,7 +1299,7 @@
             Hide notes
           </button>
         {/if}
-        <button on:click={close} title="Close" class="p-1.5 rounded-full text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border"
+        <button on:click={close} aria-label="Close" title="Close" class="p-1.5 rounded-full text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border"
           ><Icon name="close" size={16} /></button
         >
       </div>
@@ -1538,11 +1538,11 @@
                 <div class="text-xs text-fjord-fg-dim">Auto-provisioned by fjord ({v.host_permissions?.uid ?? 1000}:{v.host_permissions?.gid ?? 1000}); no need to change.</div>
               {:else if v.type === 'image_tag'}
                 <div class="text-xs text-fjord-fg-dim">
-                  Tag for <span class="font-mono">{v.image}</span> — follows the build/channel above when that
+                  Tag for <span class="font-mono">{v.image}</span>; follows the build/channel above when that
                   image publishes it. Edit to override.
                 </div>
               {:else if v.type === 'path'}
-                <div class="text-xs text-fjord-fg-dim">Absolute path on the host — e.g. <span class="font-mono">{pathHint(v)}</span></div>
+                <div class="text-xs text-fjord-fg-dim">Absolute path on the host, e.g. <span class="font-mono">{pathHint(v)}</span></div>
               {/if}
               {#if v.type === 'path'}
                 <div class="flex flex-col gap-1.5">
@@ -1568,7 +1568,7 @@
                         >
                       {/if}
                       {#if (paths[v.name] || []).length > 1}
-                        <button type="button" on:click={() => removeFolder(v.name, i)} title="Remove folder" class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={13} /></button>
+                        <button type="button" on:click={() => removeFolder(v.name, i)} aria-label="Remove folder" title="Remove folder" class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={13} /></button>
                       {/if}
                     </div>
                     {#if isTemplated(paths[v.name][i])}
@@ -1589,7 +1589,7 @@
                     {/if}
                   </div>
                   {#if defaultedFrom[v.name]}
-                    <div class="text-xs text-fjord-fg-dim">Defaults from your <b class="text-fjord-fg-muted">{defaultedFrom[v.name]}</b> folder set — edit freely.</div>
+                    <div class="text-xs text-fjord-fg-dim">Defaults from your <b class="text-fjord-fg-muted">{defaultedFrom[v.name]}</b> folder set; edit freely.</div>
                   {/if}
                   {#if (paths[v.name] || []).filter((p) => p.trim()).length > 1}
                     <div class="text-xs text-fjord-fg-dim">Several folders: each is mounted as its own sub-folder inside the container.</div>
@@ -1701,7 +1701,7 @@
                     type="text"
                     bind:value={formData[v.name]}
                     on:input={() => touched.add(v.name)}
-                    placeholder={madeUp(v) ? 'made up at install — or type your own' : given(v) ? (v.optional !== true ? 'required' : '') : v.default || (v.optional !== true ? 'required' : '')}
+                    placeholder={madeUp(v) ? 'made up at install, or type your own' : given(v) ? (v.optional !== true ? 'required' : '') : v.default || (v.optional !== true ? 'required' : '')}
                     class="w-full bg-fjord-inset border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent transition-colors {(v.optional !== true && !madeUp(v) && isEmpty(v)) || (v.type === 'public_url' && publicUrlProblem(formData[v.name] ?? '', needsDomain(v))) ? 'border-fjord-danger/60' : 'border-fjord-border'}"
                   />
                 {/if}
@@ -1768,7 +1768,7 @@
                           on:change={(e) => setAsked(a.name, e.currentTarget.value)}
                           class="w-full bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
                         >
-                          {#if Object.keys(a.values).length > 1}<option value="">—</option>{/if}
+                          {#if Object.keys(a.values).length > 1}<option value="">-</option>{/if}
                           {#each Object.entries(a.values) as entry (entry[0])}<option value={entry[0]}>{entry[1]}</option>{/each}
                         </select>
                       {:else}
@@ -1870,7 +1870,7 @@
           {#if appDataLocations.length > 1}
             <div class="flex flex-col gap-1">
               <label class="text-sm font-semibold text-fjord-fg-secondary" for="appdata">App data</label>
-              <p class="text-xs text-fjord-fg-dim">Where this app's own folders go — <span class="font-mono">{storageBase}/{folderOf(stackName, appId || 'app')}/…</span></p>
+              <p class="text-xs text-fjord-fg-dim">Where this app's own folders go: <span class="font-mono">{storageBase}/{folderOf(stackName, appId || 'app')}/…</span></p>
               <select
                 id="appdata"
                 bind:value={appDataChoice}
@@ -1895,7 +1895,7 @@
                 <input
                   type="text"
                   bind:value={netMAC}
-                  placeholder="MAC (optional — pin one for a DHCP reservation)"
+                  placeholder="MAC (optional, pin one for a DHCP reservation)"
                   class="flex-1 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body font-mono text-sm focus:outline-none focus:border-fjord-accent"
                 />
                 <!-- Fills a blank field only, so a MAC is never replaced by
@@ -1905,7 +1905,7 @@
                   on:click={() => (netMAC = randomMAC())}
                   disabled={!!netMAC.trim()}
                   title={netMAC.trim()
-                    ? 'Clear the field first — changing a MAC breaks a DHCP reservation keyed on it'
+                    ? 'Clear the field first: changing a MAC breaks a DHCP reservation keyed on it'
                     : 'Generate a locally-administered address'}
                   class="shrink-0 px-3 rounded-md border border-fjord-border text-sm text-fjord-fg-secondary hover:bg-fjord-border disabled:opacity-30 disabled:hover:bg-transparent"
                   >Generate</button
@@ -1923,7 +1923,7 @@
                       below; install it as it is and change it afterwards if you want to try.
                     </p>
                   {:else}
-                    <p class="text-xs text-fjord-fg-dim mb-3">How this app reaches the network — the same editor as its Services tab after install.</p>
+                    <p class="text-xs text-fjord-fg-dim mb-3">How this app reaches the network (the same editor as its Services tab after install).</p>
                   {/if}
                 {:else if joinableNets.length}
                   <p class="text-xs text-fjord-fg-dim mb-3">
@@ -1944,7 +1944,7 @@
                        true one. -->
                   <p class="text-xs text-fjord-fg-dim mb-3">
                     There is no network on this host to put it on, so it is installed the way it
-                    ships — every part together, answering on this host's address. Add a network
+                    ships: every part together, answering on this host's address. Add a network
                     under Networks to give the part you open one of its own.
                   </p>
                 {/if}
@@ -1962,7 +1962,7 @@
                 {@render reachedAt()}
                 {#if hostNetworked && !declaresNetworking && engineChoice !== 'appjail'}
                   <p class="text-xs text-fjord-warning mt-1 mb-2">
-                    This app expects host networking — its services reach each other over
+                    This app expects host networking; its services reach each other over
                     <span class="font-mono">localhost</span>. Giving it an address of its own means
                     they have to find each other by name or address instead, which this app has not
                     said it can do. Install it as it is and change it afterwards if you want to try.
@@ -2005,7 +2005,7 @@
                   <input
                     type="text"
                     bind:value={netIP}
-                    placeholder={ipRequired ? 'IP (required on this engine)' : 'IP (optional — auto-assign if blank)'}
+                    placeholder={ipRequired ? 'IP (required on this engine)' : 'IP (optional, auto-assign if blank)'}
                     class="w-full mt-2 bg-fjord-inset border rounded-md px-3 py-2 text-fjord-fg-body font-mono text-sm focus:outline-none focus:border-fjord-accent {ipProblem
                       ? 'border-fjord-danger/60'
                       : 'border-fjord-border'}"
@@ -2021,10 +2021,10 @@
                   {#if ipRequired && !netIP.trim()}
                     <p class="text-xs text-fjord-warning mt-1">
                       {#if chosenNet?.addressSource === 'static'}
-                        Nothing allocates on {netChoice} — give this app an address on
+                        Nothing allocates on {netChoice}; give this app an address on
                         {chosenNet.subnet || 'that segment'}.
                       {:else}
-                        {netChoice} draws from a range set aside for podman's IPAM, which appjail cannot ask —
+                        {netChoice} draws from a range set aside for podman's IPAM, which appjail cannot ask:
                         give this jail an address from that range, or pick a DHCP network.
                       {/if}
                     </p>
@@ -2086,7 +2086,7 @@
           {#if selectableEngines.length > 1}
             <div class="flex flex-col gap-1">
               <label class="text-sm font-semibold text-fjord-fg-secondary" for="engine">Engine</label>
-              <p class="text-xs text-fjord-fg-dim">The runtime this stack runs on — fixed once installed.</p>
+              <p class="text-xs text-fjord-fg-dim">The runtime this stack runs on (fixed once installed).</p>
               <select
                 id="engine"
                 bind:value={engineChoice}
