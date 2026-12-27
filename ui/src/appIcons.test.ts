@@ -47,6 +47,10 @@ describe('iconFor cache-busting', () => {
 describe('initial monograms', () => {
   it('generates two-letter monograms for single, multi-word, and camelCase names', () => {
     expect(initial('Immich')).toBe('Im');
+    expect(initial('bafe')).toBe('Bf');
+    expect(initial('devbox')).toBe('Dv');
+    expect(initial('radarr')).toBe('Rd');
+    expect(initial('ai')).toBe('Ai');
     expect(initial('Uptime Kuma')).toBe('Uk');
     expect(initial('birdnet-go')).toBe('Bg');
     expect(initial('OpenTodo')).toBe('Ot');
@@ -61,7 +65,7 @@ describe('initial monograms', () => {
     expect(initial('---')).toBe('-');
     expect(initial('...')).toBe('.');
     expect(initial('///')).toBe('/');
-    expect(initial('(dev)')).toBe('De');
+    expect(initial('(dev)')).toBe('Dv');
     expect(initial('🚀 app')).toBe('Ap');
     expect(initial('🚀')).toBe('🚀');
   });

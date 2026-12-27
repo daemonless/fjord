@@ -98,5 +98,7 @@ export function initial(n: string): string {
     return a.toUpperCase() + b.toLowerCase();
   }
   const chars = Array.from(parts[0]);
-  return chars.length >= 2 ? chars[0].toUpperCase() + chars[1].toLowerCase() : (chars[0] ?? '?').toUpperCase();
+  if (chars.length < 2) return (chars[0] ?? '?').toUpperCase();
+  const second = chars.slice(1).find((c) => !/^[aeiou]$/i.test(c)) ?? chars[1];
+  return chars[0].toUpperCase() + second.toLowerCase();
 }
