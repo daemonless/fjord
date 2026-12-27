@@ -356,15 +356,15 @@
 </script>
 
 <div class="flex flex-col h-full">
-  <div class="flex items-center justify-between mb-4 shrink-0">
-    <div>
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 shrink-0">
+    <div class="min-w-0">
       <h2 class="text-2xl font-bold text-fjord-fg">System</h2>
       <p class="text-sm text-fjord-fg-dim">Host readiness, disk cleanup, and activity across all apps.</p>
     </div>
     {#if activeTab === 'checks'}
       <button
         on:click={load}
-        class="flex items-center gap-2 bg-fjord-card hover:bg-fjord-border border border-fjord-border text-fjord-fg-secondary font-medium py-2 px-4 rounded-lg text-sm"
+        class="self-start sm:self-center shrink-0 whitespace-nowrap flex items-center gap-2 bg-fjord-card hover:bg-fjord-border border border-fjord-border text-fjord-fg-secondary font-medium py-2 px-4 rounded-lg text-sm"
         ><Icon name="refresh" size={14} /> Re-check</button
       >
     {:else if activeTab === 'cleanup'}
@@ -373,7 +373,7 @@
           loadDf(true);
           loadLeftovers();
         }}
-        class="flex items-center gap-2 bg-fjord-card hover:bg-fjord-border border border-fjord-border text-fjord-fg-secondary font-medium py-2 px-4 rounded-lg text-sm"
+        class="self-start sm:self-center shrink-0 whitespace-nowrap flex items-center gap-2 bg-fjord-card hover:bg-fjord-border border border-fjord-border text-fjord-fg-secondary font-medium py-2 px-4 rounded-lg text-sm"
         ><Icon name="refresh" size={14} /> Refresh</button
       >
     {/if}
@@ -392,7 +392,7 @@
           data-testid="host-notice"
           on:selectQueue={(e) => (selectedNoticeId = e.detail)}
         >
-          <svelte:fragment slot="body">
+          <div slot="body">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="font-semibold text-fjord-fg">{activeHostNotice.title}</span>
               <span class="text-xs text-fjord-fg-dim">{isoDateTime(activeHostNotice.at)}</span>
@@ -404,15 +404,15 @@
                 {/each}
               </ul>
             {/if}
-          </svelte:fragment>
-          <svelte:fragment slot="actions">
+          </div>
+          <div slot="actions" class="flex items-center gap-1.5">
             <button
               type="button"
               on:click={() => dismissNotice(activeHostNotice.id)}
               class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-secondary border border-fjord-border hover:bg-fjord-border/40 transition-colors"
               >Dismiss</button
             >
-          </svelte:fragment>
+          </div>
         </Banner>
       </div>
     {/if}

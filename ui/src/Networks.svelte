@@ -839,8 +839,8 @@
 </script>
 
 <div class="h-full flex flex-col">
-  <div class="flex items-center justify-between mb-4 shrink-0">
-    <div>
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-6 mb-4 shrink-0">
+    <div class="min-w-0 max-w-prose">
       <h2 class="text-2xl font-bold text-fjord-fg">Networks</h2>
       <p class="text-sm text-fjord-fg-dim">
         {#if activeTab === 'ports'}
@@ -851,12 +851,12 @@
         {/if}
       </p>
     </div>
-    <div class="flex items-center gap-2 shrink-0">
+    <div class="flex items-center gap-2 shrink-0 self-start sm:self-center">
     {#if kinds.length > 0 && activeTab === 'networks'}
       <button
         on:click={openCreate}
-        class="flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm"
-        ><Icon name="plus" size={14} /> New Network…</button
+        class="whitespace-nowrap flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm"
+        ><Icon name="plus" size={14} /> New network</button
       >
     {/if}
     </div>
@@ -935,28 +935,25 @@
                right for a network -- the same fact in two places, looking like
                two different kinds of thing. -->
           <div
-            class="shrink-0 w-28 text-right text-xs text-fjord-fg-dim font-mono truncate"
+            class="shrink-0 whitespace-nowrap text-right text-xs text-fjord-fg-dim font-mono"
             title="Usable by: {list.join(', ')}"
           >{list.join(' · ')}</div>
         {/snippet}
         {#each visibleBuiltIn as b}
-          <div class="flex items-center gap-3 px-4 py-3">
-            <div class="shrink-0 text-fjord-fg-faint"><Icon name="globe" size={18} /></div>
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <span class="font-mono text-sm text-fjord-fg-secondary truncate">{b.name}</span>
-                <span class="text-[11px] font-medium bg-fjord-border text-fjord-fg-muted px-1.5 py-0.5 rounded">built in</span>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-4 py-3">
+            <div class="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+              <div class="shrink-0 text-fjord-fg-faint mt-0.5 sm:mt-0"><Icon name="globe" size={18} /></div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="font-mono text-sm text-fjord-fg-secondary truncate">{b.name}</span>
+                  <span class="shrink-0 whitespace-nowrap text-[11px] font-medium bg-fjord-border text-fjord-fg-muted px-1.5 py-0.5 rounded">built in</span>
+                </div>
+                <div class="text-xs text-fjord-fg-dim sm:truncate">{b.detail}</div>
               </div>
-              <div class="text-xs text-fjord-fg-dim truncate">{b.detail}</div>
             </div>
-            {#if showEngines}{@render engines(enginesFor(b))}{/if}
-            <!-- Same slot and same word as a real network's action, greyed:
-                 a bare em dash in the Delete column read as a fourth kind of
-                 thing rather than as "this one cannot be deleted". -->
-            <span
-              class="shrink-0 text-xs px-2 py-1 text-fjord-fg-faint cursor-not-allowed"
-              title="Built in: always available, nothing to delete">Delete</span
-            >
+            {#if showEngines}
+              <div class="pl-7 sm:pl-0 flex items-center justify-end">{@render engines(enginesFor(b))}</div>
+            {/if}
           </div>
         {/each}
         {#if lanNets.length === 0 && privateNets.length === 0}
@@ -967,7 +964,7 @@
           <div class="px-4 py-3 text-sm text-fjord-fg-dim">
             {kinds.length === 0
               ? kindsNote || 'This engine cannot create networks on this host.'
-              : 'No networks yet; create one to give stacks an address of their own.'}
+              : 'No custom networks yet; create one to give stacks an address of their own.'}
           </div>
         {/if}
         {#snippet netRow(n: Network)}
@@ -1107,10 +1104,13 @@
             class="w-full flex items-center gap-2 px-4 py-2.5 text-left text-xs text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-inset/40 transition-colors"
           >
             <span class="w-3">{showPrivate ? '▼' : '▶'}</span>
-            <span
-              >{privateNets.length} {privateNets.length === 1 ? 'network' : 'networks'} not reachable
-              from your LAN</span
-            >
+            <span>
+              {#if privateNets.length === 1}
+                1 network not reachable from your LAN
+              {:else}
+                {privateNets.length} networks not reachable from your LAN
+              {/if}
+            </span>
             <span class="text-fjord-fg-faint">({privateSummary})</span>
           </button>
           {#if showPrivate}

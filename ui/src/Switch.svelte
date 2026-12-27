@@ -24,9 +24,9 @@
   {title}
   {disabled}
   on:click={flip}
-  class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-fjord-accent/60 disabled:opacity-40 disabled:cursor-not-allowed {checked
+  class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-fjord-accent/60 disabled:opacity-50 disabled:cursor-not-allowed {checked
     ? 'bg-fjord-accent border-fjord-accent'
-    : 'bg-fjord-inset border-fjord-border'}"
+    : 'bg-fjord-switch-off border-fjord-border'}"
 >
   <span
     class="inline-block h-[18px] w-[18px] rounded-full bg-white shadow transition-transform {checked ? 'translate-x-[22px]' : 'translate-x-[2px]'}"

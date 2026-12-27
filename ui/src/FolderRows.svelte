@@ -47,12 +47,9 @@
       {:else}
         <button on:click={() => (pick = j)} title="Browse" class="shrink-0 px-2 py-1 rounded-md text-xs bg-fjord-inset border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg">Browse…</button>
       {/if}
-      <button on:click={() => removeFolder(j)} aria-label="Remove folder" title="Remove folder" class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={13} /></button>
+      <button on:click={() => removeFolder(j)} aria-label="Remove folder" title="Remove folder" class="shrink-0 min-w-[28px] min-h-[28px] inline-flex items-center justify-center text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={13} /></button>
     </div>
   {/each}
-  {#if folders.length === 0}
-    <p class="text-xs text-fjord-fg-faint italic">No folders yet; add one below.</p>
-  {/if}
 </div>
 <div class="flex items-center gap-3 pl-1">
   <button on:click={addFolder} class="text-xs text-fjord-fg-muted hover:text-fjord-fg flex items-center gap-1"><Icon name="plus" size={12} /> Add folder</button>

@@ -47,9 +47,9 @@ const note = (id, ok, msg) => console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${msg}
     const action = other.getByRole('button', { name: /^(Start|Stop…)$/ }).first();
     const actionName = (await action.innerText().catch(() => '')).trim();
     const actionTitle = await action.getAttribute('title').catch(() => null);
-    const more = await other.getByRole('button', { name: /come back when it finishes/ }).count();
+    const more = await other.locator('button[title*="come back when it finishes"]').count();
     await other.screenshot({ path: '/out/wording-busy.png', fullPage: true });
-    note('mid-pull: the line under the header says why', /^Installing… — actions come back when it finishes$/.test(reason), `"${reason}"`);
+    note('mid-pull: the line under the header says why', /^Installing… Actions come back when it finishes$/.test(reason), `"${reason}"`);
     note('mid-pull: Start or Stop is disabled with the reason', !!actionName && (await action.isDisabled().catch(() => false)) && actionTitle === reason, `${actionName || 'neither shown'}, title "${actionTitle}"`);
     note('mid-pull: More Actions carries it too', more >= 1, `${more} button(s) titled with the reason (Start or Stop, and More Actions, expected)`);
 

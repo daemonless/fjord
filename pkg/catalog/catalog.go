@@ -115,6 +115,60 @@ func New(dir string, sources []Source) *Cache {
 	}
 }
 
+// categoryAliases collapses obvious synonym, singular/plural, and word-order
+// variants across third-party catalogs into one store category label.
+var categoryAliases = map[string]string{
+	"ai":                      "AI",
+	"artificial intelligence": "AI",
+	"backups":                 "Backup",
+	"book":                    "Books",
+	"dashboards":              "Dashboard",
+	"database":                "Databases",
+	"dev tools":               "Development",
+	"developer tools":         "Development",
+	"downloader":              "Downloaders",
+	"game":                    "Games",
+	"media & photos":          "Photos & Media",
+	"media and photos":        "Photos & Media",
+	"media automation":        "Media Management",
+	"media server":            "Media Servers",
+	"networking":              "Network",
+	"password managers":       "Password Manager",
+	"photo":                   "Photos",
+	"photos and media":        "Photos & Media",
+	"productivity & docs":     "Productivity",
+	"productivity and docs":   "Productivity",
+	"utility":                 "Utilities",
+}
+
+// NormalizeCategory trims extra whitespace and maps obvious cross-catalog
+// category aliases to one canonical label while preserving unknown labels.
+func NormalizeCategory(raw string) string {
+	clean := strings.Join(strings.Fields(raw), " ")
+	if clean == "" {
+		return ""
+	}
+	if canon, ok := categoryAliases[strings.ToLower(clean)]; ok {
+		return canon
+	}
+	return clean
+}
+
+// CanonicalAppID strips dashes/underscores and lowercases an app id so
+// catalogs spelling the same app as uptime-kuma, uptime_kuma, or calibre-web /
+// calibreweb merge into a single store card while keeping each source's own id.
+func CanonicalAppID(id string) string {
+	var b strings.Builder
+	b.Grow(len(id))
+	for _, r := range strings.ToLower(strings.TrimSpace(id)) {
+		if r == '-' || r == '_' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // NormalizeSourceURL trims whitespace, trailing slashes, and a trailing
 // /catalog.json path segment so pasting a direct catalog.json link resolves to
 // its base directory.
@@ -409,9 +463,13 @@ func (c *Cache) Merged() ([]byte, error) {
 			// Local seed keeps its original /catalog/... paths (that's where
 			// its files are); configured sources are scoped by id. Sparse
 			// display fields ride along so the group can coalesce them.
+			if cat, _ := a["category"].(string); cat != "" {
+				a["category"] = NormalizeCategory(cat)
+			}
 			a["upstream_url"] = cleanHTTPURL(a["upstream_url"])
 			a["web_url"] = cleanHTTPURL(a["web_url"])
 			src := map[string]any{
+				"app_id":       appID,
 				"catalog":      id,
 				"catalog_name": name,
 				"catalog_icon": c.CatalogIcon(id),
@@ -428,9 +486,24 @@ func (c *Cache) Merged() ([]byte, error) {
 			if len(osList) > 0 {
 				src["os"] = osList
 			}
-			if existing, ok := grouped[appID]; ok {
-				existing["sources"] = append(existing["sources"].([]map[string]any), src)
-				continue
+			groupKey := CanonicalAppID(appID)
+			if groupKey == "" {
+				groupKey = appID
+			}
+			if existing, ok := grouped[groupKey]; ok {
+				sameCatalog := false
+				for _, s := range existing["sources"].([]map[string]any) {
+					if s["catalog"] == id {
+						sameCatalog = true
+						break
+					}
+				}
+				if !sameCatalog {
+					existing["sources"] = append(existing["sources"].([]map[string]any), src)
+					continue
+				}
+				// Never collapse two distinct ids published by the same catalog.
+				groupKey = id + ":" + appID
 			}
 			// Highest priority to provide this app: its fields lead, and its
 			// own source heads the (priority-ordered) list.
@@ -440,8 +513,8 @@ func (c *Cache) Merged() ([]byte, error) {
 			a["icon"] = icon
 			a["manifest_url"] = manifestURL
 			a["sources"] = []map[string]any{src}
-			grouped[appID] = a
-			order = append(order, appID)
+			grouped[groupKey] = a
+			order = append(order, groupKey)
 		}
 	}
 

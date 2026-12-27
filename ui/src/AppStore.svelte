@@ -47,6 +47,7 @@
   };
 
   type AppSource = {
+    app_id?: string;
     catalog: string;
     catalog_name: string;
     catalog_icon?: string;
@@ -76,7 +77,9 @@
   $: if ($installAgain && catalog) {
     const want = $installAgain;
     installAgain.set(null);
-    const app = catalog.apps.find((a) => a.id === want.appId);
+    const app = catalog.apps.find(
+      (a) => a.id === want.appId || (a.sources ?? []).some((s) => s.app_id === want.appId),
+    );
     if (app) {
       installName = want.name;
       installingApp = app;
@@ -101,9 +104,20 @@
   // Origin badges only matter once more than one catalog contributes apps.
   $: multiCatalog = new Set((catalog?.apps ?? []).map((a: any) => a.catalog_name)).size > 1;
 
-  $: categories = catalog
-    ? ['All', ...Array.from(new Set(catalog.apps.map((a) => a.category).filter(Boolean))).sort()]
-    : ['All'];
+  const MAX_DESKTOP_CATEGORIES = 10;
+  let moreCatsOpen = false;
+  $: categoryCounts = (catalog?.apps ?? []).reduce((acc: Record<string, number>, a: any) => {
+    if (a.category) acc[a.category] = (acc[a.category] || 0) + 1;
+    return acc;
+  }, {});
+  $: rankedCategories = Object.keys(categoryCounts).sort((a, b) => {
+    const diff = (categoryCounts[b] || 0) - (categoryCounts[a] || 0);
+    return diff !== 0 ? diff : a.localeCompare(b);
+  });
+  $: categories = ['All', ...rankedCategories];
+  $: visibleCategories = ['All', ...rankedCategories.slice(0, MAX_DESKTOP_CATEGORIES)];
+  $: overflowCategories = rankedCategories.slice(MAX_DESKTOP_CATEGORIES);
+  $: overflowSelected = overflowCategories.includes(selectedCategory);
   $: filtered = catalog
     ? catalog.apps.filter((a) => {
         const inCat = selectedCategory === 'All' || a.category === selectedCategory;
@@ -211,7 +225,7 @@
     installBusy = true;
     installError = '';
     dispatch('install', {
-      ...forwardDeploy(e.detail, installingApp.id),
+      ...forwardDeploy(e.detail, e.detail.appId || installingApp.id),
       // Taken: there is a stack now, and the install streams on its page.
       accepted: () => {
         installBusy = false;
@@ -226,6 +240,10 @@
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && moreCatsOpen) {
+      moreCatsOpen = false;
+      return;
+    }
     if (e.key === 'Escape' && detailApp) {
       e.preventDefault();
       e.stopPropagation();
@@ -235,7 +253,13 @@
   }
 </script>
 
-<svelte:window on:keydown={onWindowKeydown} />
+<svelte:window
+  on:keydown={onWindowKeydown}
+  on:click={(e) => {
+    const t = e.target as HTMLElement;
+    if (moreCatsOpen && !t?.closest?.('.cat-more-menu')) moreCatsOpen = false;
+  }}
+/>
 
 <div class="h-full flex flex-col relative">
   <header class="shrink-0 mb-5">
@@ -290,16 +314,66 @@
       {/if}
     </div>
     {#if catalog}
-      <div class="flex flex-wrap gap-2">
+      <!-- Mobile: horizontal scroll strip ranked by app count -->
+      <div class="flex sm:hidden flex-nowrap overflow-x-auto pb-1 gap-2">
         {#each categories as c}
           <button
+            type="button"
             on:click={() => (selectedCategory = c)}
-            class="px-3 py-1 rounded-full text-xs font-medium border transition-colors {selectedCategory === c
+            class="shrink-0 whitespace-nowrap px-3 py-1 rounded-full text-xs font-medium border transition-colors {selectedCategory === c
               ? 'bg-fjord-accent border-fjord-accent text-white'
               : 'bg-fjord-card border-fjord-border text-fjord-fg-muted hover:text-fjord-fg hover:border-fjord-accent/40'}"
             >{c}</button
           >
         {/each}
+      </div>
+      <!-- Desktop: All + top categories by count, plus a More menu when catalogs add many -->
+      <div class="hidden sm:flex flex-wrap items-center gap-2">
+        {#each visibleCategories as c}
+          <button
+            type="button"
+            on:click={() => { selectedCategory = c; moreCatsOpen = false; }}
+            class="shrink-0 whitespace-nowrap px-3 py-1 rounded-full text-xs font-medium border transition-colors {selectedCategory === c
+              ? 'bg-fjord-accent border-fjord-accent text-white'
+              : 'bg-fjord-card border-fjord-border text-fjord-fg-muted hover:text-fjord-fg hover:border-fjord-accent/40'}"
+            >{c}</button
+          >
+        {/each}
+        {#if overflowCategories.length > 0}
+          <div class="relative cat-more-menu">
+            <button
+              type="button"
+              on:click={() => (moreCatsOpen = !moreCatsOpen)}
+              aria-haspopup="menu"
+              aria-expanded={moreCatsOpen}
+              class="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium border transition-colors {overflowSelected
+                ? 'bg-fjord-accent border-fjord-accent text-white'
+                : 'bg-fjord-card border-fjord-border text-fjord-fg-muted hover:text-fjord-fg hover:border-fjord-accent/40'}"
+              >{overflowSelected ? selectedCategory : `More (${overflowCategories.length})`} <span aria-hidden="true">▾</span></button
+            >
+            {#if moreCatsOpen}
+              <div
+                role="menu"
+                class="absolute left-0 top-full mt-1.5 z-30 w-56 max-h-72 overflow-y-auto bg-fjord-card border border-fjord-border rounded-xl shadow-2xl py-1"
+              >
+                {#each overflowCategories as c}
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selectedCategory === c}
+                    on:click={() => { selectedCategory = c; moreCatsOpen = false; }}
+                    class="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors {selectedCategory === c
+                      ? 'bg-fjord-accent/15 text-fjord-fg font-semibold'
+                      : 'text-fjord-fg-body hover:bg-fjord-border/50'}"
+                  >
+                    <span class="truncate">{c}</span>
+                    <span class="shrink-0 text-[11px] tabular-nums text-fjord-fg-dim">{categoryCounts[c]}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/if}
   </header>

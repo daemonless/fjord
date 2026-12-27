@@ -5,6 +5,8 @@ import {
   computeFilterCounts,
   computeReorder,
   currentImage,
+  DRAFT_ADJECTIVES,
+  DRAFT_LEGENDS,
   existingGroupsOf,
   filterStacks,
   groupStacks,
@@ -16,6 +18,7 @@ import {
   newStackDraft,
   orderStacks,
   primaryContainer,
+  randomStackName,
   reduceStackEvent,
   refTag,
   serviceLabel,
@@ -75,6 +78,16 @@ describe('stacks helpers', () => {
 
     const auto = newStackDraft('podman', 'freebsd');
     expect(auto.name).toMatch(/^[a-z]+-[a-z]+$/);
+
+    expect(new Set(DRAFT_ADJECTIVES).size).toBe(DRAFT_ADJECTIVES.length);
+    expect(new Set(DRAFT_LEGENDS).size).toBe(DRAFT_LEGENDS.length);
+    for (let i = 0; i < 40; i++) {
+      const picked = randomStackName(['calm-ritchie']);
+      expect(picked).not.toBe('calm-ritchie');
+      const [adj, legend] = picked.split('-');
+      expect(DRAFT_ADJECTIVES).toContain(adj);
+      expect(DRAFT_LEGENDS).toContain(legend);
+    }
 
     const aj = newStackDraft('appjail', 'freebsd', 'demo-stack');
     expect(aj.director).toContain('demo_stack_app');

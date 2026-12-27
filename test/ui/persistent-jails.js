@@ -22,8 +22,10 @@ const STACK = 't-pjail';
   try {
     await openPage(page, `${BASE}/?t=${Date.now()}#/jails/new`);
     const heading = await page.locator('h1').first().innerText();
-    const wantHeading = LINUX ? 'Create a container' : 'Create a jail';
-    note('wizard-heading', heading.trim() === wantHeading, `heading "${heading.trim()}" (want "${wantHeading}")`);
+    note('wizard-heading', heading.trim() === 'Create your own', `heading "${heading.trim()}" (want "Create your own")`);
+    const wantMode = LINUX ? 'Container' : 'Jail';
+    const modeSelected = await page.getByRole('tab', { name: new RegExp(`^${wantMode}\\b`) }).first().getAttribute('aria-selected').catch(() => '');
+    note('mode-card-active', modeSelected === 'true', `mode "${wantMode}" aria-selected="${modeSelected}"`);
 
     // Open unified Base dropdown and verify zero horizontal scrolling on both
     // the dropdown menu and the page scroll container.
@@ -72,7 +74,7 @@ const STACK = 't-pjail';
     const hostInput = page.getByLabel('Host folder path').first();
     await hostInput.fill('/tmp');
     await page.locator('#cj-name').fill(STACK);
-    const submitBtn = page.getByRole('button', { name: /Create & Open Shell/ });
+    const submitBtn = page.getByRole('button', { name: /Create & open shell/i });
     const blockedHalf = await submitBtn.isDisabled();
     note('half-mount-blocked', blockedHalf, 'half-filled folder row disables submit');
     await page.getByTitle('Remove folder').first().click();

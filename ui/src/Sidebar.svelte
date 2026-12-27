@@ -31,6 +31,7 @@
   export let fleet: Record<string, UpdateInfo> = {};
   export let updatingAll = false;
   export let daemonVersion = '';
+  export let theme: 'dark' | 'light' = 'dark';
   export let narrow = false;
   export let navOpen = false;
   export let onReload: () => Promise<void> = async () => {};
@@ -39,10 +40,12 @@
     select: Stack;
     navigate: {
       view: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt' | 'jail';
-      settingsTab?: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account';
+      settingsTab?: 'general' | 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'account';
     };
     create: void;
     'update-all': void;
+    'toggle-theme': void;
+    'open-shortcuts': void;
   }>();
 
   $: isFreeBSD = hostOS === 'freebsd';
@@ -504,14 +507,35 @@
       <button on:click={signOut} class="ml-auto shrink-0 hover:text-fjord-fg">Sign out</button>
     </div>
   {/if}
-  <!-- Which fjord this is, where anyone reporting a problem can see it. -->
-  {#if daemonVersion}
-    <button
-      on:click={() => dispatch('navigate', { view: 'system' })}
-      title="System: this host and fjord"
-      class="px-4 pb-3 text-left text-[11px] text-fjord-fg-faint hover:text-fjord-fg-dim tabular-nums">fjord {daemonVersion}</button
-    >
-  {/if}
+  <!-- Which fjord this is, plus desktop theme & shortcuts controls. -->
+  <div class="flex items-center gap-1 px-3 pb-2.5 pt-1">
+    {#if daemonVersion}
+      <button
+        on:click={() => dispatch('navigate', { view: 'system' })}
+        title="System: this host and fjord"
+        class="px-1 text-left text-[11px] text-fjord-fg-faint hover:text-fjord-fg-dim tabular-nums truncate">fjord {daemonVersion}</button
+      >
+    {/if}
+    <div class="flex-1"></div>
+    {#if !narrow}
+      <button
+        type="button"
+        on:click={() => dispatch('open-shortcuts')}
+        title="Keyboard shortcuts (?)"
+        aria-label="Keyboard shortcuts"
+        class="w-7 h-7 flex items-center justify-center rounded-md text-xs font-semibold text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors shrink-0"
+        >?</button
+      >
+      <button
+        type="button"
+        on:click={() => dispatch('toggle-theme')}
+        title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        class="w-7 h-7 flex items-center justify-center rounded-md text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors shrink-0"
+        ><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} /></button
+      >
+    {/if}
+  </div>
 </aside>
 
 <!-- sidebar↔main sash: visible divider, widens + highlights on hover -->

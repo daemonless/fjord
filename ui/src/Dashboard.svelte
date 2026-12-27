@@ -226,12 +226,15 @@
           <span class="text-fjord-danger font-medium">{problems[0].s.displayName || problems[0].s.name} {problems[0].p}</span>
           - <button on:click={() => dispatch('select', problems[0].s.name)} class="text-fjord-accent hover:underline">View</button>
           {#if problems.length > 1}<span> · and {problems.length - 1} more</span>{/if}
+        {:else if runningCount === 0}
+          <span>0 running</span>{#if stoppedByYou === 1}<span class="mx-1">·</span><span>1 stopped</span>{:else if stoppedByYou > 1}<span class="mx-1">·</span><span>{stoppedByYou} stopped</span>{/if}
+        {:else if stoppedByYou === 1}
+          <span class="text-fjord-success">{runningCount} running</span><span class="mx-1">·</span><span>1 stopped</span>
+        {:else if stoppedByYou > 1}
+          <span class="text-fjord-success">{runningCount} running</span><span class="mx-1">·</span><span>{stoppedByYou} stopped</span>
         {:else}
-          <span class="text-fjord-success">All {runningCount} running</span>{#if stoppedByYou}
-            · {stoppedByYou} stopped{/if}
-        {/if}{#if updateCount}
-          · <span class="text-fjord-warning">{updateCount} update{updateCount === 1 ? '' : 's'} available</span>{/if}{#if updatingStacks.length}
-          · <span class="text-fjord-accent">{updatingStacks.length} updating</span>{/if}
+          <span class="text-fjord-success">All {runningCount} running</span>
+        {/if}{#if updateCount}<span class="mx-1">·</span><span class="text-fjord-warning">{updateCount === 1 ? '1 update available' : `${updateCount} updates available`}</span>{/if}{#if updatingStacks.length}<span class="mx-1">·</span><span class="text-fjord-accent">{updatingStacks.length} updating</span>{/if}
       </div>
     </div>
     <div class="flex items-center gap-2 flex-wrap">
