@@ -1,5 +1,6 @@
 <script lang="ts">
   import Account from './Account.svelte';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import { isoDateTime } from './when';
   import { zfsHintMountpoint } from './restorePoints';
   import { groupNoticesByKind, type FleetNotice } from './failureNotices';
@@ -583,12 +584,20 @@
     enablingLinuxulator = true;
     linuxulatorError = '';
     try {
-      const r = await fetch('/api/setup/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: 'linuxulator', timezone: browserZone() }),
-      });
-      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const r = await fetchWithStepUp(
+        '/api/setup/install',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: 'linuxulator', timezone: browserZone() }),
+        },
+        'Confirm your password to enable Linux compatibility on this host.',
+      );
+      if (!r.ok) {
+        const msg = (await r.text()).trim();
+        if (isStepUpCancelled(r.status, msg)) return;
+        throw new Error(msg || `HTTP ${r.status}`);
+      }
       await loadLinuxContainers();
       if (linuxContainers?.ready) {
         toast('Linux compatibility enabled', { kind: 'success' });
@@ -634,12 +643,20 @@
   async function installEngine(name: string) {
     installingEngine = name;
     try {
-      const res = await fetch('/api/engine/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      });
-      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      const res = await fetchWithStepUp(
+        '/api/engine/install',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        },
+        'Confirm your password to install this engine on the host.',
+      );
+      if (!res.ok) {
+        const msg = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, msg)) return;
+        throw new Error(msg || `HTTP ${res.status}`);
+      }
       const { restartRequired } = await res.json();
       if (restartRequired) toast(`${name} installed: restart fjordd to enable it`, { kind: 'success', timeout: 8000 });
       else toast(`${name} installed and ready`, { kind: 'success' });
@@ -942,12 +959,20 @@
   async function saveStorage() {
     savingStorage = true;
     try {
-      const r = await fetch('/api/settings/storage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ locations: appData.map((l) => l.trim()).filter(Boolean) }),
-      });
-      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const r = await fetchWithStepUp(
+        '/api/settings/storage',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ locations: appData.map((l) => l.trim()).filter(Boolean) }),
+        },
+        'Confirm your password to add an app data location.',
+      );
+      if (!r.ok) {
+        const msg = (await r.text()).trim();
+        if (isStepUpCancelled(r.status, msg)) return;
+        throw new Error(msg || `HTTP ${r.status}`);
+      }
       await loadStorage();
       toast('App data locations saved', { kind: 'success' });
     } catch (e: any) {
@@ -1087,12 +1112,20 @@
   async function saveFolderSets() {
     savingSets = true;
     try {
-      const r = await fetch('/api/folder-sets', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sets: folderSets }),
-      });
-      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const r = await fetchWithStepUp(
+        '/api/folder-sets',
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sets: folderSets }),
+        },
+        'Confirm your password to add a host folder set.',
+      );
+      if (!r.ok) {
+        const msg = (await r.text()).trim();
+        if (isStepUpCancelled(r.status, msg)) return;
+        throw new Error(msg || `HTTP ${r.status}`);
+      }
       await loadFolderSets();
       toast('Folder sets saved', { kind: 'success' });
     } catch (e: any) {

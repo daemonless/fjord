@@ -7,6 +7,7 @@
   import Spinner from './Spinner.svelte';
   import { hasErrorLine } from './actions';
   import { initial, tile } from './appIcons';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import { detectJailDistro } from './jailDistro';
   import type { PendingIconSelection } from './iconPicker';
   import { invalidateJailBases, peekJailBases, preloadJailBases } from './jailBases';
@@ -724,27 +725,35 @@
     const platform = !isNativeRelease && isFreeBSD && selectedBase && isLinuxOnlyBase(selectedBase) ? 'linux' : '';
 
     try {
-      const res = await fetch('/api/jails/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: cleanName,
-          displayName: name.trim(),
-          engine: effectiveEngine,
-          release: resolvedRef,
-          type: isNativeRelease ? jailType : undefined,
-          platform,
-          keepAlive,
-          network,
-          ip: sendIP,
-          allow,
-          mounts,
-          packages: parsedPackages,
-          webPort: Number.isFinite(portNum) && portNum > 0 ? portNum : 0,
-        }),
-      });
+      const res = await fetchWithStepUp(
+        '/api/jails/create',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            displayName: name.trim(),
+            engine: effectiveEngine,
+            release: resolvedRef,
+            type: isNativeRelease ? jailType : undefined,
+            platform,
+            keepAlive,
+            network,
+            ip: sendIP,
+            allow,
+            mounts,
+            packages: parsedPackages,
+            webPort: Number.isFinite(portNum) && portNum > 0 ? portNum : 0,
+          }),
+        },
+        isFreeBSD
+          ? 'Confirm your password to create this jail with host-level access.'
+          : 'Confirm your password to create this container with host-level access.',
+      );
       if (!res.ok) {
-        errorMsg = (await res.text()).trim() || `Create failed (HTTP ${res.status})`;
+        const msg = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, msg)) return;
+        errorMsg = msg || `Create failed (HTTP ${res.status})`;
         return;
       }
       if (res.body) {

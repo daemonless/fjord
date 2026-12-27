@@ -219,15 +219,13 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		}
 	}
 
+	cleanAllow, aerr := engine.ValidateAllowFlags(spec.Allow)
+	if aerr != nil {
+		fmt.Fprintf(out, "[error] %v\n", aerr)
+		return aerr
+	}
 	if runtime.GOOS == "freebsd" {
-		for _, flag := range spec.Allow {
-			flag = strings.TrimSpace(flag)
-			if flag == "" {
-				continue
-			}
-			if !strings.HasPrefix(flag, "allow.") {
-				flag = "allow." + flag
-			}
+		for _, flag := range cleanAllow {
 			args = append(args, "--annotation", "org.freebsd.jail."+flag+"=true")
 		}
 	}

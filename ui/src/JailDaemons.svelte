@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import { toast } from './toast';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
 
   type JailService = { name: string; running: boolean; enabled: boolean };
   type ServiceAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable';
@@ -132,19 +133,28 @@
       outputOpen = true;
     }
     try {
-      const res = await fetch(`/api/stacks/${encodeURIComponent(stackName)}/services`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ service, action }),
-      });
+      const res = await fetchWithStepUp(
+        `/api/stacks/${encodeURIComponent(stackName)}/services`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ service, action }),
+        },
+        'Confirm your password to manage services inside this jail.',
+      );
       if (!res.ok) {
-        const msg = (await res.text()).trim() || `HTTP ${res.status}`;
+        const msg = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, msg)) {
+          if (streamsOutput) outputOpen = false;
+          return;
+        }
+        const errText = msg || `HTTP ${res.status}`;
         if (streamsOutput) {
-          output = msg;
+          output = errText;
           outputError = true;
           outputOpen = true;
         }
-        toast(`${service} ${action} failed: ${msg}`, { kind: 'error' });
+        toast(`${service} ${action} failed: ${errText}`, { kind: 'error' });
         await loadServices();
         return;
       }

@@ -6,6 +6,7 @@
   import { createEventDispatcher } from 'svelte';
   import { buildRemoteRow, type RemoteKind } from './remote';
   import { toast } from './toast';
+  import { isStepUpCancelledError } from './auth';
 
   export let kind: RemoteKind = 'nfs';
 
@@ -21,6 +22,7 @@
     try {
       dispatch('add', await buildRemoteRow({ kind, server, path, user, password }));
     } catch (e: any) {
+      if (isStepUpCancelledError(e)) return;
       toast(e.message || 'Could not add the folder', { kind: 'error' });
     } finally {
       busy = false;

@@ -14,7 +14,7 @@
   import KeepUpToDate from './KeepUpToDate.svelte';
   import RestorePointPolicy from './RestorePointPolicy.svelte';
   import Switch from './Switch.svelte';
-  import { fetchWithStepUp } from './auth';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import DirPicker from './DirPicker.svelte';
   import Spinner from './Spinner.svelte';
   import LoginButton from './LoginButton.svelte';
@@ -203,7 +203,10 @@
         'Confirm your password to enable host GPU access.',
       );
       if (!r.ok) {
-        toast((await r.text()).trim() || `HTTP ${r.status}`, { kind: 'error' });
+        const msg = (await r.text()).trim();
+        if (!isStepUpCancelled(r.status, msg)) {
+          toast(msg || `HTTP ${r.status}`, { kind: 'error' });
+        }
         await onSelectStack({ name: stack.name } as Stack);
         return;
       }

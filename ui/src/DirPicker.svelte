@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import { toast } from './toast';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
 
   export let start = '/containers';
   export let disallowRoot = false;
@@ -73,12 +74,20 @@
   async function createDir(name: string): Promise<string | null> {
     creating = true;
     try {
-      const res = await fetch('/api/browse', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path, name }),
-      });
-      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      const res = await fetchWithStepUp(
+        '/api/browse',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path, name }),
+        },
+        'Confirm your password to create this folder.',
+      );
+      if (!res.ok) {
+        const msg = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, msg)) return null;
+        throw new Error(msg || `HTTP ${res.status}`);
+      }
       const d = await res.json();
       return d.path as string;
     } catch (e: any) {

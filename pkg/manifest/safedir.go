@@ -28,81 +28,134 @@ func MkdirOwned(path string, mode os.FileMode, uid, gid int) (created bool, err 
 		}
 	}
 	path = filepath.Clean(path)
-	// Walk down from /, checking each level that exists.
+	// Walk down from / through os.Root handles, checking each existing level.
+	// Follow symlinks one hop at a time and only inside root-owned directories
+	// so a trusted link pointing into an untrusted directory cannot chain
+	// through an untrusted symlink, and create missing levels inside the open
+	// os.Root so no symlink planted after the walk can be traversed.
+	dir, err := os.OpenRoot("/")
+	if err != nil {
+		return false, fmt.Errorf("open root /: %w", err)
+	}
+	defer func() {
+		if dir != nil {
+			dir.Close()
+		}
+	}()
+
 	var missing []string
 	cur := "/"
-	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
-		if part == "" {
+	parts := splitAbsParts(path)
+	const maxSymlinkHops = 40
+	hops := 0
+	// Components before mustExist came from an expanded symlink target and must
+	// already exist so a dangling symlink is never materialized through.
+	mustExist := 0
+	for i := 0; i < len(parts); i++ {
+		part := parts[i]
+		if part == "" || part == "." {
 			continue
 		}
+		if part == ".." || strings.Contains(part, "/") {
+			return false, fmt.Errorf("%s climbs out with ..", path)
+		}
 		next := filepath.Join(cur, part)
-		fi, err := os.Lstat(next)
+		if len(missing) > 0 {
+			missing = append(missing, part)
+			continue
+		}
+		fi, err := dir.Lstat(part)
 		if os.IsNotExist(err) {
-			missing = append(missing, next)
-			cur = next
+			if i < mustExist {
+				return false, fmt.Errorf("%s goes through a dangling symlink", path)
+			}
+			missing = append(missing, part)
 			continue
 		}
 		if err != nil {
 			return false, err
 		}
-		if len(missing) > 0 {
-			// Something appeared below a missing level: someone else is making it.
-			return false, fmt.Errorf("%s changed while being made", path)
-		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			if !trustedDir(cur) {
+			curInfo, statErr := dir.Stat(".")
+			if statErr != nil || !trustedDirInfo(curInfo) {
 				return false, fmt.Errorf("%s goes through the symlink %s, in a folder that is not root's: create it by hand", path, next)
 			}
-			target, err := filepath.EvalSymlinks(next)
-			if err != nil {
-				// Dangling: what it names is not made through it.
-				return false, fmt.Errorf("%s goes through the dangling symlink %s", path, next)
+			hops++
+			if hops > maxSymlinkHops {
+				return false, fmt.Errorf("%s has too many symlinks", path)
 			}
-			next = target
+			linkTarget, err := dir.Readlink(part)
+			if err != nil {
+				return false, fmt.Errorf("%s goes through unreadable symlink %s: %w", path, next, err)
+			}
+			var resolved string
+			if filepath.IsAbs(linkTarget) {
+				resolved = filepath.Clean(linkTarget)
+			} else {
+				resolved = filepath.Clean(filepath.Join(cur, linkTarget))
+			}
+			targetParts := splitAbsParts(resolved)
+			rest := parts[i+1:]
+			remMust := 0
+			if mustExist > i+1 {
+				remMust = mustExist - (i + 1)
+			}
+			parts = append(targetParts, rest...)
+			mustExist = len(targetParts) + remMust
+			top, err := os.OpenRoot("/")
+			if err != nil {
+				return false, fmt.Errorf("open root /: %w", err)
+			}
+			dir.Close()
+			dir = top
+			cur = "/"
+			i = -1
+			continue
 		} else if !fi.IsDir() {
 			return false, fmt.Errorf("%s is not a folder", next)
 		}
+		nextDir, err := dir.OpenRoot(part)
+		if err != nil {
+			return false, err
+		}
+		dir.Close()
+		dir = nextDir
 		cur = next
 	}
 	if len(missing) == 0 {
 		return false, nil
 	}
-	// The real place, links resolved: create the missing levels inside an
-	// os.Root so no symlink planted after the Lstat walk can be traversed.
-	base := cur
-	for i := len(missing) - 1; i >= 0; i-- {
-		base = filepath.Dir(base)
-	}
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return false, fmt.Errorf("open root %s: %w", base, err)
-	}
-	defer root.Close()
 	rel := ""
-	real := base
-	for _, m := range missing {
-		part := filepath.Base(m)
+	real := cur
+	for _, part := range missing {
 		if rel == "" {
 			rel = part
 		} else {
 			rel = filepath.Join(rel, part)
 		}
 		real = filepath.Join(real, part)
-		if err := root.Mkdir(rel, mode); err != nil {
+		if err := dir.Mkdir(rel, mode); err != nil {
 			return false, fmt.Errorf("mkdir %s: %w", real, err)
 		}
-		if err := root.Lchown(rel, uid, gid); err != nil {
+		if err := dir.Lchown(rel, uid, gid); err != nil {
 			return true, fmt.Errorf("chown %s: %w", real, err)
 		}
 	}
 	return true, nil
 }
 
-// trustedDir: owned by root and writable by no one else, so a symlink in it
-// was put there by root.
-func trustedDir(dir string) bool {
-	fi, err := os.Stat(dir)
-	if err != nil {
+func splitAbsParts(p string) []string {
+	trimmed := strings.TrimPrefix(filepath.Clean(p), "/")
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
+}
+
+// trustedDirInfo: owned by root and writable by no one else, so a symlink in
+// it was put there by root.
+func trustedDirInfo(fi os.FileInfo) bool {
+	if fi == nil {
 		return false
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)

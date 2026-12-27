@@ -443,3 +443,102 @@ func (f *fakeAdoptStepUpBackend) RemoveContainer(_ context.Context, _ string) er
 func ptrBool(v bool) *bool { return &v }
 
 var _ = bytes.NewReader
+
+func TestStepUpDisableStorageFolderSetsAndHostMutations(t *testing.T) {
+	srv, h, now := newStepUpTestServer(t, "", "")
+	cookie := setupAccount(t, srv.auth, h)
+	enableStepUp(t, h, cookie)
+
+	// Seed a persistent jail so package/service mutation handlers reach step-up.
+	pj := &stack.Stack{Name: "devbox", Compose: "services:\n  devbox:\n    image: alpine:latest\n"}
+	if err := srv.manager.Save(pj); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.manager.SaveState("devbox", &stack.State{PersistentJail: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	backdateStepUp(t, srv.auth, cookie, now.Add(-61*time.Minute))
+
+	// B1-1: Disabling RequireStepUp requires active step-up.
+	assertStepUpRequired(t, do(h, http.MethodPut, "/api/auth/step-up", `{"enabled":false}`, cookie, ""))
+	if !srv.auth.stepUpEnabled() {
+		t.Fatal("RequireStepUp was disabled without step-up confirmation")
+	}
+
+	// B1-2: System directory prefixes & fjordRoot symlinks rejected before step-up.
+	linkDir := filepath.Join(t.TempDir(), "escape")
+	if err := symlinkForTest(srv.fjordRoot, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"/etc", "/etc/ssh", "/var/run", "/usr/local/etc", linkDir} {
+		w := do(h, http.MethodPost, "/api/settings/storage", `{"locations":["`+bad+`"]}`, cookie, "")
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("storage POST %s = %d (%s), want 400", bad, w.Code, w.Body.String())
+		}
+		w2 := do(h, http.MethodPut, "/api/folder-sets", `{"sets":[{"name":"Bad","folders":["`+bad+`"]}]}`, cookie, "")
+		if w2.Code != http.StatusBadRequest {
+			t.Fatalf("folder-sets PUT %s = %d (%s), want 400", bad, w2.Code, w2.Body.String())
+		}
+	}
+	// Adding new valid host paths to AppData or FolderSets requires step-up.
+	assertStepUpRequired(t, do(h, http.MethodPost, "/api/settings/storage", `{"locations":["/containers"]}`, cookie, ""))
+	assertStepUpRequired(t, do(h, http.MethodPut, "/api/folder-sets", `{"sets":[{"name":"Media","folders":["/mnt/media"]}]}`, cookie, ""))
+
+	// B1-11: Persistent jail package/service & host mutation routes require step-up.
+	for _, ep := range []struct {
+		path string
+		body string
+	}{
+		{"/api/stacks/devbox/packages", `{"install":["vim"]}`},
+		{"/api/stacks/devbox/services", `{"service":"sshd","action":"start"}`},
+		{"/api/setup/install", `{"id":"fdescfs"}`},
+		{"/api/conditions/fix", `{"id":"fdescfs"}`},
+		{"/api/engine/install", `{"name":"appjail"}`},
+		{"/api/system/netavark/switch", `{"to":"netavark"}`},
+		{"/api/volumes/smb-credentials", `{"server":"nas","user":"u","password":"p"}`},
+	} {
+		w := do(h, http.MethodPost, ep.path, ep.body, cookie, "")
+		assertStepUpRequired(t, w)
+	}
+
+	// Confirm step-up; storage, folder-sets, and disabling RequireStepUp now succeed.
+	if w := do(h, http.MethodPost, "/api/auth/step-up", `{"password":"correct horse battery"}`, cookie, ""); w.Code != http.StatusOK {
+		t.Fatalf("confirm step-up: %d %s", w.Code, w.Body.String())
+	}
+	if w := do(h, http.MethodPost, "/api/settings/storage", `{"locations":["/containers"]}`, cookie, ""); w.Code != http.StatusOK {
+		t.Fatalf("storage POST after step-up: %d %s", w.Code, w.Body.String())
+	}
+	if w := do(h, http.MethodPut, "/api/folder-sets", `{"sets":[{"name":"Media","folders":["/usr/home/alice/media"]}]}`, cookie, ""); w.Code != http.StatusOK {
+		t.Fatalf("folder-sets PUT /usr/home/alice/media after step-up: %d %s", w.Code, w.Body.String())
+	}
+	if w := do(h, http.MethodPut, "/api/auth/step-up", `{"enabled":false}`, cookie, ""); w.Code != http.StatusOK {
+		t.Fatalf("disable step-up after confirm: %d %s", w.Code, w.Body.String())
+	}
+	if srv.auth.stepUpEnabled() {
+		t.Fatal("RequireStepUp should now be disabled")
+	}
+}
+
+func TestWSUpgraderEnforcesProxyTLSScheme(t *testing.T) {
+	srv, _, _ := newStepUpTestServer(t, "", "10.0.0.0/8")
+	up := srv.wsUpgrader()
+
+	reqHTTP := httptest.NewRequest(http.MethodGet, "http://fjord.example/api/stacks/demo/exec", nil)
+	reqHTTP.Host = "fjord.example"
+	reqHTTP.RemoteAddr = "10.1.2.3:4567"
+	reqHTTP.Header.Set("X-Forwarded-Proto", "https")
+	reqHTTP.Header.Set("Origin", "http://fjord.example")
+	if up.CheckOrigin(reqHTTP) {
+		t.Fatal("wsUpgrader accepted http:// Origin over trusted X-Forwarded-Proto: https")
+	}
+
+	reqHTTPS := httptest.NewRequest(http.MethodGet, "http://fjord.example/api/stacks/demo/exec", nil)
+	reqHTTPS.Host = "fjord.example"
+	reqHTTPS.RemoteAddr = "10.1.2.3:4567"
+	reqHTTPS.Header.Set("X-Forwarded-Proto", "https")
+	reqHTTPS.Header.Set("Origin", "https://fjord.example")
+	if !up.CheckOrigin(reqHTTPS) {
+		t.Fatal("wsUpgrader rejected valid https:// Origin over trusted X-Forwarded-Proto: https")
+	}
+}

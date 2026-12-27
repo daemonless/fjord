@@ -968,8 +968,8 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 	if stackDir == "" && s.stacksDir != "" {
 		stackDir = filepath.Join(s.stacksDir, name)
 	}
-	prevSpec := elevatedSpec{Compose: oldCompose, Env: parseCapabilityEnv(oldEnv), Director: oldDirector, StackDir: stackDir}
-	nextSpec := elevatedSpec{Compose: st.Compose, Env: parseCapabilityEnv(st.Env), Director: st.Director, StackDir: stackDir}
+	prevSpec := elevatedSpec{Compose: oldCompose, Env: parseCapabilityEnv(oldEnv), Director: oldDirector, Makejail: oldMakejail, StackDir: stackDir}
+	nextSpec := elevatedSpec{Compose: st.Compose, Env: parseCapabilityEnv(st.Env), Director: st.Director, Makejail: st.Makejail, StackDir: stackDir}
 	if added := newElevatedCapabilities(prevSpec, nextSpec, s.elevatedCapConfig()); len(added) > 0 {
 		if !s.requireStepUp(w, r) {
 			return

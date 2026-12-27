@@ -101,13 +101,19 @@ export async function installStream(id: string, out: (text: string) => void): Pr
   // A dropped connection is a failed step; thrown, it left the screen stuck.
   let all = '';
   try {
-    const r = await fetch('/api/setup/install?stream=1', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, timezone: browserZone() }),
-    });
+    const { fetchWithStepUp, isStepUpCancelled } = await import('./auth');
+    const r = await fetchWithStepUp(
+      '/api/setup/install?stream=1',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, timezone: browserZone() }),
+      },
+      'Confirm your password to run this host setup step.',
+    );
     if (!r.ok) {
       const msg = (await r.text()).trim() || `HTTP ${r.status}`;
+      if (isStepUpCancelled(r.status, msg)) return null;
       out(`[error] ${msg}\n`);
       return msg;
     }

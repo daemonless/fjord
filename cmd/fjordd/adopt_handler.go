@@ -321,7 +321,7 @@ func (s *server) handleAdopt(w http.ResponseWriter, r *http.Request) {
 			env = "DIRECTOR_PROJECT=" + id + "\n" + env
 		}
 		st := &stack.Stack{Name: id, Compose: compose, Env: env, Director: a.Director, Makejail: a.Makejail}
-		if elevated := elevatedCapabilities(elevatedSpec{Compose: st.Compose, Env: parseCapabilityEnv(st.Env), Director: st.Director}, s.elevatedCapConfig()); len(elevated) > 0 {
+		if elevated := elevatedCapabilities(elevatedSpec{Compose: st.Compose, Env: parseCapabilityEnv(st.Env), Director: st.Director, Makejail: st.Makejail}, s.elevatedCapConfig()); len(elevated) > 0 {
 			if !s.requireStepUp(w, r) {
 				return
 			}

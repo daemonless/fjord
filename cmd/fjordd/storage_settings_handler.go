@@ -164,6 +164,21 @@ func (s *server) handleStorageSettings(w http.ResponseWriter, r *http.Request) {
 			clean = append(clean, l)
 		}
 
+		existingLocs := map[string]bool{}
+		for _, cur := range s.appDataLocations() {
+			existingLocs[filepath.Clean(cur)] = true
+		}
+		addsPath := false
+		for _, l := range clean {
+			if !existingLocs[l] {
+				addsPath = true
+				break
+			}
+		}
+		if (addsPath || req.CreateDataset) && !s.requireStepUp(w, r) {
+			return
+		}
+
 		createdDataset := ""
 		if req.CreateDataset && len(clean) > 0 {
 			if storageJailedFn() {

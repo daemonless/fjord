@@ -1,5 +1,6 @@
 <script lang="ts">
   import { setFor } from './folderMatch';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import { detectHostCapabilities } from './capabilities';
   import { insidePort, ownAddress } from './ownPort';
   import { directHostStore } from './appUrl';
@@ -1050,13 +1051,19 @@
     enablingRequire = req.id;
     requireError = '';
     try {
-      const res = await fetch('/api/setup/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: req.id, timezone: browserZone() }),
-      });
+      const res = await fetchWithStepUp(
+        '/api/setup/install',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: req.id, timezone: browserZone() }),
+        },
+        'Confirm your password to enable this host requirement.',
+      );
       if (!res.ok) {
-        throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+        const msg = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, msg)) return;
+        throw new Error(msg || `HTTP ${res.status}`);
       }
       const planRes = appId
         ? await fetch(`/api/apps/${encodeURIComponent(appId)}/plan?${planQueryParams()}`, { cache: 'no-store' })

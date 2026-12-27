@@ -387,22 +387,82 @@ func buildJailTemplateBody(opts jailTemplateOpts) string {
 }
 
 func cleanAllowFlags(allow []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, raw := range allow {
-		flag := strings.TrimSpace(raw)
-		if flag == "" {
-			continue
+	clean, err := engine.ValidateAllowFlags(allow)
+	if err != nil {
+		return nil
+	}
+	return clean
+}
+
+// ensureSafeJailMountTargets walks and creates each nullfs mount destination
+// strictly inside jailRoot using os.OpenRoot so a symlink planted by root
+// inside a persistent jail cannot redirect mount_nullfs onto the host.
+func ensureSafeJailMountTargets(jailRoot string, dsts []string) error {
+	if len(dsts) == 0 {
+		return nil
+	}
+	cleanRoot := filepath.Clean(strings.TrimSpace(jailRoot))
+	if cleanRoot == "" || cleanRoot == "/" {
+		return fmt.Errorf("%w: invalid jail root %q", engine.ErrInvalidInput, jailRoot)
+	}
+	root, err := os.OpenRoot(cleanRoot)
+	if err != nil {
+		return fmt.Errorf("open jail root %s: %w", cleanRoot, err)
+	}
+	defer root.Close()
+	for _, raw := range dsts {
+		dst := filepath.Clean(strings.TrimSpace(raw))
+		if !strings.HasPrefix(dst, "/") || dst == "/" {
+			return fmt.Errorf("%w: invalid mount destination %q", engine.ErrInvalidInput, raw)
 		}
-		if !strings.HasPrefix(flag, "allow.") {
-			flag = "allow." + flag
-		}
-		if !seen[flag] {
-			seen[flag] = true
-			out = append(out, flag)
+		rel := strings.TrimPrefix(dst, "/")
+		cur := ""
+		for _, seg := range strings.Split(rel, "/") {
+			if seg == "" || seg == "." {
+				continue
+			}
+			if seg == ".." {
+				return fmt.Errorf("%w: mount destination %q must not contain '..'", engine.ErrInvalidInput, raw)
+			}
+			if cur == "" {
+				cur = seg
+			} else {
+				cur = filepath.Join(cur, seg)
+			}
+			fi, lerr := root.Lstat(cur)
+			if os.IsNotExist(lerr) {
+				if merr := root.Mkdir(cur, 0o755); merr != nil {
+					return fmt.Errorf("create mount destination %s: %w", dst, merr)
+				}
+				continue
+			}
+			if lerr != nil {
+				return fmt.Errorf("%w: inspect mount destination %s: %v", engine.ErrInvalidInput, dst, lerr)
+			}
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("%w: mount destination %s traverses symlink /%s inside jail", engine.ErrInvalidInput, dst, cur)
+			}
+			if !fi.IsDir() {
+				return fmt.Errorf("%w: mount destination %s: /%s is not a directory", engine.ErrInvalidInput, dst, cur)
+			}
 		}
 	}
-	return out
+	return nil
+}
+
+func validateExistingJailFstabTargets(ctx context.Context, name, jailRoot string) error {
+	out, err := exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "list", "-HIpt", "type", "destination").Output()
+	if err != nil {
+		return nil
+	}
+	var dsts []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "nullfs" {
+			dsts = append(dsts, f[1])
+		}
+	}
+	return ensureSafeJailMountTargets(jailRoot, dsts)
 }
 
 // jailEpairMAC derives a stable FreeBSD locally-administered MAC (58:9c:fc:...)
@@ -917,14 +977,21 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		fstabArgs = append(fstabArgs, fmt.Sprintf("fstab=%s %s nullfs %s", src, dst, mode))
 	}
 
+	cleanAllow, aerr := engine.ValidateAllowFlags(spec.Allow)
+	if aerr != nil {
+		removeEpairDHCPHelper(spec.Name)
+		fmt.Fprintf(out, "[error] %v\n", aerr)
+		return aerr
+	}
+
 	args := []string{"quick", spec.Name, "start"}
-	needTemplate := isOCI || len(spec.Allow) > 0 || prestartHook != "" || poststartHook != ""
+	needTemplate := isOCI || len(cleanAllow) > 0 || prestartHook != "" || poststartHook != ""
 	if needTemplate {
 		tplPath, err := writeJailTemplate(jailTemplateOpts{
 			isOCI:      isOCI,
 			isLinux:    isLinux,
 			vnetBridge: linuxVnetBridge,
-			allow:      spec.Allow,
+			allow:      cleanAllow,
 			prestart:   prestartHook,
 			poststart:  poststartHook,
 		})
@@ -1219,6 +1286,14 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		}
 	}
 
+	dsts := make([]string, 0, len(vols))
+	for _, v := range vols {
+		dsts = append(dsts, v.dst)
+	}
+	if err := ensureSafeJailMountTargets(jailRoot, dsts); err != nil {
+		return err
+	}
+
 	// Remove all existing nullfs entries first so `fstab set` never appends duplicate NRO rows.
 	if fstabOut, lerr := exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "list", "-HIpt", "nro", "type").Output(); lerr == nil {
 		var nros []string
@@ -1472,6 +1547,9 @@ func (b *Backend) persistentStart(ctx context.Context, s *stack.Stack) io.ReadCl
 				}()
 				return pr
 			}
+			if verr := validateExistingJailFstabTargets(ctx, name, jailRoot); verr != nil {
+				return streamErrorLine(verr)
+			}
 		}
 	}
 	return streamAppJailCmd(ctx, "start", name)
@@ -1484,7 +1562,23 @@ func persistentStop(ctx context.Context, name string) io.ReadCloser {
 
 func persistentRestart(ctx context.Context, name string) io.ReadCloser {
 	engine.InvalidateJailStorage(name)
+	if pathOut, err := exec.CommandContext(ctx, "appjail", "jail", "get", "-I", "--", name, "path").Output(); err == nil {
+		if jailRoot := strings.TrimSpace(string(pathOut)); jailRoot != "" {
+			if verr := validateExistingJailFstabTargets(ctx, name, jailRoot); verr != nil {
+				return streamErrorLine(verr)
+			}
+		}
+	}
 	return streamAppJailCmd(ctx, "restart", name)
+}
+
+func streamErrorLine(err error) io.ReadCloser {
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		fmt.Fprintf(pw, "[error] %v\n", err)
+	}()
+	return pr
 }
 
 func persistentUpgrade(ctx context.Context, name string) io.ReadCloser {

@@ -134,3 +134,47 @@ func TestValidateJailMountsRejectsDuplicateDestinations(t *testing.T) {
 		t.Fatalf("duplicate cleaned dest: err = %v, want ErrInvalidInput", err)
 	}
 }
+
+func TestValidateJailMountSymlinkEscapesAndAllowFlags(t *testing.T) {
+	dir := t.TempDir()
+	forbid := filepath.Join(dir, "fjord")
+	if err := os.MkdirAll(forbid, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkToForbid := filepath.Join(dir, "link-fjord")
+	if err := os.Symlink(forbid, linkToForbid); err != nil {
+		t.Fatal(err)
+	}
+	linkToRoot := filepath.Join(dir, "link-root")
+	if err := os.Symlink("/", linkToRoot); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		linkToForbid + ":/mnt",
+		filepath.Join(linkToForbid, "sub") + ":/mnt",
+		linkToRoot + ":/mnt",
+	} {
+		if _, _, _, err := ValidateJailMount(bad, forbid); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ValidateJailMount(%q): err = %v, want ErrInvalidInput", bad, err)
+		}
+	}
+
+	got, err := ValidateAllowFlags([]string{"allow.mlock", "raw_sockets", "allow.mlock"})
+	if err != nil {
+		t.Fatalf("valid allow flags failed: %v", err)
+	}
+	if len(got) != 2 || got[0] != "allow.mlock" || got[1] != "allow.raw_sockets" {
+		t.Fatalf("ValidateAllowFlags = %v", got)
+	}
+	for _, bad := range []string{
+		"allow.mlock\nexec.prestart: \"id\"",
+		"allow.mlock=true",
+		"allow.mlock: true",
+		"allow.bad flag",
+		"allow.UPPER",
+	} {
+		if _, err := ValidateAllowFlags([]string{bad}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ValidateAllowFlags(%q): err = %v, want ErrInvalidInput", bad, err)
+		}
+	}
+}

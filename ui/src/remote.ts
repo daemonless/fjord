@@ -3,6 +3,8 @@
 // Shared by the folder-set editor (Settings, setup wizard), the install wizard
 // and the stack Resources tab so they can't drift apart.
 
+import { fetchWithStepUp, isStepUpCancelled, stepUpCancelledError } from './auth';
+
 export type RemoteKind = 'nfs' | 'smb';
 
 export type RemoteSpec = { kind: RemoteKind; server: string; path: string; user: string; password: string };
@@ -23,12 +25,22 @@ export async function buildRemoteRow(f: RemoteSpec): Promise<string> {
   if (f.kind === 'nfs') return `nfs://${server}/${path}`;
   const user = f.user.trim() || 'guest';
   if (f.password) {
-    const r = await fetch('/api/volumes/smb-credentials', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ server, user, password: f.password }),
-    });
-    if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+    const r = await fetchWithStepUp(
+      '/api/volumes/smb-credentials',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ server, user, password: f.password }),
+      },
+      'Confirm your password to store SMB credentials on this host.',
+    );
+    if (!r.ok) {
+      const msg = (await r.text()).trim();
+      if (isStepUpCancelled(r.status, msg)) {
+        throw stepUpCancelledError(msg);
+      }
+      throw new Error(msg || `HTTP ${r.status}`);
+    }
   }
   return `smb://${user}@${server}/${path}`;
 }

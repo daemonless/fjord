@@ -278,6 +278,9 @@ func (s *server) handleEngineInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.requireStepUp(w, r) {
+		return
+	}
 	if doctor.Mode() != "host" {
 		http.Error(w, "engines can only be installed when fjordd runs on the host", http.StatusConflict)
 		return

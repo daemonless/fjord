@@ -5,6 +5,7 @@
   import Spinner from './Spinner.svelte';
   import { toast } from './toast';
   import { browserZone } from './setupPlan';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import { browserOnHost, loadSnoozed, SNOOZE_KEY, SNOOZE_MS, visibleConditions, type Condition } from './conditions';
   import { cancelJob, dismissJob, jobPercent, jobStepLine, jobsStore, type BgJob } from './jobs';
   import { buildGlobalBannerQueue, isCleanDoneJob, pickActiveBanner, type QueueEntry } from './bannerQueue';
@@ -102,14 +103,31 @@
     fixing = { ...fixing, [c.id]: true };
     fixError = { ...fixError, [c.id]: '' };
     try {
-      const res = await fetch('/api/conditions/fix', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: c.id, timezone: browserZone() }),
-      });
+      const res = await fetchWithStepUp(
+        '/api/conditions/fix',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: c.id, timezone: browserZone() }),
+        },
+        'Confirm your password to apply this host fix.',
+      );
+      if (!res.ok) {
+        const raw = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, raw)) return;
+        let data: any = {};
+        try { data = JSON.parse(raw); } catch {}
+        if (data.output) fixOutput = { ...fixOutput, [c.id]: data.output };
+        const why = data.error || data.detail || raw || `HTTP ${res.status}`;
+        fixError = { ...fixError, [c.id]: why };
+        openSteps = { ...openSteps, [c.id]: true };
+        toast(`Could not fix: ${why}`, { kind: 'error' });
+        dispatch('changed');
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (data.output) fixOutput = { ...fixOutput, [c.id]: data.output };
-      if (res.ok && data.fixed) {
+      if (data.fixed) {
         toast(`Fixed: ${c.title}`, { kind: 'success' });
         dispatch('changed');
       } else {

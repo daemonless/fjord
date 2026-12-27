@@ -112,6 +112,9 @@ func (s *server) handleSMBCredentials(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.requireStepUp(w, r) {
+		return
+	}
 	var req struct {
 		Server   string `json:"server"`
 		User     string `json:"user"`

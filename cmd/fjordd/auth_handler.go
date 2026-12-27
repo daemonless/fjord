@@ -582,6 +582,9 @@ func (g *authGate) handleStepUp(w http.ResponseWriter, r *http.Request) {
 			writeAuthError(w, http.StatusBadRequest, "bad request: "+err.Error())
 			return
 		}
+		if g.stepUpEnabled() && !req.Enabled && !g.requireStepUp(w, r) {
+			return
+		}
 		if err := updateSettings(filepath.Dir(g.store.path), func(st *savedSettings) {
 			st.RequireStepUp = req.Enabled
 		}); err != nil {

@@ -453,7 +453,7 @@ func TestPlanAndAdoptExistingDataset(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 
-	fjordRoot := t.TempDir()
+	fjordRoot := tmp
 	if err := saveSettings(fjordRoot, savedSettings{AppData: []string{appsLoc}}); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +532,7 @@ func TestPlanMigrateRefusesSameLocationExistingUnmountedDataset(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 
-	fjordRoot := t.TempDir()
+	fjordRoot := tmp
 	if err := saveSettings(fjordRoot, savedSettings{AppData: []string{appsLoc}}); err != nil {
 		t.Fatal(err)
 	}
