@@ -916,7 +916,6 @@
   // The raw files sit under Compose (Director on AppJail), as pills; it
   // opens on the last one. Reset makejail when switching to a non-director stack.
   $: isFreeBSD = hostOS === 'freebsd';
-  $: jailNoun = isFreeBSD ? 'jail' : 'container';
   $: isPersistentJail = !!stack.state?.persistent_jail;
   $: inFiles = !isPersistentJail && ['compose', 'env', 'makejail'].includes(activeTab);
   let lastFile: typeof activeTab = 'compose';
@@ -1237,7 +1236,10 @@
         data-jail-shell-btn
         on:click={openJailShell}
         disabled={!jailShellUp}
-        title={jailShellUp ? `Open interactive shell in this ${jailNoun}` : `Start the ${jailNoun} to open a shell`}
+        aria-describedby={!jailShellUp ? 'jail-shell-why' : undefined}
+        title={jailShellUp
+          ? (isFreeBSD ? 'Open interactive shell in this jail' : 'Open interactive shell in this container')
+          : (isFreeBSD ? 'Start the jail to open a shell' : 'Start the container to open a shell')}
         class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-40 {drawerOpen && drawerTab === 'shell'
           ? 'bg-fjord-accent text-white hover:bg-fjord-accent-hover'
           : 'bg-fjord-accent/15 text-fjord-accent border border-fjord-accent/40 hover:bg-fjord-accent hover:text-white'}"
@@ -1273,7 +1275,9 @@
         <button
           on:click={() => (pendingAction = { kind: 'pkg-upgrade', stack: stack.name })}
           disabled={busyNow}
-          title={busyReason || `Upgrade packages in place inside this ${jailNoun} (never replaces /)`}
+          title={busyReason || (isFreeBSD
+            ? 'Upgrade packages in place inside this jail (never replaces /)'
+            : 'Upgrade packages in place inside this container (never replaces /)')}
           class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white transition-colors disabled:opacity-40"
           ><Icon name="update" size={14} /> Upgrade packages…</button
         >
@@ -1296,7 +1300,11 @@
     {/if}
     <!-- update-availability badge -->
     {#if isPersistentJail}
-      <!-- Persistent jails upgrade packages directly via Update above -->
+      {#if !jailShellUp}
+        <span id="jail-shell-why" class="text-xs text-fjord-fg-dim self-center">
+          {#if isFreeBSD}Start the jail to open a shell.{:else}Start the container to open a shell.{/if}
+        </span>
+      {/if}
     {:else if checkingUpdate}
       <span class="text-xs text-fjord-fg-dim self-center">Checking…</span>
     {:else if updateInfo?.state === 'upgrade'}
@@ -1448,7 +1456,13 @@
     >
       <span class="flex-1">
         {#if pendingAction.kind === 'delete'}
-          <b>Delete {label(stack)}?</b> Stops it and removes its {isPersistentJail ? jailNoun : 'containers'} and its settings in fjord.
+          {#if isPersistentJail && isFreeBSD}
+            <b>Delete {label(stack)}?</b> Stops it and removes this jail and its settings in fjord.
+          {:else if isPersistentJail}
+            <b>Delete {label(stack)}?</b> Stops it and removes this container and its settings in fjord.
+          {:else}
+            <b>Delete {label(stack)}?</b> Stops it and removes its containers and its settings in fjord.
+          {/if}
           {#if isPersistentJail}
             {@const rs = stack.services?.[0]?.rootStorage}
             <span class="block mt-1.5 text-xs text-fjord-danger"
@@ -1711,9 +1725,20 @@
             <div class="font-semibold text-fjord-fg">Unsaved changes.</div>
             <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
               {#if canStop}
-                Save, then apply your changes for the running {isPersistentJail ? jailNoun : 'services'} to use them.{#if podmanHasRootfsSnaps} Files inside <code class="font-mono">/</code> stay intact; recreating the container layer replaces earlier rootfs snapshots with a fresh restore point.{/if}
+                {#if isPersistentJail && isFreeBSD}
+                  Save, then apply your changes for the running jail to use them.
+                {:else if isPersistentJail}
+                  Save, then apply your changes for the running container to use them.
+                {:else}
+                  Save, then apply your changes for the running services to use them.
+                {/if}
+                {#if podmanHasRootfsSnaps} Files inside <code class="font-mono">/</code> stay intact; recreating the container layer replaces earlier rootfs snapshots with a fresh restore point.{/if}
+              {:else if isPersistentJail && isFreeBSD}
+                Save your changes so they take effect the next time this jail starts.
+              {:else if isPersistentJail}
+                Save your changes so they take effect the next time this container starts.
               {:else}
-                Save your changes so they take effect the next time this {isPersistentJail ? jailNoun : 'stack'} starts.
+                Save your changes so they take effect the next time this stack starts.
               {/if}
             </div>
           </svelte:fragment>
@@ -1749,8 +1774,10 @@
             {:else}
               <div class="font-semibold text-fjord-fg">Saved changes are not applied yet.</div>
               <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
-                {#if isPersistentJail}
-                  The running {jailNoun} still uses the old configuration. Apply the saved changes to update it.{#if podmanHasRootfsSnaps} Files inside <code class="font-mono">/</code> stay intact; recreating the container layer replaces earlier rootfs snapshots with a fresh restore point.{/if}
+                {#if isPersistentJail && isFreeBSD}
+                  The running jail still uses the old configuration. Apply the saved changes to update it.{#if podmanHasRootfsSnaps} Files inside <code class="font-mono">/</code> stay intact; recreating the container layer replaces earlier rootfs snapshots with a fresh restore point.{/if}
+                {:else if isPersistentJail}
+                  The running container still uses the old configuration. Apply the saved changes to update it.{#if podmanHasRootfsSnaps} Files inside <code class="font-mono">/</code> stay intact; recreating the container layer replaces earlier rootfs snapshots with a fresh restore point.{/if}
                 {:else}
                   The running services still use the old configuration. Apply the saved changes to recreate them.
                 {/if}

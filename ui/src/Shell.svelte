@@ -333,7 +333,7 @@
       if (destroyed || seq !== connectSeq) return;
       if (!confirmed) {
         state = 'closed';
-        term?.write('\r\n\x1b[90m[password confirmation cancelled - click Reconnect to try again]\x1b[0m\r\n');
+        term?.write('\r\n\x1b[90m[password confirmation canceled - click Reconnect to try again]\x1b[0m\r\n');
         return;
       }
     }
@@ -539,7 +539,7 @@
   <div class="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-fjord-border text-[11px] text-fjord-fg-dim">
     <span class="font-mono text-fjord-fg-muted truncate min-w-0 max-w-[30%]">{container}</span>
     {#if shells.length > 0}
-      <div class="flex items-center gap-1 ml-1 min-w-0">
+      <div class="flex flex-wrap items-center gap-1 ml-1 min-w-0">
         {#each shells as s (s.id)}
           {#if editingId === s.id}
             <input
@@ -625,7 +625,7 @@
         class="px-1.5 py-0.5 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-muted hover:text-fjord-fg font-mono transition-colors"
       >+</button>
     {/if}
-    <span class="flex-1"></span>
+    <div class="flex flex-wrap items-center gap-1.5 ml-auto min-w-0">
     {#if state === 'connected'}
       <span class="text-fjord-success">● connected</span>
       {#if currentId}
@@ -662,6 +662,7 @@
         class="ml-1 px-1.5 py-0.5 rounded bg-fjord-inset hover:bg-fjord-border text-fjord-fg-secondary hover:text-fjord-fg transition-colors"
       >Reconnect</button>
     {/if}
+    </div>
   </div>
   <!-- Padded around, not on, xterm's parent: fit counts that padding as room
        for rows and the bottom line was cut off. -->

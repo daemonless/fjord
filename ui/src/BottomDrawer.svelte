@@ -140,6 +140,7 @@
   let dragCleanup: (() => void) | null = null;
   function onHeaderPointerDown(e: PointerEvent) {
     if (e.button !== 0) return;
+    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 1024px)').matches) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, select, input, a, label')) return;
     const startX = e.clientX;
@@ -272,7 +273,7 @@
     }
     try {
       const scope = all ? '' : selected.map((c) => `&container=${encodeURIComponent(c)}`).join('');
-      const res = await fetch(`/api/stacks/${name}/logs?follow=1&tail=200${scope}`, { signal: ctrl.signal });
+      const res = await fetch(`/api/stacks/${encodeURIComponent(name)}/logs?follow=1&tail=200${scope}`, { signal: ctrl.signal });
       if (!res.ok) {
         containerLogs[name] += `[ERROR]: ${(await res.text()).trim() || `HTTP ${res.status}`}\n`;
         return;
@@ -330,6 +331,12 @@
     }
   }
 
+  function onHorizontalSashKeydown(e: KeyboardEvent) {
+    if (e.key === 'ArrowUp') setDrawer(drawerHeight + 16);
+    else if (e.key === 'ArrowDown') setDrawer(drawerHeight - 16);
+    else if (e.key === 'Enter') setDrawer(264);
+  }
+
   onMount(() => {
     if (open && tab === 'logs') streamLogs(stack.name);
   });
@@ -354,11 +361,7 @@
       class="group relative h-px shrink-0 my-2 bg-fjord-border cursor-row-resize focus:outline-none focus:bg-fjord-accent"
       use:resizer={{ axis: 'y', onMove: (d) => setDrawer(drawerHeight - d) }}
       on:dblclick={() => setDrawer(264)}
-      on:keydown={(e) => {
-        if (e.key === 'ArrowUp') setDrawer(drawerHeight + 16);
-        else if (e.key === 'ArrowDown') setDrawer(drawerHeight - 16);
-        else if (e.key === 'Enter') setDrawer(264);
-      }}
+      on:keydown={onHorizontalSashKeydown}
       title="Drag to resize · double-click to reset"
     >
       <div class="absolute inset-x-0 -top-1.5 -bottom-1.5 group-hover:bg-fjord-accent/60 transition-colors"></div>
@@ -376,6 +379,7 @@
       class="lg:hidden group relative h-px shrink-0 my-2 bg-fjord-border cursor-row-resize focus:outline-none focus:bg-fjord-accent"
       use:resizer={{ axis: 'y', onMove: (d) => setDrawer(drawerHeight - d) }}
       on:dblclick={() => setDrawer(264)}
+      on:keydown={onHorizontalSashKeydown}
       title="Drag to resize · double-click to reset"
     >
       <div class="absolute inset-x-0 -top-1.5 -bottom-1.5 group-hover:bg-fjord-accent/60 transition-colors"></div>

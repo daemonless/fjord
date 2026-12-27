@@ -48,8 +48,16 @@ export function filterOsIcons(query: string): OsIconItem[] {
   );
 }
 
+const LIGHT_OS_PLATE = '#f4f4f6';
+const DARK_OS_PLATE = '#28282c';
+
+export function osIconPlate(item: OsIconItem): string {
+  return item.id === 'linux' ? DARK_OS_PLATE : LIGHT_OS_PLATE;
+}
+
 export function buildOsIconSvg(item: OsIconItem): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="64" height="64"><path fill="${item.color}" d="${DISTRO_PATHS[item.id]}"/></svg>`;
+  const plate = osIconPlate(item);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="64" height="64"><rect width="28" height="28" rx="6" fill="${plate}"/><g transform="translate(2 2)"><path fill="${item.color}" d="${DISTRO_PATHS[item.id]}"/></g></svg>`;
 }
 
 export function svgToBase64(svg: string): string {

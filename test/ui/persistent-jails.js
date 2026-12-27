@@ -157,9 +157,26 @@ const STACK = 't-pjail';
     await page.locator('[data-rename-shell]').click();
     await page.locator('[data-shell-name-input]').fill('dev');
     await page.locator('[data-shell-name-input]').press('Enter');
-    await sleep(300);
+    // Verify the rename actually persisted on fjordd, not only in optimistic DOM.
+    let serverShellName = '';
+    for (let i = 0; i < 20; i++) {
+      const sr = await page.request.get(`${BASE}/api/stacks/${STACK}/shells`);
+      if (sr.ok()) {
+        const sj = await sr.json();
+        const hit = (sj.shells || []).find((s) => s.num === 1);
+        if (hit?.name === 'dev') {
+          serverShellName = hit.name;
+          break;
+        }
+      }
+      await sleep(250);
+    }
     const renamedShellLabel = (await page.locator('[data-shell-tab="1"]').innerText()).trim();
-    note('shell-rename', defaultShellLabel === '1' && renamedShellLabel === 'dev', `default="${defaultShellLabel}" renamed="${renamedShellLabel}"`);
+    note(
+      'shell-rename',
+      defaultShellLabel === '1' && renamedShellLabel === 'dev' && serverShellName === 'dev',
+      `default="${defaultShellLabel}" renamed="${renamedShellLabel}" server="${serverShellName}"`,
+    );
 
     await page.locator('[data-tab="daemons"]').click();
     await sleep(800);

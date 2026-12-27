@@ -178,3 +178,44 @@ func TestValidateJailMountSymlinkEscapesAndAllowFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestBestErrorLine(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "prefers error over warnings",
+			in:   "time=... level=warning msg=\"using vfs\"\nError: permission denied\ntrailing info\n",
+			want: "Error: permission denied",
+		},
+		{
+			name: "prefers logrus level=fatal",
+			in:   "level=info msg=starting\nlevel=fatal msg=boom\n",
+			want: "level=fatal msg=boom",
+		},
+		{
+			name: "skips warning when non-log line exists",
+			in:   "level=warning msg=noisy\nactual failure line\nlevel=debug msg=trace\n",
+			want: "actual failure line",
+		},
+		{
+			name: "falls back to first warning when only warnings",
+			in:   "\nlevel=warning msg=only-warning\nlevel=info msg=second\n",
+			want: "level=warning msg=only-warning",
+		},
+		{
+			name: "empty input",
+			in:   "   \n\t\n",
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := BestErrorLine(tc.in); got != tc.want {
+				t.Fatalf("BestErrorLine() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

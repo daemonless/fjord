@@ -17,7 +17,7 @@ describe('serviceLinks', () => {
       { name: 'photocraft', address: '192.168.4.106' },
       { name: 'vectorcraft', address: '192.168.4.136' },
     ];
-    expect(serviceLinks(compose, {}, svcs, 'netlab')).toEqual([
+    expect(serviceLinks(compose, {}, svcs, 'testhost')).toEqual([
       { service: 'photocraft', url: 'http://192.168.4.106:80' },
       { service: 'vectorcraft', url: 'http://192.168.4.136:80' },
     ]);
@@ -37,15 +37,15 @@ describe('serviceLinks', () => {
   db:
     image: postgres
 `;
-    expect(serviceLinks(compose, { WEB_PORT: '3460' }, [], 'netlab')).toEqual([
-      { service: 'web', url: 'http://netlab:3460' },
-      { service: 'admin', url: 'http://netlab:9000' },
+    expect(serviceLinks(compose, { WEB_PORT: '3460' }, [], 'testhost')).toEqual([
+      { service: 'web', url: 'http://testhost:3460' },
+      { service: 'admin', url: 'http://testhost:9000' },
     ]);
   });
 
   it('gives no link to a service on its own address that has none yet', () => {
     const compose = 'services:\n  app:\n    x-fjord-published:\n      - "80:80"\n';
-    expect(serviceLinks(compose, {}, [{ name: 'app' }], 'netlab')).toEqual([]);
+    expect(serviceLinks(compose, {}, [{ name: 'app' }], 'testhost')).toEqual([]);
     expect(serviceLinks('not: [yaml', {}, [], 'h')).toEqual([]);
   });
 });

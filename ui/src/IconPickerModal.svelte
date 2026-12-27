@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, createEventDispatcher } from 'svelte';
+  import { onDestroy, onMount, createEventDispatcher } from 'svelte';
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import { DISTRO_PATHS } from './distroPaths';
@@ -42,8 +42,12 @@
   let brokenCatalogThumbs: Record<string, boolean> = {};
   let brokenThumbs: Record<string, boolean> = {};
   let fileInput: HTMLInputElement | null = null;
+  let prevFocus: HTMLElement | null = null;
 
   onMount(async () => {
+    if (typeof document !== 'undefined') {
+      prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     await loadAppIcons();
     try {
       const r = await fetch('/api/dashboard-icons');
@@ -54,6 +58,10 @@
     } finally {
       loadingDashboard = false;
     }
+  });
+
+  onDestroy(() => {
+    if (prevFocus?.isConnected) prevFocus.focus();
   });
 
   $: filteredCatalog = filterCatalogIcons($catalogIconItems, query, catalogAppId, 24, catalogOrigin);
@@ -188,12 +196,12 @@
   on:click|self={() => !saving && dispatch('close')}
   role="dialog"
   aria-modal="true"
-  aria-label="Choose icon for {stackDisplayName}"
+  aria-labelledby="icon-picker-title"
   tabindex="-1"
 >
   <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-2xl p-6 flex flex-col max-h-[85vh]">
     <div class="flex items-center justify-between gap-3 mb-4 shrink-0">
-      <h3 class="text-lg font-bold text-fjord-fg truncate">Choose icon for {stackDisplayName}</h3>
+      <h3 id="icon-picker-title" class="text-lg font-bold text-fjord-fg truncate">Choose icon for {stackDisplayName}</h3>
       <button
         type="button"
         on:click={() => !saving && dispatch('close')}

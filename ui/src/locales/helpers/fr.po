@@ -367,10 +367,12 @@ msgstr "Choisissez parmi {0}"
 msgid "Enter a positive whole number and unit (e.g. 50g or 512m)"
 msgstr "Entrez un nombre entier positif et une unité (ex. 50g ou 512m)"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Update failed"
 msgstr "Échec de la mise à jour"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Start failed"
 msgstr "Échec du démarrage"
@@ -379,14 +381,17 @@ msgstr "Échec du démarrage"
 msgid "Start on boot failed"
 msgstr "Échec du démarrage avec l'hôte"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Install failed"
 msgstr "Échec de l'installation"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Stop failed"
 msgstr "Échec de l'arrêt"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Restart failed"
 msgstr "Échec du redémarrage"
@@ -411,3 +416,174 @@ msgstr "Il faut un nom de domaine, pas une adresse"
 #: src/publicUrl.ts
 msgid "Needs a full domain name, like {0}.example.com"
 msgstr "Il faut un nom de domaine complet, comme {0}.example.com"
+
+#: src/adopt.ts
+msgid "Confirm your password to adopt this container with host-level access."
+msgstr "Confirmez votre mot de passe pour adopter ce conteneur avec un accès au niveau de l'hôte."
+
+#. 0: what
+#: src/autoupdate.ts
+msgid "Updated{0}"
+msgstr "Mis à jour{0}"
+
+#. 0: what; 1: reason
+#: src/autoupdate.ts
+msgid "Update failed{0} and was rolled back: {1}"
+msgstr "Échec de la mise à jour{0}, restauré : {1}"
+
+#. 0: what
+#: src/autoupdate.ts
+msgid "Update failed{0} and was rolled back"
+msgstr "Échec de la mise à jour{0}, restauré"
+
+#. 0: what; 1: reason
+#: src/autoupdate.ts
+msgid "Update failed{0}: {1}"
+msgstr "Échec de la mise à jour{0} : {1}"
+
+#. 0: what
+#: src/autoupdate.ts
+msgid "Update failed{0}"
+msgstr "Échec de la mise à jour{0}"
+
+#. 0: reason
+#: src/autoupdate.ts
+msgid "Waiting: {0}"
+msgstr "En attente : {0}"
+
+#: src/autoupdate.ts
+msgid "Waiting"
+msgstr "En attente"
+
+#. 0: reason
+#: src/autoupdate.ts
+msgid "Skipped: {0}"
+msgstr "Ignoré : {0}"
+
+#: src/autoupdate.ts
+msgid "Skipped"
+msgstr "Ignoré"
+
+#: src/history.ts
+msgid "Installed"
+msgstr "Installé"
+
+#: src/history.ts
+msgid "Adopted"
+msgstr "Adopté"
+
+#: src/history.ts
+msgid "Started"
+msgstr "Démarré"
+
+#: src/history.ts
+msgid "Stopped"
+msgstr "Arrêté"
+
+#: src/history.ts
+msgid "Restarted"
+msgstr "Redémarré"
+
+#: src/history.ts
+msgid "Applied changes"
+msgstr "Modifications appliquées"
+
+#: src/history.ts
+msgid "Updated"
+msgstr "Mis à jour"
+
+#: src/history.ts
+msgid "Rolled back"
+msgstr "Restauré"
+
+#: src/history.ts
+msgid "Saved restore point"
+msgstr "Point de restauration enregistré"
+
+#: src/history.ts
+msgid "Deleted"
+msgstr "Supprimé"
+
+#: src/history.ts
+msgid "Opened shell"
+msgstr "Shell ouvert"
+
+#: src/history.ts
+msgid "Enabled host GPU"
+msgstr "GPU de l'hôte activé"
+
+#: src/history.ts
+msgid "Disabled host GPU"
+msgstr "GPU de l'hôte désactivé"
+
+#: src/history.ts
+msgid "Adopt failed"
+msgstr "Échec de l'adoption"
+
+#: src/history.ts
+msgid "Applying changes failed"
+msgstr "Échec de l'application des modifications"
+
+#: src/history.ts
+msgid "Roll back failed"
+msgstr "Échec de la restauration"
+
+#: src/history.ts
+msgid "Saving restore point failed"
+msgstr "Échec de l'enregistrement du point de restauration"
+
+#: src/history.ts
+msgid "Delete failed"
+msgstr "Échec de la suppression"
+
+#: src/history.ts
+msgid "Shell failed"
+msgstr "Échec du shell"
+
+#: src/history.ts
+msgid "Enabling host GPU failed"
+msgstr "Échec de l'activation du GPU de l'hôte"
+
+#: src/history.ts
+msgid "Disabling host GPU failed"
+msgstr "Échec de la désactivation du GPU de l'hôte"
+
+#. 0: what
+#: src/history.ts
+msgid "{0} from the command line"
+msgstr "{0} depuis la ligne de commande"
+
+#. 0: what
+#: src/history.ts
+msgid "{0} when the host started"
+msgstr "{0} au démarrage de l'hôte"
+
+#. 0: what
+#: src/history.ts
+msgid "{0} by health recovery"
+msgstr "{0} par la récupération automatique"
+
+#. 0: what
+#: src/history.ts
+msgid "{0} automatically"
+msgstr "{0} automatiquement"
+
+#: src/panelDock.ts
+msgid "Dock Left"
+msgstr "Ancrer à gauche"
+
+#: src/panelDock.ts
+msgid "Dock Right"
+msgstr "Ancrer à droite"
+
+#: src/panelDock.ts
+msgid "Full Pane"
+msgstr "Plein écran"
+
+#: src/panelDock.ts
+msgid "Dock Bottom"
+msgstr "Ancrer en bas"
+
+#: src/setupPlan.ts
+msgid "Confirm your password to run this host setup step."
+msgstr "Confirmez votre mot de passe pour exécuter cette étape de configuration de l'hôte."

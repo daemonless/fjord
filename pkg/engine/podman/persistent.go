@@ -1133,8 +1133,6 @@ func persistentPodmanUpgrade(ctx context.Context, name string) io.ReadCloser {
 	return pr
 }
 
-const jailStorageSizeBudget = 300 * time.Millisecond
-
 type podmanGraphDriver struct {
 	Name string            `json:"Name"`
 	Data map[string]string `json:"Data"`
@@ -1167,7 +1165,7 @@ func populateVFSStorage(graphRoot, name, ctrID string, st *engine.JailStorage) {
 		return
 	}
 	st.Path = dir
-	n, more := engine.BoundedDirSize(dir, jailStorageSizeBudget, "")
+	n, more := engine.BoundedDirSize(dir, engine.JailStorageSizeBudget, "")
 	st.WritableBytes = n
 	st.WritableMore = more
 	st.TotalBytes = n
@@ -1318,9 +1316,7 @@ func (b *Backend) inspectGraphDriver(ctx context.Context, name string) (podmanGr
 	return arr[0].GraphDriver, strings.TrimSpace(arr[0].ID), nil
 }
 
-type zfsUsageFn func(ctx context.Context, target string) (dataset string, used int64, refer int64, mountpoint string, ok bool)
-
-func resolvePodmanGraphStorage(ctx context.Context, gd podmanGraphDriver, zfsFn zfsUsageFn) *engine.JailStorage {
+func resolvePodmanGraphStorage(ctx context.Context, gd podmanGraphDriver, zfsFn engine.ZFSUsageFunc) *engine.JailStorage {
 	driver := strings.ToLower(strings.TrimSpace(gd.Name))
 	if driver == "" && len(gd.Data) == 0 {
 		return nil
@@ -1350,7 +1346,7 @@ func resolvePodmanGraphStorage(ctx context.Context, gd podmanGraphDriver, zfsFn 
 		return &engine.JailStorage{Driver: "zfs", Path: mp, Dataset: ds}
 	case "overlay", "overlay2":
 		upper := strings.TrimSpace(gd.Data["UpperDir"])
-		n, more := engine.BoundedDirSize(upper, jailStorageSizeBudget, "")
+		n, more := engine.BoundedDirSize(upper, engine.JailStorageSizeBudget, "")
 		return &engine.JailStorage{
 			Driver:        driver,
 			Path:          upper,
@@ -1365,7 +1361,7 @@ func resolvePodmanGraphStorage(ctx context.Context, gd podmanGraphDriver, zfsFn 
 				break
 			}
 		}
-		n, more := engine.BoundedDirSize(dir, jailStorageSizeBudget, "")
+		n, more := engine.BoundedDirSize(dir, engine.JailStorageSizeBudget, "")
 		st := &engine.JailStorage{
 			Driver:        driver,
 			Path:          dir,

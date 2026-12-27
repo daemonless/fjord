@@ -15,7 +15,6 @@
   export let hostOS = '';
 
   $: isFreeBSD = hostOS === 'freebsd';
-  $: noun = isFreeBSD ? 'jail' : 'container';
 
   const dispatch = createEventDispatcher<{ changed: void }>();
   let saving = false;
@@ -54,7 +53,11 @@
   <p class="text-xs text-fjord-fg-dim max-w-prose">
     {#if persistentJail}
       {#if on}
-        Between {start} and {end}, fjord saves a ZFS restore point (when enabled) and upgrades installed packages in place while running. The base image was unpacked once at creation and is never pulled again: this {noun} is yours.
+        {#if isFreeBSD}
+          Between {start} and {end}, fjord saves a ZFS restore point (when enabled) and upgrades installed packages in place while running. The base image was unpacked once at creation and is never pulled again: this jail is yours.
+        {:else}
+          Between {start} and {end}, fjord saves a ZFS restore point (when enabled) and upgrades installed packages in place while running. The base image was unpacked once at creation and is never pulled again: this container is yours.
+        {/if}
       {:else}
         The base image was unpacked once at creation and is yours from then on (fjord never pulls a new base image over it). Turning this on upgrades installed packages in place between {start} and {end} while running.
       {/if}

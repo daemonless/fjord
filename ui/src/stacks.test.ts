@@ -15,6 +15,7 @@ import {
   listSnapshot,
   mergeServiceRuntime,
   mergeStackList,
+  mergeStackRefresh,
   newStackDraft,
   orderStacks,
   primaryContainer,
@@ -242,6 +243,49 @@ describe('stacks helpers', () => {
       driver: 'zfs',
       writableBytes: 4096,
     });
+  });
+
+  it('preserves staged mount edits in selectedStack.services when preserveServices is true', () => {
+    const stagedServices = [
+      { name: 'app', volumes: [{ source: '/mnt/movies', dest: '/movies', kind: 'bind' }] },
+    ];
+    const open = makeStack('radarr', {
+      compose: 'edited-compose',
+      services: stagedServices,
+    });
+    const fresh = makeStack('radarr', {
+      compose: '',
+      status: { state: 'running', containers: [] },
+      services: [{ name: 'app', volumes: [] }],
+      gpu: { mode: 'optional', available: true, hardware: true, enabled: true },
+      restart: {
+        policy: 'always',
+        services: { app: 'always' },
+        policies: ['unless-stopped', 'always', 'on-failure', 'no'],
+        onExit: true,
+        default: false,
+      },
+      recovery: { action: 'restart', maxTries: 3, cooldown: 60 },
+      linuxCompat: true,
+    });
+
+    const listMerged = mergeStackList(open, [fresh], true);
+    expect(listMerged.selectedStack?.services).toBe(stagedServices);
+    expect(listMerged.selectedStack?.status?.state).toBe('running');
+
+    const dirtyRefresh = mergeStackRefresh(open, fresh, true);
+    expect(dirtyRefresh.services).toBe(stagedServices);
+    expect(dirtyRefresh.gpu?.enabled).toBe(true);
+    expect(dirtyRefresh.restart?.policy).toBe('always');
+    expect(dirtyRefresh.recovery?.action).toBe('restart');
+    expect(dirtyRefresh.linuxCompat).toBe(true);
+
+    const cleanRefresh = mergeStackRefresh(open, fresh, false);
+    expect(cleanRefresh.services).toEqual([{ name: 'app', volumes: [] }]);
+    expect(cleanRefresh.gpu?.enabled).toBe(true);
+    expect(cleanRefresh.restart?.policy).toBe('always');
+    expect(cleanRefresh.recovery?.action).toBe('restart');
+    expect(cleanRefresh.linuxCompat).toBe(true);
   });
 
   it('preserves rootStorage, live DHCP IPs, and container state across compose mount edits', () => {

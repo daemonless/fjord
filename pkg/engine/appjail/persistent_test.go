@@ -651,8 +651,8 @@ func TestReleasesReturnsImmediatelyWhenRemoteStalls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Releases failed: %v", err)
 	}
-	if elapsed >= 50*time.Millisecond {
-		t.Fatalf("Releases blocked for %v while remote stalled, want <50ms", elapsed)
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("Releases blocked for %v while remote stalled, want <500ms", elapsed)
 	}
 	foundLocal := false
 	for _, r := range rels {

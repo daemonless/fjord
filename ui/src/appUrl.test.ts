@@ -16,7 +16,7 @@ describe('appUrl', () => {
     expect(url).toBe('http://192.168.4.106:8000');
   });
 
-  // syncthing on netlab, mid-update: on lan-dhcp and the bridge, the lease not
+  // syncthing mid-update: on lan-dhcp and the bridge, the lease not
   // back yet, podman reporting its 10.89 bridge address first. Open went to
   // http://10.89.1.6:8384. No link beats a wrong one.
   it('never links to the engine\'s own pick for a stack on a LAN', () => {
@@ -36,9 +36,9 @@ describe('appUrl', () => {
   });
 
   it('uses the host port when the link goes to the host', () => {
-    vi.stubGlobal('location', { hostname: 'netlab' });
+    vi.stubGlobal('location', { hostname: 'testhost' });
     const compose = 'services:\n  web:\n    ports:\n      - "8001:8000"\n';
-    expect(appUrl({ compose, status: { containers: [{ ports: [] }] } })).toBe('http://netlab:8001');
+    expect(appUrl({ compose, status: { containers: [{ ports: [] }] } })).toBe('http://testhost:8001');
     vi.unstubAllGlobals();
   });
 
@@ -51,8 +51,8 @@ describe('appUrl', () => {
 
   it('still links a catalog app that has one', () => {
     const compose = 'services:\n  tautulli:\n    ports:\n      - "8181:8181"\n\nx-fjord:\n  web_port: "8181"\n';
-    vi.stubGlobal('location', { hostname: 'netlab' });
-    expect(appUrl({ compose, state: { origin: { type: 'catalog' } } })).toBe('http://netlab:8181');
+    vi.stubGlobal('location', { hostname: 'testhost' });
+    expect(appUrl({ compose, state: { origin: { type: 'catalog' } } })).toBe('http://testhost:8181');
     vi.unstubAllGlobals();
   });
 
@@ -81,15 +81,15 @@ describe('appUrl web_port hint', () => {
     ).toBe('http://192.168.4.235:8181');
   });
   it('keeps the host port when the link goes to the host', () => {
-    vi.stubGlobal('location', { hostname: 'netlab' });
+    vi.stubGlobal('location', { hostname: 'testhost' });
     const onHost = compose.replace('x-fjord-published', 'ports');
-    expect(appUrl({ compose: onHost, env: 'WEB_PORT=9000\n', state: { origin: { type: 'catalog' } } })).toBe('http://netlab:9000');
+    expect(appUrl({ compose: onHost, env: 'WEB_PORT=9000\n', state: { origin: { type: 'catalog' } } })).toBe('http://testhost:9000');
     vi.unstubAllGlobals();
   });
   it('uses the container port on host networking, where the mapping is parked', () => {
-    vi.stubGlobal('location', { hostname: 'netlab' });
+    vi.stubGlobal('location', { hostname: 'testhost' });
     const parked = 'services:\n  app:\n    x-fjord-published:\n      - "${WEB_PORT}:3000"\n    network_mode: host\n\nx-fjord:\n  web_port: "${WEB_PORT}"\n';
-    expect(appUrl({ compose: parked, env: 'WEB_PORT=3131\n', state: { origin: { type: 'catalog' } } })).toBe('http://netlab:3000');
+    expect(appUrl({ compose: parked, env: 'WEB_PORT=3131\n', state: { origin: { type: 'catalog' } } })).toBe('http://testhost:3000');
     vi.unstubAllGlobals();
   });
   it('keeps a host-network hint that maps nothing', () => {

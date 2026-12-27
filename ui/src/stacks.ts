@@ -443,18 +443,21 @@ export function mergeServiceRuntime(prev?: any[], next?: any[]): any[] | undefin
 }
 
 // Refresh live status/state only -- never overwrite the editor's
-// compose/env with the list's empty values. services goes with them:
-// it is what each service is running right now, not something the
-// editor holds an unsaved version of.
+// compose/env with the list's empty values. When the editor has unsaved
+// changes (preserveServices), also keep staged mount/service edits intact.
 export function mergeStackList(
   selectedStack: Stack | null,
   freshStacks: Stack[],
+  preserveServices = false,
 ): { stacks: Stack[]; selectedStack: Stack | null } {
   if (!selectedStack) return { stacks: freshStacks, selectedStack: null };
   const found = freshStacks.find((s) => s.name === selectedStack.name);
   if (!found) return { stacks: freshStacks, selectedStack };
-  let mergedServices = found.services ?? selectedStack.services;
-  if (Array.isArray(found.services) && Array.isArray(selectedStack.services)) {
+  let mergedServices =
+    preserveServices && Array.isArray(selectedStack.services)
+      ? selectedStack.services
+      : (found.services ?? selectedStack.services);
+  if (!preserveServices && Array.isArray(found.services) && Array.isArray(selectedStack.services)) {
     const prevStorage = new Map<string, any>();
     for (const prev of selectedStack.services) {
       if (prev?.name && prev.rootStorage) prevStorage.set(prev.name, prev.rootStorage);
@@ -478,6 +481,30 @@ export function mergeStackList(
       state: found.state,
       services: mergedServices,
     },
+  };
+}
+
+// Apply a single-stack refresh (/api/stacks/<name>) to the open stack without
+// losing unsaved mount edits while isDirty, while keeping gpu/restart/recovery/
+// linuxCompat in sync after saves and actions.
+export function mergeStackRefresh(
+  selectedStack: Stack,
+  fresh: Stack,
+  preserveServices = false,
+): Stack {
+  if (fresh.busy) {
+    return { ...selectedStack, state: fresh.state };
+  }
+  return {
+    ...selectedStack,
+    state: fresh.state,
+    status: fresh.status,
+    linkHost: fresh.linkHost,
+    services: preserveServices && Array.isArray(selectedStack.services) ? selectedStack.services : fresh.services,
+    gpu: fresh.gpu,
+    restart: fresh.restart,
+    recovery: fresh.recovery,
+    linuxCompat: fresh.linuxCompat,
   };
 }
 

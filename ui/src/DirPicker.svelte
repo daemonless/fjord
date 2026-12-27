@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import { toast } from './toast';
@@ -69,7 +69,25 @@
     }
   }
 
-  onMount(() => load(start));
+  let prevFocus: HTMLElement | null = null;
+
+  function onKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || creating) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dispatch('close');
+  }
+
+  onMount(() => {
+    if (typeof document !== 'undefined') {
+      prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    load(start);
+  });
+
+  onDestroy(() => {
+    if (prevFocus?.isConnected) prevFocus.focus();
+  });
 
   async function createDir(name: string): Promise<string | null> {
     creating = true;
@@ -132,18 +150,20 @@
   }
 </script>
 
+<svelte:window on:keydown={onKeydown} />
+
 <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
 <div
   class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-[60] p-4"
-  on:click|self={() => dispatch('close')}
+  on:click|self={() => !creating && dispatch('close')}
   role="dialog"
   aria-modal="true"
-  aria-label="Choose a directory"
+  aria-labelledby="dir-picker-title"
   tabindex="-1"
 >
   <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-lg flex flex-col" style="max-height: 80vh">
     <div class="p-4 border-b border-fjord-border space-y-1">
-      <h3 class="text-base font-bold text-fjord-fg">Choose a directory</h3>
+      <h3 id="dir-picker-title" class="text-base font-bold text-fjord-fg">Choose a directory</h3>
       <div class="flex items-center gap-1 flex-wrap text-xs font-mono text-fjord-fg-muted">
         {#each breadcrumbs as b, i (b.target)}
           {#if i > 0}<span class="text-fjord-fg-faint">/</span>{/if}

@@ -348,11 +348,6 @@
   let showPassing = false;
   // The passing check whose explanation is open; one at a time.
   let openWhy = '';
-
-  function copyFix(fix: string) {
-    navigator.clipboard.writeText(fix);
-    toast('Command copied', { kind: 'success' });
-  }
 </script>
 
 <div class="flex flex-col h-full">

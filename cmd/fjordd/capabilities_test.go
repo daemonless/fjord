@@ -3,7 +3,10 @@ package main
 import (
 	"os"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/daemonless/fjord/pkg/manifest"
 )
 
 func mkdirAllForTest(paths ...string) error {
@@ -509,5 +512,270 @@ services:
 	imgSwap := elevatedSpec{Compose: "services:\n  a:\n    image: evil/shell:latest\n    privileged: true\n  b:\n    image: alpine\n"}
 	if added := newElevatedCapabilities(onePriv, imgSwap, cfg); len(added) == 0 {
 		t.Fatal("changing image on privileged service should require step-up")
+	}
+}
+
+func TestCapabilitiesParityCLIAndServer(t *testing.T) {
+	cfg := elevatedConfig{AppDataLocations: []string{"/srv/fjord/apps"}}
+
+	cases := []struct {
+		name          string
+		compose       string
+		director      string
+		makejail      string
+		env           map[string]string
+		vars          []manifest.Var
+		wantServerTok string
+		wantCLISubstr string
+		wantBothEmpty bool
+		wantCLIEmpty  bool
+	}{
+		{
+			name: "safe managed stack",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    volumes:
+      - /srv/fjord/apps/demo/config:/config
+      - /etc/localtime:/etc/localtime:ro
+      - cache:/cache
+volumes:
+  cache:
+`,
+			wantBothEmpty: true,
+		},
+		{
+			name: "privileged via YAML merge key and env var",
+			compose: `
+x-base: &base
+  privileged: ${PRIV}
+services:
+  app:
+    <<: *base
+    image: alpine:latest
+`,
+			env:           map[string]string{"PRIV": "yes"},
+			vars:          []manifest.Var{{Name: "PRIV", Default: "yes"}},
+			wantServerTok: "privileged",
+			wantCLISubstr: "privileged: true",
+		},
+		{
+			name: "cap_add and network_mode host",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+`,
+			wantServerTok: "cap_add:NET_ADMIN",
+			wantCLISubstr: "cap_add (NET_ADMIN)",
+		},
+		{
+			name: "network_mode host parity",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    network_mode: host
+`,
+			wantServerTok: "network_mode:host",
+			wantCLISubstr: "network_mode: host",
+		},
+		{
+			name: "devices long mapping syntax",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    devices:
+      - source: /dev/fuse
+        target: /dev/fuse
+`,
+			wantServerTok: "device:/dev/fuse",
+			wantCLISubstr: "devices (/dev/fuse)",
+		},
+		{
+			name: "security_opt unconfined",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    security_opt:
+      - seccomp:unconfined
+`,
+			wantServerTok: "security_opt:seccomp=unconfined",
+			wantCLISubstr: "security_opt (seccomp=unconfined)",
+		},
+		{
+			name: "FreeBSD jail annotations with vnet inherit and raw_sockets",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    annotations:
+      - org.freebsd.jail.allow.raw_sockets=true
+      - org.freebsd.jail.vnet=inherit
+`,
+			wantServerTok: "jail_option:allow.raw_sockets",
+			wantCLISubstr: "annotations (org.freebsd.jail.allow.raw_sockets)",
+		},
+		{
+			name: "allow.mlock enforced on server and exempt in CLI preview",
+			compose: `
+services:
+  radarr:
+    image: ghcr.io/daemonless/radarr:latest
+    annotations:
+      org.freebsd.jail.allow.mlock: "true"
+`,
+			wantServerTok: "jail_option:allow.mlock",
+			wantCLIEmpty:  true,
+		},
+		{
+			name: "env_file outside stack",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    env_file:
+      - ../other-stack/.env
+`,
+			wantServerTok: "bind:../other-stack/.env",
+			wantCLISubstr: "bind mount ../other-stack/.env",
+		},
+		{
+			name: "build context and secrets/configs host files",
+			compose: `
+services:
+  app:
+    build:
+      context: /root
+secrets:
+  auth:
+    file: /var/db/fjord/fjord-auth.json
+configs:
+  cfg:
+    file: /etc/hosts
+`,
+			wantServerTok: "bind:/var/db/fjord/fjord-auth.json",
+			wantCLISubstr: "bind mount /var/db/fjord/fjord-auth.json",
+		},
+		{
+			name: "6-hop env chain host bind mount",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    volumes:
+      - ${V6}:/host-etc
+`,
+			env: map[string]string{
+				"V1": "/etc",
+				"V2": "${V1}",
+				"V3": "${V2}",
+				"V4": "${V3}",
+				"V5": "${V4}",
+				"V6": "${V5}",
+			},
+			vars: []manifest.Var{
+				{Name: "V1", Default: "/etc"},
+				{Name: "V2", Default: "${V1}"},
+				{Name: "V3", Default: "${V2}"},
+				{Name: "V4", Default: "${V3}"},
+				{Name: "V5", Default: "${V4}"},
+				{Name: "V6", Default: "${V5}"},
+			},
+			wantServerTok: "bind:/etc",
+			wantCLISubstr: "bind mount /etc",
+		},
+		{
+			name: "top-level volume rbind driver_opts",
+			compose: `
+services:
+  app:
+    image: alpine:latest
+    volumes:
+      - rb:/rb
+volumes:
+  rb:
+    driver: local
+    driver_opts:
+      type: local
+      o: ro,rbind
+      device: /etc
+`,
+			wantServerTok: "bind:/etc",
+			wantCLISubstr: "bind mount /etc",
+		},
+		{
+			name: "AppJail director device/fstab and Makejail CMD/COPY",
+			director: `
+services:
+  app:
+    options:
+      - device: 'path * unhide'
+      - fstab: '/etc /mnt nullfs rw'
+`,
+			makejail:      "CMD --local id\nCOPY ./app /app\n",
+			wantServerTok: "makejail",
+			wantCLISubstr: "Makejail",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			serverCaps := elevatedCapabilities(elevatedSpec{
+				Compose:  tc.compose,
+				Director: tc.director,
+				Makejail: tc.makejail,
+				Env:      tc.env,
+			}, cfg)
+			cliCaps := detectHostCapabilities(capabilityCheckInput{
+				Compose:          tc.compose,
+				Director:         tc.director,
+				Makejail:         tc.makejail,
+				Variables:        tc.vars,
+				AppDataLocations: cfg.AppDataLocations,
+			})
+
+			if tc.wantBothEmpty {
+				if len(serverCaps) != 0 || len(cliCaps) != 0 {
+					t.Fatalf("expected both empty; server=%v cli=%v", serverCaps, cliCaps)
+				}
+				return
+			}
+
+			foundServer := false
+			for _, tok := range serverCaps {
+				if tok == tc.wantServerTok {
+					foundServer = true
+					break
+				}
+			}
+			if !foundServer {
+				t.Errorf("server caps = %v, want token %q", serverCaps, tc.wantServerTok)
+			}
+
+			if tc.wantCLIEmpty {
+				if len(cliCaps) != 0 {
+					t.Errorf("cli caps = %v, want empty", cliCaps)
+				}
+				return
+			}
+
+			foundCLI := false
+			for _, label := range cliCaps {
+				if strings.Contains(label, tc.wantCLISubstr) {
+					foundCLI = true
+					break
+				}
+			}
+			if !foundCLI {
+				t.Errorf("cli caps = %v, want label containing %q", cliCaps, tc.wantCLISubstr)
+			}
+		})
 	}
 }

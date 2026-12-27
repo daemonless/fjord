@@ -19,6 +19,11 @@ describe('historyTitle', () => {
     expect(historyTitle(e({ action: 'exec' }))).toBe('Opened shell');
     expect(historyTitle(e({ action: 'exec', trigger: 'cli' }))).toBe('Opened shell from the command line');
     expect(historyTitle(e({ action: 'exec', result: 'failed' }))).toBe('Shell failed');
+    expect(historyTitle(e({ action: 'gpu_enable' }))).toBe('Enabled host GPU');
+    expect(historyTitle(e({ action: 'gpu_enable', result: 'failed' }))).toBe('Enabling host GPU failed');
+    expect(historyTitle(e({ action: 'gpu_disable' }))).toBe('Disabled host GPU');
+    expect(historyTitle(e({ action: 'gpu_disable', result: 'failed' }))).toBe('Disabling host GPU failed');
+    expect(historyTitle(e({ action: 'gpu_enable', trigger: 'cli' }))).toBe('Enabled host GPU from the command line');
   });
   it('falls back to the raw action', () => {
     expect(historyTitle(e({ action: 'something-new' }))).toBe('something-new');

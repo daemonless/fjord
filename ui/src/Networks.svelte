@@ -177,6 +177,40 @@
   let creating = false;
   let submitting = false;
   let createError = '';
+  let modalPrevFocus: HTMLElement | null = null;
+
+  function captureModalFocus() {
+    if (typeof document !== 'undefined') {
+      modalPrevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+  }
+
+  function restoreModalFocus() {
+    const target = modalPrevFocus;
+    modalPrevFocus = null;
+    if (target?.isConnected) target.focus();
+  }
+
+  function closeCreate() {
+    creating = false;
+    restoreModalFocus();
+  }
+
+  function closeEdit() {
+    editingNet = null;
+    restoreModalFocus();
+  }
+
+  function onNetworksKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (editingNet && !editSaving) {
+      e.preventDefault();
+      closeEdit();
+    } else if (creating && !submitting) {
+      e.preventDefault();
+      closeCreate();
+    }
+  }
   let kindID = '';
   let form = { name: '', parent: '', subnet: '', gateway: '', subnet6: '', gateway6: '', mtu: '', rangeStart: '', rangeEnd: '', description: '' };
   // "dhcp" = the segment's own DHCP server allocates; "pool" = a range set
@@ -445,6 +479,7 @@
   $: netsOn = (bridge: string) => networks.filter((n) => n.bridge === bridge).length;
 
   async function openCreate() {
+    captureModalFocus();
     form = { name: '', parent: '', subnet: '', gateway: '', subnet6: '', gateway6: '', mtu: '', rangeStart: '', rangeEnd: '', description: '' };
     filled = { subnet: '', gateway: '' };
     forEngine = '';
@@ -665,7 +700,7 @@
         body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error(await res.text());
-      creating = false;
+      closeCreate();
       toast(`Network ${body.name} created`, { kind: 'success' });
       await load();
     } catch (e: any) {
@@ -720,6 +755,7 @@
   };
 
   async function openEdit(n: Network) {
+    captureModalFocus();
     editingNet = n;
     editError = '';
     editForm = {
@@ -779,7 +815,7 @@
     if (nextMTU !== (n.mtu ?? 0)) body.mtu = nextMTU;
 
     if (Object.keys(body).length === 0) {
-      editingNet = null;
+      closeEdit();
       editSaving = false;
       return;
     }
@@ -792,7 +828,7 @@
         body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-      editingNet = null;
+      closeEdit();
       const attached = resolvedUsers(n).length;
       toast(
         attached > 0
@@ -837,6 +873,8 @@
   const inputCls =
     'bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body font-mono text-sm focus:outline-none focus:border-fjord-accent disabled:opacity-50';
 </script>
+
+<svelte:window on:keydown={onNetworksKeydown} />
 
 <div class="h-full flex flex-col">
   <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-6 mb-4 shrink-0">
@@ -1126,14 +1164,14 @@
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div
     class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-50 p-4"
-    on:click|self={() => (creating = false)}
+    on:click|self={() => !submitting && closeCreate()}
     role="dialog"
     aria-modal="true"
-    aria-label="New Network"
+    aria-labelledby="net-create-title"
     tabindex="-1"
   >
     <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-lg p-6">
-      <h3 class="text-lg font-bold text-fjord-fg mb-4">New Network</h3>
+      <h3 id="net-create-title" class="text-lg font-bold text-fjord-fg mb-4">New Network</h3>
 
       <div class="flex flex-col gap-4">
         {#if kinds.length > 1}
@@ -1562,7 +1600,7 @@
           {#if createBlockedBy || blocked}
             <span class="text-xs text-fjord-warning mr-auto">{createBlockedBy || 'No bridge on this host yet -- make one first (commands above)'}</span>
           {/if}
-          <button on:click={() => (creating = false)} class="px-4 py-2 rounded-md text-sm text-fjord-fg-secondary hover:bg-fjord-border">Cancel</button>
+          <button on:click={closeCreate} disabled={submitting} class="px-4 py-2 rounded-md text-sm text-fjord-fg-secondary hover:bg-fjord-border disabled:opacity-50">Cancel</button>
           <button
             on:click={submitCreate}
             disabled={submitting || blocked || !canSubmit}
@@ -1580,15 +1618,15 @@
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div
     class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-50 p-4"
-    on:click|self={() => !editSaving && (editingNet = null)}
+    on:click|self={() => !editSaving && closeEdit()}
     role="dialog"
     aria-modal="true"
-    aria-label="Edit {editingNet.name}"
+    aria-labelledby="net-edit-title"
     tabindex="-1"
   >
     <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-lg p-6">
       <div class="flex items-center justify-between gap-2 mb-4">
-        <h3 class="text-lg font-bold text-fjord-fg">Edit <span class="font-mono">{editingNet.name}</span></h3>
+        <h3 id="net-edit-title" class="text-lg font-bold text-fjord-fg">Edit <span class="font-mono">{editingNet.name}</span></h3>
         <span class="text-[11px] font-medium bg-fjord-accent/20 text-fjord-accent px-2 py-0.5 rounded">{editingNet.driver}</span>
       </div>
 
@@ -1704,7 +1742,7 @@
           <button
             type="button"
             disabled={editSaving}
-            on:click={() => (editingNet = null)}
+            on:click={closeEdit}
             class="px-4 py-2 rounded-md text-sm text-fjord-fg-secondary hover:bg-fjord-border"
           >Cancel</button>
           {#if !editLockedAll}

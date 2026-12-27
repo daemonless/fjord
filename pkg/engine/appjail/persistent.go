@@ -2210,8 +2210,6 @@ func shortIndexedIface(name string, idx int) string {
 	return base + suffix
 }
 
-const jailStorageSizeBudget = 300 * time.Millisecond
-
 // JailStorage reports the persistent jail's writable root filesystem (OCI ZFS
 // or VFS container layer, dedicated ZFS jail dataset, or thin/thick jail folder)
 // and how many bytes have been written to it.
@@ -2333,9 +2331,7 @@ func appjailContainerLayer(graphRoot, containerName string) (driver, layer strin
 	return "", ""
 }
 
-type zfsUsageFn func(ctx context.Context, target string) (dataset string, used int64, refer int64, mountpoint string, ok bool)
-
-func resolveAppJailOCIStorage(ctx context.Context, jailPath, graphRoot, zfsFsName, containerName string, zfsFn zfsUsageFn) *engine.JailStorage {
+func resolveAppJailOCIStorage(ctx context.Context, jailPath, graphRoot, zfsFsName, containerName string, zfsFn engine.ZFSUsageFunc) *engine.JailStorage {
 	driver, layer := appjailContainerLayer(graphRoot, containerName)
 	if driver == "" || layer == "" {
 		return nil
@@ -2366,7 +2362,7 @@ func resolveAppJailOCIStorage(ctx context.Context, jailPath, graphRoot, zfsFsNam
 		return &engine.JailStorage{Driver: "zfs", Path: jailPath}
 	case "overlay":
 		upper := filepath.Join(graphRoot, "overlay", layer, "diff")
-		n, more := engine.BoundedDirSize(upper, jailStorageSizeBudget, "")
+		n, more := engine.BoundedDirSize(upper, engine.JailStorageSizeBudget, "")
 		return &engine.JailStorage{
 			Driver:        "overlay",
 			Path:          jailPath,
@@ -2375,7 +2371,7 @@ func resolveAppJailOCIStorage(ctx context.Context, jailPath, graphRoot, zfsFsNam
 		}
 	case "vfs":
 		dir := filepath.Join(graphRoot, "vfs", "dir", layer)
-		n, more := engine.BoundedDirSize(dir, jailStorageSizeBudget, "")
+		n, more := engine.BoundedDirSize(dir, engine.JailStorageSizeBudget, "")
 		return &engine.JailStorage{
 			Driver:        "vfs",
 			Path:          jailPath,
@@ -2387,7 +2383,7 @@ func resolveAppJailOCIStorage(ctx context.Context, jailPath, graphRoot, zfsFsNam
 	return nil
 }
 
-func resolveAppJailNativeStorage(ctx context.Context, jailPath, jailType string, zfsFn zfsUsageFn) *engine.JailStorage {
+func resolveAppJailNativeStorage(ctx context.Context, jailPath, jailType string, zfsFn engine.ZFSUsageFunc) *engine.JailStorage {
 	if zfsFn != nil {
 		if ds, used, refer, mp, ok := zfsFn(ctx, jailPath); ok {
 			mpClean := filepath.Clean(mp)
@@ -2406,7 +2402,7 @@ func resolveAppJailNativeStorage(ctx context.Context, jailPath, jailType string,
 	if driver == "" {
 		driver = "dir"
 	}
-	n, more := engine.BoundedDirSize(jailPath, jailStorageSizeBudget, ".appjail")
+	n, more := engine.BoundedDirSize(jailPath, engine.JailStorageSizeBudget, ".appjail")
 	return &engine.JailStorage{
 		Driver:        driver,
 		Path:          jailPath,

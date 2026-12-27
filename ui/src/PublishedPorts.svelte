@@ -26,6 +26,7 @@
   import EngineMark from './EngineMark.svelte';
   import Icon from './Icon.svelte';
   import MenuField from './MenuField.svelte';
+  import { copyText } from './clipboard';
   import { toast } from './toast';
 
   export let rows: PortRow[] = [];
@@ -63,7 +64,7 @@
   }
 
   function dotCls(state: string): string {
-    if (state === 'running') return 'bg-fjord-ok';
+    if (state === 'running') return 'bg-fjord-success';
     if (state === 'crashed' || state === 'dead') return 'bg-fjord-danger';
     if (state === 'starting') return 'bg-fjord-warning';
     return 'bg-fjord-fg-faint';
@@ -262,14 +263,13 @@
   async function copyEndpoint(r: PortRow) {
     const text = `${targetHostFor(r)}:${r.hostPort}`;
     const key = rowIdentity(r);
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyText(text)) {
       copiedKey = key;
       toast(`Copied ${text}`, { kind: 'success' });
       setTimeout(() => {
         if (copiedKey === key) copiedKey = '';
       }, 1600);
-    } catch {
+    } else {
       toast(text, { kind: 'info' });
     }
   }
@@ -547,7 +547,7 @@
                   title="Copy {targetHostFor(r)}:{r.hostPort}"
                   class="p-1 rounded hover:bg-fjord-border text-fjord-fg-dim hover:text-fjord-fg transition-colors"
                 >
-                  <Icon name={copiedKey === key ? 'check' : 'copy'} size={13} class={copiedKey === key ? 'text-fjord-ok' : ''} />
+                  <Icon name={copiedKey === key ? 'check' : 'copy'} size={13} class={copiedKey === key ? 'text-fjord-success' : ''} />
                 </button>
                 {#if canOpenPort(r)}
                   <a
@@ -642,7 +642,7 @@
                   aria-label="Copy {targetHostFor(p)}:{p.hostPort}"
                   title="Copy {targetHostFor(p)}:{p.hostPort}"
                   class="ml-0.5 text-fjord-fg-faint hover:text-fjord-fg"
-                ><Icon name={copiedKey === rowIdentity(p) ? 'check' : 'copy'} size={11} class={copiedKey === rowIdentity(p) ? 'text-fjord-ok' : ''} /></button>
+                ><Icon name={copiedKey === rowIdentity(p) ? 'check' : 'copy'} size={11} class={copiedKey === rowIdentity(p) ? 'text-fjord-success' : ''} /></button>
                 {#if canOpenPort(p)}
                   <a
                     href={openUrlFor(p)}
