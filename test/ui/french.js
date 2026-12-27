@@ -73,7 +73,7 @@ const unwrapped = (page) => page.evaluate(() => {
     note('French: Enter on a store card opens it', open > 0, `${open} heading(s)`);
     // Escape cancels the catalog rename box (Settings → Catalogs).
     await openPage(page, BASE + '/?t=' + Date.now() + '#/settings');
-    await page.getByRole('button', { name: scratch ? '«Catalogs»' : 'Catalogues', exact: true }).click();
+    await page.getByRole('tab', { name: scratch ? '«Catalogs»' : 'Catalogues', exact: true }).click();
     const name = page.locator(scratch ? 'span[title="«Click to rename»"]' : 'span[title="Cliquez pour renommer"]').first();
     if (await name.count()) {
       await name.click();

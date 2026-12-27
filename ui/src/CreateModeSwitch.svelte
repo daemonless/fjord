@@ -30,7 +30,7 @@
         {isFreeBSD ? 'Jail' : 'Container'}
       </span>
       <span class="block text-xs text-fjord-fg-muted mt-0.5">
-        Persistent rootfs, shell, packages, and services
+        Full environment with shell, packages, and services
       </span>
     </span>
   </button>

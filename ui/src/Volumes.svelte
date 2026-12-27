@@ -169,19 +169,21 @@
 </script>
 
 <div class="h-full flex flex-col">
-  <div class="flex items-center justify-between mb-4 shrink-0">
-    <div>
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-6 mb-4 shrink-0">
+    <div class="min-w-0 max-w-prose">
       <h2 class="text-2xl font-bold text-fjord-fg">Volumes</h2>
       <p class="text-sm text-fjord-fg-dim">
         Engine-managed storage for local, NFS, and SMB shares. Attach one to a stack from that stack's
         <b class="text-fjord-fg-muted">Services</b> tab (podman stacks only).
       </p>
     </div>
-    <button
-      on:click={openCreate}
-      class="shrink-0 whitespace-nowrap flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm"
-      ><Icon name="plus" size={14} /> New Volume…</button
-    >
+    {#if named.length > 0 || loading || error}
+      <button
+        on:click={openCreate}
+        class="self-start sm:self-center shrink-0 whitespace-nowrap flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm"
+        ><Icon name="plus" size={14} /> New volume</button
+      >
+    {/if}
   </div>
 
   {#if activeEngines.length > 1}
@@ -213,9 +215,9 @@
     {:else if named.length === 0}
       <EmptyState
         icon="drive"
-        title="No Volumes"
+        title="No volumes"
         description="Create a named volume to mount local, NFS, or SMB storage into your stacks."
-        actionLabel="New Volume…"
+        actionLabel="New volume"
         on:action={openCreate}
       />
     {:else}

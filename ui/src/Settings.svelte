@@ -369,7 +369,7 @@
 
   // Settings is organized into tabs; the active one lives in the URL
   // (#/settings/<tab>), owned by App: it arrives as a prop, changes go up.
-  export let tab: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account' = 'storage';
+  export let tab: 'general' | 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'account' = 'general';
   // A linked proxy has no page here: the apps it has not named yet are
   // offered on this tab instead.
   let nameStacks: any[] = [];
@@ -394,9 +394,9 @@
     const p = dateParts(now, tz);
     return formatDate(p.year, p.month, p.day, format, locale);
   };
-  let activeTab: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account' = tab;
+  let activeTab: 'general' | 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'account' = tab;
   $: activeTab = tab;
-  function selectTab(t: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account') {
+  function selectTab(t: 'general' | 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'account') {
     activeTab = t;
     dispatch('tab', t);
   }
@@ -1458,97 +1458,17 @@
         {/each}
       </div>
 
-
-      <div class="mt-3 border border-fjord-border rounded-xl max-w-2xl divide-y divide-fjord-border">
-        <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 px-4 py-3">
-          <label for="fjord-locale" class="sm:w-32 lg:w-40 shrink-0 text-sm text-fjord-fg-muted">Language</label>
-          <select
-            id="fjord-locale"
-            value={locale}
-            on:change={(e) => setLocale(e.currentTarget.value as Locale)}
-            class="self-start bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1 text-sm text-fjord-fg-body focus:border-fjord-accent outline-none"
-          >
-            {#each LOCALES as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
-          </select>
-        </div>
-        <div class="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-4 px-4 py-3">
-          <label for="fjord-date-format" class="sm:w-32 lg:w-40 shrink-0 sm:pt-1 text-sm text-fjord-fg-muted">Date format</label>
-          <div class="min-w-0 flex-1">
-            <select
-              id="fjord-date-format"
-              data-date-format
-              value={dateFormat}
-              on:change={(e) => {
-                dateFormat = e.currentTarget.value;
-                setDateFormat(dateFormat);
-              }}
-              title="{chosenFormat.description} ({chosenFormat.ref})"
-              class="w-full max-w-md bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1 text-sm text-fjord-fg-body focus:border-fjord-accent outline-none"
-            >
-              <optgroup label="ISO 8601">
-                {#each FORMATS.filter((f) => f.iso) as f (f.id)}<option value={f.id}>{f.standard} · {f.format}</option>{/each}
-              </optgroup>
-              <optgroup label="Other">
-                {#each FORMATS.filter((f) => !f.iso) as f (f.id)}<option value={f.id}>{f.standard} · {todayIn(f.format)}</option>{/each}
-              </optgroup>
-            </select>
-            <p class="mt-1.5 text-xs text-fjord-fg-dim" data-date-format-note>
-              Dates look like {todayIn(chosenFormat.format)}.
-              {#if chosenFormat.url}
-                <a href={chosenFormat.url} target="_blank" rel="noopener noreferrer" class="text-fjord-accent hover:underline">{chosenFormat.ref}</a>
-              {:else if chosenFormat.id === 'month-first'}
-                We listed {isoCount} ISO 8601 formats and you chose a crime. Is 03/04 in March or April? Depends who you ask.
-              {:else if chosenFormat.id === 'day-first'}
-                We listed {isoCount} ISO 8601 formats and you chose a crime. 02/11 is November here and February across the ocean.
-              {:else}
-                We listed {isoCount} ISO 8601 formats and you chose a crime. Lovely to read, impossible to sort.
-              {/if}
-            </p>
-          </div>
-        </div>
-        <div class="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-4 px-4 py-3">
-          <span class="sm:w-32 lg:w-40 shrink-0 sm:pt-1 text-sm text-fjord-fg-muted">Time format</span>
-          <div class="min-w-0 flex-1">
-            <div class="inline-flex flex-wrap rounded-lg border border-fjord-border bg-fjord-inset p-0.5 text-sm max-w-full" data-time-format>
-              {#each ['24', '12', 'iso'] as id (id)}
-                <button
-                  type="button"
-                  on:click={() => {
-                    timeFormat = id as TimeFormat;
-                    setTimeFormat(timeFormat);
-                  }}
-                  class="whitespace-nowrap rounded-md px-3 py-1 text-xs transition-colors {timeFormat === id
-                    ? 'bg-fjord-border font-semibold text-fjord-fg'
-                    : 'text-fjord-fg-muted hover:text-fjord-fg'}"
-                >{#if id === '24'}24-hour{:else if id === '12'}12-hour{:else}ISO 8601{/if}</button>
-              {/each}
-            </div>
-            <p class="mt-1.5 text-xs text-fjord-fg-dim" data-time-format-note>
-              {timeFormat === 'iso'
-                ? `${todayIn(chosenFormat.format, tzEffective)}T${formatTime(sampleTime, 'iso', false, tzEffective)}`
-                : `${todayIn(chosenFormat.format, tzEffective)} ${formatTime(sampleTime, timeFormat, false, tzEffective)}`}
-            </p>
-          </div>
-        </div>
-        <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 px-4 py-3">
-          <label for="fjord-timezone" class="sm:w-32 lg:w-40 shrink-0 text-sm text-fjord-fg-muted">Timezone</label>
-          <div class="min-w-0 flex-1 max-w-md flex items-center gap-2" data-timezone-setting>
-            <TimezoneField
-              id="fjord-timezone"
-              allowAuto
-              hostZone={tzHost}
-              value={tzConfigured}
-              on:change={(e) => saveTimezone(e.detail)}
-            />
-            {#if tzSaving}
-              <Spinner size={14} />
-            {/if}
-          </div>
-        </div>
-      </div>
-
-      <!-- Storage / Extensions / Catalogs / Advanced tabs -->
-      <div role="tablist" aria-label="Settings sections" class="flex overflow-x-auto overflow-y-hidden gap-x-1 mt-6 mb-4 border-b border-fjord-border max-w-2xl">
+      <!-- General / Storage / Extensions / Catalogs / Maintenance / Names / Account tabs -->
+      <div role="tablist" aria-label="Settings sections" class="flex overflow-x-auto overflow-y-hidden gap-x-1 mt-5 mb-5 -mx-4 px-4 sm:mx-0 sm:px-0 border-b border-fjord-border max-w-2xl">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'general'}
+          on:click={() => selectTab('general')}
+          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'general'
+            ? 'border-fjord-accent text-fjord-fg'
+            : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">General</button
+        >
         <button
           type="button"
           role="tab"
@@ -1597,15 +1517,6 @@
         <button
           type="button"
           role="tab"
-          aria-selected={activeTab === 'advanced'}
-          on:click={() => selectTab('advanced')}
-          class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'advanced'
-            ? 'border-fjord-accent text-fjord-fg'
-            : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Advanced</button
-        >
-        <button
-          type="button"
-          role="tab"
           aria-selected={activeTab === 'account'}
           on:click={() => selectTab('account')}
           class="shrink-0 whitespace-nowrap px-3 py-2 text-sm font-medium border-b-2 transition-colors {activeTab === 'account'
@@ -1613,6 +1524,170 @@
             : 'border-transparent text-fjord-fg-muted hover:text-fjord-fg-body'}">Account</button
         >
       </div>
+
+      {#if activeTab === 'general'}
+      <div class="max-w-2xl">
+        <div class="border border-fjord-border rounded-xl divide-y divide-fjord-border">
+          <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 px-4 py-3">
+            <label for="fjord-locale" class="sm:w-32 lg:w-40 shrink-0 text-sm text-fjord-fg-muted">Language</label>
+            <select
+              id="fjord-locale"
+              value={locale}
+              on:change={(e) => setLocale(e.currentTarget.value as Locale)}
+              class="self-start bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1 text-sm text-fjord-fg-body focus:border-fjord-accent outline-none"
+            >
+              {#each LOCALES as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
+            </select>
+          </div>
+          <div class="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-4 px-4 py-3">
+            <label for="fjord-date-format" class="sm:w-32 lg:w-40 shrink-0 sm:pt-1 text-sm text-fjord-fg-muted">Date format</label>
+            <div class="min-w-0 flex-1">
+              <select
+                id="fjord-date-format"
+                data-date-format
+                value={dateFormat}
+                on:change={(e) => {
+                  dateFormat = e.currentTarget.value;
+                  setDateFormat(dateFormat);
+                }}
+                title="{chosenFormat.description} ({chosenFormat.ref})"
+                class="w-full max-w-md bg-fjord-inset border border-fjord-border rounded-lg pl-2 pr-8 py-1 text-sm text-fjord-fg-body truncate focus:border-fjord-accent outline-none"
+              >
+                <optgroup label="ISO 8601">
+                  {#each FORMATS.filter((f) => f.iso) as f (f.id)}<option value={f.id}>{f.standard} · {f.format}</option>{/each}
+                </optgroup>
+                <optgroup label="Other">
+                  {#each FORMATS.filter((f) => !f.iso) as f (f.id)}<option value={f.id}>{f.standard} · {todayIn(f.format)}</option>{/each}
+                </optgroup>
+              </select>
+              <p class="mt-1.5 text-xs text-fjord-fg-dim" data-date-format-note>
+                Dates look like {todayIn(chosenFormat.format)}.
+                {#if chosenFormat.url}
+                  <a href={chosenFormat.url} target="_blank" rel="noopener noreferrer" class="text-fjord-accent hover:underline">{chosenFormat.ref}</a>
+                {:else if chosenFormat.id === 'month-first'}
+                  We listed {isoCount} ISO 8601 formats and you chose a crime. Is 03/04 in March or April? Depends who you ask.
+                {:else if chosenFormat.id === 'day-first'}
+                  We listed {isoCount} ISO 8601 formats and you chose a crime. 02/11 is November here and February across the ocean.
+                {:else}
+                  We listed {isoCount} ISO 8601 formats and you chose a crime. Lovely to read, impossible to sort.
+                {/if}
+              </p>
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-4 px-4 py-3">
+            <span class="sm:w-32 lg:w-40 shrink-0 sm:pt-1 text-sm text-fjord-fg-muted">Time format</span>
+            <div class="min-w-0 flex-1">
+              <div class="inline-flex flex-wrap rounded-lg border border-fjord-border bg-fjord-inset p-0.5 text-sm max-w-full" data-time-format>
+                {#each ['24', '12', 'iso'] as id (id)}
+                  <button
+                    type="button"
+                    on:click={() => {
+                      timeFormat = id as TimeFormat;
+                      setTimeFormat(timeFormat);
+                    }}
+                    class="whitespace-nowrap rounded-md px-3 py-1 text-xs transition-colors {timeFormat === id
+                      ? 'bg-fjord-border font-semibold text-fjord-fg'
+                      : 'text-fjord-fg-muted hover:text-fjord-fg'}"
+                  >{#if id === '24'}24-hour{:else if id === '12'}12-hour{:else}ISO 8601{/if}</button>
+                {/each}
+              </div>
+              <p class="mt-1.5 text-xs text-fjord-fg-dim" data-time-format-note>
+                {timeFormat === 'iso'
+                  ? `${todayIn(chosenFormat.format, tzEffective)}T${formatTime(sampleTime, 'iso', false, tzEffective)}`
+                  : `${todayIn(chosenFormat.format, tzEffective)} ${formatTime(sampleTime, timeFormat, false, tzEffective)}`}
+              </p>
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 px-4 py-3">
+            <label for="fjord-timezone" class="sm:w-32 lg:w-40 shrink-0 text-sm text-fjord-fg-muted">Timezone</label>
+            <div class="min-w-0 flex-1 max-w-md flex items-center gap-2" data-timezone-setting>
+              <TimezoneField
+                id="fjord-timezone"
+                allowAuto
+                hostZone={tzHost}
+                value={tzConfigured}
+                on:change={(e) => saveTimezone(e.detail)}
+              />
+              {#if tzSaving}
+                <Spinner size={14} />
+              {/if}
+            </div>
+          </div>
+        </div>
+
+        <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Install wizard detail</h3>
+        <p class="text-xs text-fjord-fg-dim mb-3">
+          How much the install wizard shows before you click anything. The defaults are chosen so an app works
+          without touching them; every field is still one click away at the lowest level. Raise this only if
+          you change the same fields on every install and know what they do.
+        </p>
+        <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
+          {#each [
+            { v: 1, label: 'Essentials only', hint: 'Required fields and the stack name. Options and Advanced stay folded.' },
+            { v: 2, label: 'Expand Options', hint: 'Also opens paths, ports and image tags on every install.' },
+            { v: 3, label: 'Expand everything', hint: 'Also opens Advanced: engine, networks, raw environment. For people who read the compose file anyway.' },
+          ] as o (o.v)}
+            <div class="flex items-center gap-3 px-4 py-3">
+              <button
+                on:click={() => wizardDetail !== o.v && saveWizard(o.v)}
+                disabled={savingWizard}
+                title={wizardDetail === o.v ? 'Current level' : 'Use this level'}
+                aria-label="Install wizard detail: {o.label}"
+                class="shrink-0 w-6 h-6 rounded-full border flex items-center justify-center transition-colors {wizardDetail === o.v
+                  ? 'bg-fjord-accent border-fjord-accent text-white'
+                  : 'border-fjord-border text-transparent hover:border-fjord-accent'}"
+                ><Icon name="check" size={13} /></button
+              >
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-medium text-fjord-fg">{o.label}</span>
+                  {#if o.v === 1}<span class="text-[10px] font-semibold uppercase tracking-wide text-fjord-success">recommended</span>{/if}
+                </div>
+                <div class="text-xs text-fjord-fg-dim">{o.hint}</div>
+              </div>
+            </div>
+          {/each}
+        </div>
+
+        {#if restartEngines.length}
+          <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Restart for new installs</h3>
+          <p class="text-xs text-fjord-fg-dim mb-3">
+            What a newly installed app does when it stops, and at boot, per engine: each offers what it can do. The
+            install wizard starts from this under Options, and each stack's own setting is in its page's header.
+          </p>
+          <div class="space-y-4">
+            {#each restartEngines as e (e.name)}
+              {#if restartDefaults[e.name]}
+                <div class="flex flex-col gap-1">
+                  <label class="text-sm font-medium text-fjord-fg" for="default-restart-{e.name}">{e.name}</label>
+                  <RestartChoice
+                    id="default-restart-{e.name}"
+                    policies={e.restartPolicies}
+                    onExit={!!e.restartOnExit}
+                    bind:policy={restartDefaults[e.name].policy}
+                    bind:retries={restartDefaults[e.name].retries}
+                    disabled={savingRestart === e.name}
+                    on:change={() => saveRestart(e.name)}
+                  />
+                </div>
+              {/if}
+            {/each}
+          </div>
+        {/if}
+
+        <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">First-run setup</h3>
+        <p class="text-xs text-fjord-fg-dim mb-3">Storage, Homelab folder presets, catalog and the quick guide, as shown on first launch. Nothing is reset; it only walks through the same settings again.</p>
+        <button
+          on:click={async () => {
+            try {
+              await fetch('/api/setup/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ done: false }) });
+            } catch {}
+            location.hash = '#/setup';
+          }}
+          class="px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white transition-colors">Run setup again</button
+        >
+      </div>
+      {/if}
 
       {#if activeTab === 'storage'}
       <!-- app data (managed storage base) -->
@@ -1624,25 +1699,25 @@
             on:click={() => (helpOpen = helpOpen === 'appdata' ? '' : 'appdata')}
             aria-expanded={helpOpen === 'appdata'}
             aria-label="About the App data folder"
-            class="flex items-center justify-center w-5 h-5 rounded-full text-fjord-fg-dim hover:text-fjord-fg hover:bg-fjord-border transition-colors {helpOpen === 'appdata' ? 'text-fjord-fg bg-fjord-border' : ''}"
-            ><Icon name="help" size={13} /></button
+            class="flex items-center justify-center min-w-[32px] min-h-[32px] -my-1 rounded-full text-fjord-fg-dim hover:text-fjord-fg hover:bg-fjord-border transition-colors {helpOpen === 'appdata' ? 'text-fjord-fg bg-fjord-border' : ''}"
+            ><Icon name="help" size={14} /></button
           >
         </div>
         {#if helpOpen === 'appdata'}
           <div class="text-xs text-fjord-fg-muted bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 mb-2 whitespace-pre-line leading-relaxed">{storageHelp}</div>
         {/if}
-        <div class="space-y-1.5">
+        <div class="space-y-2">
           {#each appData as loc, i (i)}
             {@const locInfo = storageDatasets?.locations?.find((l) => l.path === loc.trim().replace(/\/+$/, ''))}
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
               <input
                 bind:value={appData[i]}
                 spellcheck="false"
                 placeholder="/containers"
-                class="flex-1 min-w-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body font-mono focus:outline-none focus:border-fjord-accent"
+                class="basis-full sm:basis-auto sm:flex-1 min-w-0 bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-sm text-fjord-fg-body font-mono focus:outline-none focus:border-fjord-accent"
               />
               {#if i === 0}
-                <span class="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-fjord-accent border border-fjord-accent/40 bg-fjord-accent/10 rounded px-1.5 py-0.5">Default</span>
+                <span class="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-fjord-fg-secondary border border-fjord-border bg-fjord-inset rounded px-1.5 py-0.5">Default</span>
               {/if}
               {#if storageDatasets?.hasZfs && locInfo}
                 <span class="shrink-0 text-[10px] font-medium rounded px-1.5 py-0.5 border {locInfo.isDataset ? 'border-fjord-success/40 bg-fjord-success/10 text-fjord-success' : 'border-fjord-border text-fjord-fg-dim'}">
@@ -1654,15 +1729,15 @@
                     disabled={!!creatingStorageDataset}
                     on:click={() => createStorageDataset(locInfo.path, i === 0)}
                     title={`Create ${locInfo.targetDataset}`}
-                    class="shrink-0 px-2 py-1.5 rounded-md text-xs font-medium border border-fjord-accent/40 bg-fjord-accent/10 text-fjord-accent hover:bg-fjord-accent hover:text-white transition-colors disabled:opacity-50"
+                    class="shrink-0 px-2.5 py-1.5 rounded-md text-xs font-medium border border-fjord-border bg-fjord-inset text-fjord-fg-secondary hover:border-fjord-accent hover:text-fjord-fg transition-colors disabled:opacity-50"
                   >{creatingStorageDataset === locInfo.path ? 'Creating…' : 'Create dataset'}</button>
                 {/if}
               {/if}
-              <button on:click={() => (pickAppData = i)} title="Browse" class="shrink-0 px-2 py-1.5 rounded-md text-xs bg-fjord-inset border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg">Browse…</button>
+              <button on:click={() => (pickAppData = i)} title="Browse" class="shrink-0 px-2.5 py-1.5 rounded-md text-xs bg-fjord-inset border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg">Browse…</button>
               {#if appData.length > 1}
-                <button on:click={() => moveAppData(i, -1)} disabled={i === 0} aria-label="Move location up" title="Move up (the top one is the default)" class="shrink-0 text-fjord-fg-dim hover:text-fjord-fg disabled:opacity-30">↑</button>
-                <button on:click={() => moveAppData(i, 1)} disabled={i === appData.length - 1} aria-label="Move location down" title="Move down" class="shrink-0 text-fjord-fg-dim hover:text-fjord-fg disabled:opacity-30">↓</button>
-                <button on:click={() => (appData = appData.filter((_, x) => x !== i))} aria-label="Remove location" title="Remove location" class="shrink-0 text-fjord-fg-dim hover:text-fjord-danger transition-colors"><Icon name="trash" size={15} /></button>
+                <button on:click={() => moveAppData(i, -1)} disabled={i === 0} aria-label="Move location up" title="Move up (the top one is the default)" class="shrink-0 min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-md text-fjord-fg-dim hover:text-fjord-fg hover:bg-fjord-border/40 disabled:opacity-30">↑</button>
+                <button on:click={() => moveAppData(i, 1)} disabled={i === appData.length - 1} aria-label="Move location down" title="Move down" class="shrink-0 min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-md text-fjord-fg-dim hover:text-fjord-fg hover:bg-fjord-border/40 disabled:opacity-30">↓</button>
+                <button on:click={() => (appData = appData.filter((_, x) => x !== i))} aria-label="Remove location" title="Remove location" class="shrink-0 min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-md text-fjord-fg-dim hover:text-fjord-danger hover:bg-fjord-border/40 transition-colors"><Icon name="trash" size={15} /></button>
               {/if}
             </div>
           {/each}
@@ -1813,7 +1888,7 @@
                   class="shrink-0 w-6 h-6 rounded-full border flex items-center justify-center transition-colors {e.default
                     ? 'bg-fjord-accent border-fjord-accent text-white'
                     : e.enabled
-                      ? 'border-fjord-border text-transparent hover:border-fjord-accent'
+                      ? 'border-fjord-fg-dim/70 text-transparent hover:border-fjord-accent hover:bg-fjord-accent/10'
                       : 'border-fjord-border/50 text-transparent cursor-not-allowed opacity-40'}"
                   ><Icon name="check" size={13} /></button
                 >
@@ -1857,7 +1932,7 @@
         <!-- features (provider plugins) -->
         <div class="max-w-2xl mt-8">
           <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Features</h3>
-          <p class="text-xs text-fjord-fg-dim mb-3">Optional behaviours on top of the core. Homelab adds the Movies, TV, Music… presets under Storage → Folder sets and their automatic pick-up at install.</p>
+          <p class="text-xs text-fjord-fg-dim mb-3">Optional behaviors on top of the core. Homelab adds the Movies, TV, and Music presets under Storage → Folder sets and their automatic pick-up at install.</p>
           <div class="border border-fjord-border rounded-xl divide-y divide-fjord-border">
               {#each plugins as p (p.name)}
                 <div class="flex items-center gap-3 px-4 py-3">
@@ -2172,7 +2247,11 @@
         <div class="mt-8" data-base-catalogs>
           <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Base image catalogs</h3>
           <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
-            OS base image sources offered when creating a persistent jail or container, with version tags cached from each catalog.
+            {#if about?.os === 'freebsd'}
+              OS base image sources offered when creating a persistent jail, with version tags cached from each catalog.
+            {:else}
+              OS base image sources offered when creating a persistent container, with version tags cached from each catalog.
+            {/if}
           </p>
 
           {#if baseCatalogs.length > 0 || linuxGateOff}
@@ -3050,82 +3129,6 @@
             <button disabled={!selfEdited || !selfName.trim()} class="px-4 py-1.5 rounded-md text-sm font-medium bg-fjord-card border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg disabled:opacity-40">Save</button>
           </form>
         </div>
-      </div>
-    {/if}
-
-    {#if activeTab === 'advanced'}
-      <div class="max-w-2xl">
-        <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Install wizard detail</h3>
-        <p class="text-xs text-fjord-fg-dim mb-3">
-          How much the install wizard shows before you click anything. The defaults are chosen so an app works
-          without touching them; every field is still one click away at the lowest level. Raise this only if
-          you change the same fields on every install and know what they do.
-        </p>
-        <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
-          {#each [
-            { v: 1, label: 'Essentials only', hint: 'Required fields and the stack name. Options and Advanced stay folded.' },
-            { v: 2, label: 'Expand Options', hint: 'Also opens paths, ports and image tags on every install.' },
-            { v: 3, label: 'Expand everything', hint: 'Also opens Advanced: engine, networks, raw environment. For people who read the compose file anyway.' },
-          ] as o (o.v)}
-            <div class="flex items-center gap-3 px-4 py-3">
-              <button
-                on:click={() => wizardDetail !== o.v && saveWizard(o.v)}
-                disabled={savingWizard}
-                title={wizardDetail === o.v ? 'Current level' : 'Use this level'}
-                aria-label="Install wizard detail: {o.label}"
-                class="shrink-0 w-6 h-6 rounded-full border flex items-center justify-center transition-colors {wizardDetail === o.v
-                  ? 'bg-fjord-accent border-fjord-accent text-white'
-                  : 'border-fjord-border text-transparent hover:border-fjord-accent'}"
-                ><Icon name="check" size={13} /></button
-              >
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <span class="text-sm font-medium text-fjord-fg">{o.label}</span>
-                  {#if o.v === 1}<span class="text-[10px] font-semibold uppercase tracking-wide text-fjord-success">recommended</span>{/if}
-                </div>
-                <div class="text-xs text-fjord-fg-dim">{o.hint}</div>
-              </div>
-            </div>
-          {/each}
-        </div>
-
-        {#if restartEngines.length}
-          <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Restart for new installs</h3>
-          <p class="text-xs text-fjord-fg-dim mb-3">
-            What a newly installed app does when it stops, and at boot, per engine: each offers what it can do. The
-            install wizard starts from this under Options, and each stack's own setting is in its page's header.
-          </p>
-          <div class="space-y-4">
-            {#each restartEngines as e (e.name)}
-              {#if restartDefaults[e.name]}
-                <div class="flex flex-col gap-1">
-                  <label class="text-sm font-medium text-fjord-fg" for="default-restart-{e.name}">{e.name}</label>
-                  <RestartChoice
-                    id="default-restart-{e.name}"
-                    policies={e.restartPolicies}
-                    onExit={!!e.restartOnExit}
-                    bind:policy={restartDefaults[e.name].policy}
-                    bind:retries={restartDefaults[e.name].retries}
-                    disabled={savingRestart === e.name}
-                    on:change={() => saveRestart(e.name)}
-                  />
-                </div>
-              {/if}
-            {/each}
-          </div>
-        {/if}
-
-        <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">First-run setup</h3>
-        <p class="text-xs text-fjord-fg-dim mb-3">Storage, Homelab folder presets, catalog and the quick guide, as shown on first launch. Nothing is reset; it only walks through the same settings again.</p>
-        <button
-          on:click={async () => {
-            try {
-              await fetch('/api/setup/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ done: false }) });
-            } catch {}
-            location.hash = '#/setup';
-          }}
-          class="px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white transition-colors">Run setup again</button
-        >
       </div>
     {/if}
 

@@ -59,21 +59,21 @@
 {#if unasked.length}
   <div class="mb-3">
     <Banner tone="info" icon="update" data-autoupdate-offer>
-      <svelte:fragment slot="body">
+      <div slot="body">
         <div class="font-semibold text-fjord-fg">fjord can keep your apps up to date by itself.</div>
         <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose">
           Each night between {start} and {end} it installs rebuilds and new minor versions, one app at a time, and rolls
           back any that fails. New major versions still wait for you.
           <a href="#/settings/maintenance" class="text-fjord-accent hover:underline">Change the time</a>
         </div>
-      </svelte:fragment>
-      <svelte:fragment slot="actions">
+      </div>
+      <div slot="actions" class="flex items-center gap-1.5 flex-wrap">
         <button
           type="button"
           on:click={() => answer('all')}
           disabled={busy}
-          class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-accent text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
-          >Turn on for {unasked.length === 1 ? 'your app' : `all ${unasked.length} apps`}</button
+          class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-card text-fjord-accent border border-fjord-accent/50 hover:bg-fjord-accent/15 transition-colors disabled:opacity-50"
+          >{#if unasked.length === 1}Turn on for your app{:else}Turn on for all {unasked.length} apps{/if}</button
         >
         <button
           type="button"
@@ -82,7 +82,7 @@
           class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors disabled:opacity-50"
           >Not now</button
         >
-      </svelte:fragment>
+      </div>
     </Banner>
   </div>
 {/if}

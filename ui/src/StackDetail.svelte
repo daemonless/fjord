@@ -34,6 +34,7 @@
   import JailDaemons from './JailDaemons.svelte';
   import LinuxulatorBadge from './LinuxulatorBadge.svelte';
   import { appIcons, iconFor, imageIcons, initial, serviceIcon, tile } from './appIcons';
+  import { randomStackName } from './stacks';
   import { toast } from './toast';
   import { directHostStore, openHow, noWebUI } from './appUrl';
   import { busyStep } from './busyStep';
@@ -998,6 +999,16 @@
       default: return 'Failed';
     }
   }
+  function statusWord(s: Stack['status']): string {
+    switch (statusLabel(s)) {
+      case 'running': return 'Running';
+      case 'stopped': return 'Stopped';
+      case 'partial': return 'Partial';
+      case 'restarting': return 'Restarting';
+      case 'checking': return 'Checking';
+      default: return statusLabel(s);
+    }
+  }
   const failedWhen = (at: string) => isoDateTime(at);
   $: pendingApply = !!stack && (stack.state?.pending_services?.length ?? 0) > 0 &&
     ['running', 'partial'].includes(statusLabel(stack.status));
@@ -1033,7 +1044,7 @@
   }}
 />
 
-<div class="{isDraft ? 'flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden' : 'flex flex-col h-full overflow-hidden px-4 py-4 md:p-6'}">
+<div class="{isDraft ? 'flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden pb-6' : 'flex flex-col h-full overflow-hidden px-4 py-4 md:p-6'}">
   <div class="{isDraft ? 'px-4 py-4 sm:p-6 max-w-3xl w-full mx-auto' : 'flex flex-col h-full overflow-hidden'}">
   {#if isDraft}
     <div class="flex items-center justify-between gap-4 mb-4 shrink-0">
@@ -1106,11 +1117,11 @@
       {/if}
       <span
         title={(stack.status?.containers || []).filter((c) => c.detail).map((c) => `${c.name}: ${c.detail}`).join('\n') || ''}
-        class="shrink-0 px-2.5 py-0.5 border rounded-full text-[11px] font-semibold capitalize {stack.busy
+        class="shrink-0 px-2.5 py-0.5 border rounded-full text-[11px] font-semibold {stack.busy
           ? 'bg-fjord-accent/10 text-fjord-accent border-fjord-accent/30'
           : statusStyle(stack.status)}">{stack.busy
           ? BUSY_LABEL[stack.busy] ?? 'Busy…'
-          : statusLabel(stack.status)}</span
+          : statusWord(stack.status)}</span
       >
       {#if isPersistentJail}
         <span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-fjord-accent/15 text-fjord-accent border border-fjord-accent/30">{isFreeBSD ? 'Jail' : 'Container'}</span>
@@ -1858,7 +1869,7 @@
   >
     {#if isDraft}
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
-        <div class={enabledEngines.length > 1 ? 'sm:col-span-7' : 'sm:col-span-12'}>
+        <div class={enabledEngines.length > 1 ? 'sm:col-span-6' : 'sm:col-span-12'}>
           <label for="draft-stack-name" class="block text-sm font-medium text-fjord-fg-strong mb-1">Name</label>
           <div class="flex items-center gap-2">
             <button
@@ -1895,6 +1906,15 @@
               placeholder="e.g. my-app"
               class="flex-1 min-w-0 bg-fjord-inset border rounded-lg px-3 py-2 text-sm text-fjord-fg focus:outline-none focus:border-fjord-accent {(!draftNameValid || draftNameTaken) && draftName.trim() ? 'border-fjord-danger/60' : 'border-fjord-border'}"
             />
+            <button
+              type="button"
+              on:click={() => (draftName = randomStackName([...stacks.map((s) => s.name), draftName]))}
+              title="Roll another name"
+              aria-label="Roll another name"
+              class="w-9 h-9 rounded-lg border border-fjord-border bg-fjord-inset hover:border-fjord-accent text-fjord-fg-muted hover:text-fjord-fg flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            >
+              <Icon name="refresh" size={14} />
+            </button>
           </div>
           {#if draftName.trim() && !draftNameValid}
             <p class="mt-1 text-xs text-fjord-danger">Use letters, digits, dashes, or underscores.</p>
@@ -1903,7 +1923,7 @@
           {/if}
         </div>
         {#if enabledEngines.length > 1}
-          <div class="sm:col-span-5">
+          <div class="sm:col-span-6">
             <label for="draft-stack-engine" class="block text-sm font-medium text-fjord-fg-strong mb-1">Engine</label>
             <select
               id="draft-stack-engine"
@@ -2022,7 +2042,7 @@
         Read-only until this stack's own files load. If this stays, open the stack again.
       </div>
     {/if}
-    <div class="{isDraft ? 'h-80 sm:h-96 rounded-lg border border-fjord-border overflow-hidden' : `flex-1 relative min-h-0 ${drawerOpen && drawerMaximized ? 'hidden' : ''}`}">
+    <div class="{isDraft ? 'h-64 sm:h-96 w-full max-w-full min-w-0 rounded-lg border border-fjord-border overflow-hidden' : `flex-1 relative min-h-0 ${drawerOpen && drawerMaximized ? 'hidden' : ''}`}">
       {#if activeTab === 'compose'}
         <div class="h-full flex flex-col">
           {#if fileVars.length}
@@ -2401,7 +2421,7 @@
           type="button"
           on:click={saveCurrent}
           disabled={saving || !draftNameValid || draftNameTaken}
-          class="px-4 py-2 rounded-lg text-sm font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-50"
+          class="px-5 py-2 rounded-lg text-sm font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-50"
         >{saving ? 'Creating…' : (draftStartAfterCreate ? 'Create stack' : 'Create stopped')}</button>
       </div>
     </div>

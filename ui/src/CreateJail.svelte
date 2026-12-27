@@ -14,6 +14,7 @@
   import type { PendingIconSelection } from './iconPicker';
   import { invalidateJailBases, peekJailBases, preloadJailBases } from './jailBases';
   import { offeredMountOptions } from './mountOptions';
+  import { randomStackName } from './stacks';
   import { remoteKind } from './remote';
   import { toast } from './toast';
 
@@ -453,6 +454,17 @@
     !!effectiveEngine &&
     !mountProblem &&
     !portProblem;
+  $: blockReason = creating || loadingBases || (!isNativeRelease && loadingTags)
+    ? ''
+    : !cleanName || cleanName === 'reorder'
+      ? 'Enter a name to continue.'
+      : !resolvedRef
+        ? 'Choose a base image to continue.'
+        : mountProblem
+          ? mountProblem
+          : portProblem
+            ? portProblem
+            : '';
   $: showAdvanced = isFreeBSD || (!isNativeRelease && availableOciEngines.length > 1);
 
   $: networkSummary =
@@ -832,7 +844,7 @@
         {/if}
 
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
-          <div class="sm:col-span-4">
+          <div class="sm:col-span-6">
             <label for="cj-name" class="block text-sm font-medium text-fjord-fg-strong mb-1">Name</label>
             <div class="flex items-center gap-2">
               <button
@@ -840,7 +852,7 @@
                 on:click={() => (showIconPicker = true)}
                 title={pendingIcon ? `Icon: ${pendingIcon.label} (click to change)` : 'Choose icon'}
                 aria-label="Choose icon"
-                class="w-9 h-9 rounded-lg border border-fjord-border bg-fjord-inset hover:border-fjord-accent flex items-center justify-center shrink-0 overflow-hidden transition-colors cursor-pointer"
+                class="relative group w-9 h-9 rounded-lg border border-fjord-border bg-fjord-inset hover:border-fjord-accent flex items-center justify-center shrink-0 overflow-hidden transition-colors cursor-pointer"
               >
                 {#if pendingIcon && !pendingIconBroken}
                   <img src={pendingIcon.previewUrl} alt="" class="w-6 h-6 object-contain" on:error={() => (pendingIconBroken = true)} />
@@ -852,6 +864,12 @@
                 {:else}
                   <Icon name="image" size={16} class="text-fjord-fg-muted" />
                 {/if}
+                <span
+                  class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 flex items-center justify-center text-white transition-opacity"
+                  aria-hidden="true"
+                >
+                  <Icon name="pencil" size={12} />
+                </span>
               </button>
               <input
                 id="cj-name"
@@ -860,13 +878,22 @@
                 placeholder="e.g. devbox"
                 class="flex-1 min-w-0 bg-fjord-inset border rounded-lg px-3 py-2 text-sm text-fjord-fg focus:outline-none focus:border-fjord-accent {name.trim() && (!cleanName || cleanName === 'reorder') ? 'border-fjord-danger/60' : 'border-fjord-border'}"
               />
+              <button
+                type="button"
+                on:click={() => (name = randomStackName([name]))}
+                title="Roll another name"
+                aria-label="Roll another name"
+                class="w-9 h-9 rounded-lg border border-fjord-border bg-fjord-inset hover:border-fjord-accent text-fjord-fg-muted hover:text-fjord-fg flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              >
+                <Icon name="refresh" size={14} />
+              </button>
             </div>
             {#if name.trim() && (!cleanName || cleanName === 'reorder')}
               <p class="mt-1 text-xs text-fjord-danger">Use letters, digits, dashes, or underscores.</p>
             {/if}
           </div>
 
-          <div class="sm:col-span-8">
+          <div class="sm:col-span-6">
             <label for="cj-base" class="block text-sm font-medium text-fjord-fg-strong mb-1">Base</label>
             {#if loadingBases}
               <div class="bg-fjord-inset border border-fjord-border rounded-lg px-3 py-2 text-sm text-fjord-fg-muted flex items-center gap-2">
@@ -1354,6 +1381,10 @@
           </div>
         {/if}
 
+        {#if blockReason}
+          <p id="cj-block-reason" class="text-xs text-fjord-fg-muted">{blockReason}</p>
+        {/if}
+
         <div class="pt-3 border-t border-fjord-border flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2.5" data-jail-start-after-create>
             <Switch bind:checked={startAfterCreate} label="Start after creating" />
@@ -1369,14 +1400,16 @@
             <button
               type="submit"
               disabled={!canSubmit}
-              class="flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm disabled:opacity-40"
+              title={blockReason || undefined}
+              aria-describedby={blockReason ? 'cj-block-reason' : undefined}
+              class="flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-5 rounded-lg text-sm disabled:opacity-50"
             >
               {#if creating}
                 <Spinner size={14} /> Creating…
               {:else if startAfterCreate}
-                <Icon name="plus" size={14} /> Create &amp; open shell
+                Create &amp; open shell
               {:else}
-                <Icon name="plus" size={14} /> Create stopped
+                Create stopped
               {/if}
             </button>
           </div>

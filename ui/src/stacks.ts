@@ -201,20 +201,30 @@ export function newStackDirector(name: string): string {
   return `options:\n  - virtualnet: ':<random> default'\n  - nat:\nservices:\n  app:\n    name: ${name.replace(/[^A-Za-z0-9_]/g, '_')}_app\n    oci:\n      environment:\n        - TZ: !ENV '\${TZ}'\n`;
 }
 
-const DRAFT_ADJ = [
-  'amber', 'bright', 'calm', 'clear', 'crisp', 'frost', 'misty', 'north',
-  'pine', 'quiet', 'silver', 'swift', 'tidal', 'warm', 'wild', 'winter',
-];
-const DRAFT_NOUN = [
-  'bay', 'birch', 'brook', 'cedar', 'cove', 'creek', 'drift', 'fjord',
-  'glade', 'harbor', 'isle', 'meadow', 'peak', 'ridge', 'shore', 'spruce',
-];
+// Old-school Unix, BSD, and computing legends (64 x 32 = 2,048 combinations).
+export const DRAFT_ADJECTIVES = [
+  'agile', 'astute', 'bold', 'bright', 'brisk', 'calm', 'candid', 'clean',
+  'clear', 'clever', 'crisp', 'curious', 'daring', 'deft', 'direct', 'eager',
+  'earnest', 'exact', 'fair', 'fast', 'firm', 'fleet', 'fluent', 'frank',
+  'gallant', 'gentle', 'gifted', 'grand', 'hardy', 'honest', 'humble', 'jovial',
+  'keen', 'kind', 'lively', 'loyal', 'lucid', 'merry', 'modest', 'neat',
+  'nimble', 'noble', 'patient', 'plucky', 'poised', 'polite', 'prompt', 'proud',
+  'quick', 'quiet', 'ready', 'robust', 'sage', 'serene', 'sharp', 'sincere',
+  'sleek', 'smart', 'solid', 'spry', 'steady', 'stout', 'swift', 'trusty',
+] as const;
+
+export const DRAFT_LEGENDS = [
+  'babbage', 'backus', 'boole', 'cerf', 'church', 'codd', 'dijkstra', 'engelbart',
+  'hamilton', 'hoare', 'hopper', 'joy', 'karels', 'kernighan', 'knuth', 'lamport',
+  'liskov', 'lovelace', 'mccarthy', 'mcilroy', 'mckusick', 'neumann', 'perlman', 'pike',
+  'postel', 'ritchie', 'shannon', 'stevens', 'thompson', 'turing', 'wilkes', 'wirth',
+] as const;
 
 export function randomStackName(existing: string[] = []): string {
   const taken = new Set(existing.map((s) => s.toLowerCase()));
-  for (let i = 0; i < 32; i++) {
-    const a = DRAFT_ADJ[Math.floor(Math.random() * DRAFT_ADJ.length)];
-    const b = DRAFT_NOUN[Math.floor(Math.random() * DRAFT_NOUN.length)];
+  for (let i = 0; i < 64; i++) {
+    const a = DRAFT_ADJECTIVES[Math.floor(Math.random() * DRAFT_ADJECTIVES.length)];
+    const b = DRAFT_LEGENDS[Math.floor(Math.random() * DRAFT_LEGENDS.length)];
     const candidate = `${a}-${b}`;
     if (!taken.has(candidate)) return candidate;
   }

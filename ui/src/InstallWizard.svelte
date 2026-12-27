@@ -50,6 +50,7 @@
   // sources: every catalog offering this app; the user picks one (Repository)
   // when there's more than one. Each carries its own manifest_url + variants.
   export let sources: {
+    app_id?: string;
     catalog: string;
     catalog_name: string;
     catalog_icon?: string;
@@ -164,7 +165,7 @@
   let hostOS = '';
   let planLinuxCompat = false;
   let platformLinuxCompat = false;
-  let gpuPlan: { mode: string; reason?: string; hint?: string; mismatch?: string; available: boolean; hardware: boolean; vendor?: string; enabled: boolean } | null = null;
+  let gpuPlan: { mode: string; reason?: string; hint?: string; mismatch?: string; services?: string[]; available: boolean; hardware: boolean; vendor?: string; enabled: boolean } | null = null;
   let useGPU = false;
   let brokenWizardIcons: Record<string, boolean> = {};
   function markWizardIconBroken(url?: string) {
@@ -279,6 +280,7 @@
 
   let sourceIdx = 0;
   $: activeSource = sources[sourceIdx] ?? sources[0];
+  $: sourceAppId = activeSource?.app_id || appId;
   $: manifestUrl = activeSource?.manifest_url ?? '';
   $: variants = activeSource?.variants ?? []; // {id, label, default, image}
 
@@ -438,7 +440,7 @@
   let sizeTimer: ReturnType<typeof setTimeout> | undefined;
   $: sizeBody = JSON.stringify({
     manifest: manifestText,
-    app_id: appId,
+    app_id: sourceAppId,
     tag: appClass === 'stack' ? '' : tag.trim(),
     choices: picks,
     engine: engineChoice,
@@ -647,8 +649,8 @@
       ? noBuild
     : noJail.length
       ? `${appId} can't run on AppJail yet: its AppJail bundle has no jail for ${noJail.join(', ')}. Install it on podman.`
-      : missingRequires.length
-        ? `Requires ${missingRequires.map((r) => r.name).join(', ')}`
+      : activeMissingRequires.length
+        ? `Requires ${activeMissingRequires.map((r) => r.name).join(', ')}`
       : missingRequired.length
         ? `Fill in ${missingRequired.map((v) => v.name).join(', ')}`
         : badUrls.length
@@ -774,6 +776,9 @@
   let appjailDirector = '';
   $: noJail = engineChoice === 'appjail' ? appjailMissing(baseSvcNames, choices, picks, appjailDirector) : [];
   $: svcNames = chosenServices(baseSvcNames, choices, picks);
+  // Hide GPU controls and gpu-dri blockers when choices drop every service that uses the GPU.
+  $: gpuRelevant = !!gpuPlan && (!gpuPlan.services?.length || gpuPlan.services.some((s) => svcNames.includes(s)));
+  $: activeMissingRequires = missingRequires.filter((r) => gpuRelevant || r.id !== 'gpu-dri');
   let netPlan: Record<string, string> = {};
   $: {
     const plan: Record<string, string> = {};
@@ -1065,8 +1070,8 @@
         if (isStepUpCancelled(res.status, msg)) return;
         throw new Error(msg || `HTTP ${res.status}`);
       }
-      const planRes = appId
-        ? await fetch(`/api/apps/${encodeURIComponent(appId)}/plan?${planQueryParams()}`, { cache: 'no-store' })
+      const planRes = sourceAppId
+        ? await fetch(`/api/apps/${encodeURIComponent(sourceAppId)}/plan?${planQueryParams()}`, { cache: 'no-store' })
         : null;
       if (planRes && planRes.ok) {
         const refreshed = await planRes.json();
@@ -1112,7 +1117,7 @@
     if (seq !== manifestSeq) return;
     try {
       const params = planQueryParams();
-      const planRes = appId ? await fetch(`/api/apps/${encodeURIComponent(appId)}/plan?${params}`, { cache: 'no-store' }) : null;
+      const planRes = sourceAppId ? await fetch(`/api/apps/${encodeURIComponent(sourceAppId)}/plan?${params}`, { cache: 'no-store' }) : null;
       if (seq !== manifestSeq) return;
       const planData = planRes && planRes.ok ? await planRes.json() : null;
       if (seq !== manifestSeq) return;
@@ -1239,6 +1244,7 @@
     }
     dispatch('deploy', {
       name: stackName.trim(),
+      appId: sourceAppId || undefined,
       // The catalog it came from: two can carry the same app.
       catalog: activeSource?.catalog || undefined,
       engine: engineChoice,
@@ -1263,7 +1269,7 @@
       givenName: offerName && wantName && givenName ? givenName : undefined,
       restart: restartPolicies.includes(restartPolicy) ? { policy: restartPolicy, retries: restartPolicy === 'on-failure' ? restartRetries : 0 } : undefined,
       keepUpToDate: canKeepUpToDate ? keepUpToDate : undefined,
-      gpu: gpuPlan?.available ? useGPU : undefined,
+      gpu: gpuRelevant && gpuPlan?.available ? useGPU : undefined,
       freshData: keptData && freshData ? true : undefined,
       start: startAfterInstall ? undefined : false,
       pendingIcon: pendingIcon || undefined,
@@ -1376,9 +1382,9 @@
               </button>
             </div>
           {/if}
-          {#if missingRequires.length > 0}
+          {#if activeMissingRequires.length > 0}
             <div class="space-y-2.5" data-wizard-missing-requires>
-              {#each missingRequires as req (req.id)}
+              {#each activeMissingRequires as req (req.id)}
                 <div class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 p-3.5 space-y-2.5">
                   <div class="flex items-start justify-between gap-3">
                     <div class="flex items-start gap-2 min-w-0">
@@ -1808,7 +1814,7 @@
 
           {#each primaryVars as v}{@render varField(v)}{/each}
 
-          {#if gpuPlan && !(gpuPlan.mode === 'required' && !gpuPlan.available)}
+          {#if gpuRelevant && gpuPlan && !(gpuPlan.mode === 'required' && !gpuPlan.available)}
             <div class="flex items-start justify-between gap-3" data-wizard-gpu>
               <div class="flex flex-col gap-0.5">
                 <span class="text-sm font-semibold text-fjord-fg-secondary">Use host GPU</span>
@@ -2191,8 +2197,8 @@
       {/if}
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2.5" data-wizard-start-after-install>
-          <Switch bind:checked={startAfterInstall} label="Start after install" />
-          <span class="text-sm text-fjord-fg-body">Start after install</span>
+          <Switch bind:checked={startAfterInstall} label="Start after creating" />
+          <span class="text-sm text-fjord-fg-body">Start after creating</span>
         </div>
         <div class="flex items-center gap-2 ml-auto">
           <button
@@ -2202,7 +2208,7 @@
           >
           <button
             on:click={deploy}
-            disabled={busy || loading || !enginesKnown || !!error || !validName || !!nameTaken || missingRequires.length > 0 || missingRequired.length > 0 || badUrls.length > 0 || badTyped.length > 0 || noJail.length > 0 || (ipRequired && !netIP.trim()) || !!ipProblem || needAddress.length > 0 || !!noBuild || needsCapabilityApproval}
+            disabled={busy || loading || !enginesKnown || !!error || !validName || !!nameTaken || activeMissingRequires.length > 0 || missingRequired.length > 0 || badUrls.length > 0 || badTyped.length > 0 || noJail.length > 0 || (ipRequired && !netIP.trim()) || !!ipProblem || needAddress.length > 0 || !!noBuild || needsCapabilityApproval}
             title={blockReason || undefined}
             class="bg-fjord-accent hover:bg-fjord-accent-hover text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2"
           >

@@ -242,7 +242,7 @@
       </div>
     {/if}
 
-    <div class="flex-1 overflow-y-auto space-y-5 pr-1 min-h-48">
+    <div class="flex-1 overflow-y-auto space-y-5 pr-1 pb-4 min-h-48">
       {#if filteredCatalog.length > 0}
         <section>
           <h4 class="text-xs font-semibold uppercase tracking-wide text-fjord-fg-muted mb-2">Catalog</h4>
@@ -272,7 +272,7 @@
                     {initial(item.name)}
                   </span>
                 {/if}
-                <span class="w-full text-[11px] text-fjord-fg-secondary truncate text-center">{item.name}</span>
+                <span class="w-full text-[11px] leading-tight text-fjord-fg-secondary line-clamp-2 text-center min-h-[28px] flex items-center justify-center">{item.name}</span>
               </button>
             {/each}
           </div>
@@ -296,7 +296,7 @@
                     <path d={DISTRO_PATHS[item.id]} />
                   </svg>
                 </span>
-                <span class="w-full text-[11px] text-fjord-fg-secondary truncate text-center">{item.name}</span>
+                <span class="w-full text-[11px] leading-tight text-fjord-fg-secondary line-clamp-2 text-center min-h-[28px] flex items-center justify-center">{item.name}</span>
               </button>
             {/each}
           </div>

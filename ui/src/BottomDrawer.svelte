@@ -489,7 +489,7 @@
             aria-pressed={!maximized && dock === 'bottom'}
             on:click={() => setDockTarget('bottom')}
             title="Dock panel at bottom"
-            class="flex items-center gap-1 px-1 @md:px-1.5 py-0.5 rounded transition-colors {!maximized && dock === 'bottom'
+            class="flex items-center justify-center gap-1 min-w-[28px] min-h-[28px] sm:min-w-0 sm:min-h-0 px-1.5 py-0.5 rounded transition-colors {!maximized && dock === 'bottom'
               ? 'bg-fjord-card text-fjord-fg font-medium shadow-sm'
               : 'text-fjord-fg-muted hover:text-fjord-fg'}"
           ><Icon name="panel-bottom" size={12} /><span class="hidden @2xl:inline">Bottom</span></button>
@@ -519,7 +519,7 @@
             aria-pressed={maximized}
             on:click={() => setDockTarget('full')}
             title={maximized ? 'Return to split view' : 'Expand panel to full pane'}
-            class="flex items-center gap-1 px-1 @md:px-1.5 py-0.5 rounded transition-colors {maximized
+            class="flex items-center justify-center gap-1 min-w-[28px] min-h-[28px] sm:min-w-0 sm:min-h-0 px-1.5 py-0.5 rounded transition-colors {maximized
               ? 'bg-fjord-card text-fjord-fg font-medium shadow-sm'
               : 'text-fjord-fg-muted hover:text-fjord-fg'}"
           ><Icon name={maximized ? 'minimize' : 'maximize'} size={12} /><span class="hidden @2xl:inline">Full</span></button>

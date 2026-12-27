@@ -431,9 +431,9 @@
               <p class="text-xs text-fjord-warning">{s.detail}</p>
             {/if}
             {#if !planning}
-            <div class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-[6rem_1fr] gap-x-3 gap-y-1 text-xs">
               <span class="text-fjord-fg-dim">{persistentJail ? 'created from' : s.image && nativeFreeBSDRelRe.test(s.image) ? 'release' : 'image'}</span>
-              <span class="font-mono text-fjord-fg-body break-all">
+              <span class="font-mono text-fjord-fg-body break-words [overflow-wrap:anywhere]">
                 {s.image ?? '-'}
                 {#if versionable && s.image}
                   <button
@@ -442,8 +442,10 @@
                   >
                 {/if}
               </span>
-              <span class="text-fjord-fg-dim">{persistentJail && hostOS === 'freebsd' ? 'jail' : 'container'}</span>
-              <span class="font-mono text-fjord-fg-body">{s.container ?? '-'}</span>
+              {#if s.container}
+                <span class="text-fjord-fg-dim">{persistentJail && hostOS === 'freebsd' ? 'jail' : 'container'}</span>
+                <span class="font-mono text-fjord-fg-body break-words [overflow-wrap:anywhere]">{s.container}</span>
+              {/if}
             </div>
             {/if}
 
@@ -620,7 +622,7 @@
                             on:click={() => (confirmRemove = `${s.name}:${i}`)}
                             aria-label="Remove this interface"
                             title="Remove this interface"
-                            class="ml-1 align-middle text-fjord-fg-dim hover:text-fjord-danger transition-colors"
+                            class="ml-1 inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-md align-middle text-fjord-fg-dim hover:text-fjord-danger hover:bg-fjord-border/40 transition-colors"
                             ><Icon name="trash" size={13} /></button
                           >
                         {/if}
@@ -665,17 +667,23 @@
                   Put it back on a network one of them is also on.
                 </p>
               {/if}
-              <div class="mt-2 flex items-center gap-3">
+              <div class="mt-2 flex flex-wrap items-center gap-3">
                 <button
                   on:click={() => addRow(s.name)}
                   disabled={!canAdd(s.name) || (bridgeAlone && (edits[s.name] ?? []).some((r) => !r.network || r.network === 'bridge'))}
+                  aria-describedby={!canAdd(s.name) || (bridgeAlone && (edits[s.name] ?? []).some((r) => !r.network || r.network === 'bridge')) ? `add-if-why-${s.name}` : undefined}
+                  title={!canAdd(s.name)
+                    ? 'No other network to add; make one on the Networks page.'
+                    : bridgeAlone && (edits[s.name] ?? []).some((r) => !r.network || r.network === 'bridge')
+                      ? 'On this engine bridge stands alone; pick a network instead to add more.'
+                      : undefined}
                   class="text-xs px-2.5 py-1 rounded-lg bg-fjord-inset border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent/40 transition-colors disabled:opacity-40"
                   >+ interface</button
                 >
                 {#if !canAdd(s.name)}
-                  <span class="text-xs text-fjord-fg-dim">No other network to add; make one on the Networks page.</span>
+                  <span id="add-if-why-{s.name}" class="text-xs text-fjord-fg-dim">No other network to add; make one on the Networks page.</span>
                 {:else if bridgeAlone && (edits[s.name] ?? []).some((r) => !r.network || r.network === 'bridge')}
-                  <span class="text-xs text-fjord-fg-dim">On this engine bridge stands alone; pick a network instead to add more.</span>
+                  <span id="add-if-why-{s.name}" class="text-xs text-fjord-fg-dim">On this engine bridge stands alone; pick a network instead to add more.</span>
                 {/if}
               </div>
               {/if}

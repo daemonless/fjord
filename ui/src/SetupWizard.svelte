@@ -720,7 +720,7 @@
               <span class="text-[10px] font-semibold uppercase tracking-wide text-fjord-success">suggested</span>
             </div>
             <div class="text-xs text-fjord-fg-dim">
-              Movies, TV, Music, Downloads, Books, Photos as ready-made folder sets. Apps that want one of those
+              Movies, TV, Music, Downloads, Ebooks, Photos as ready-made folder sets. Apps that want one of those
               folders pick it up at install instead of asking. Turn it off if this host isn't a media box.
             </div>
           </div>
@@ -900,7 +900,7 @@
             { icon: 'list', title: 'Stacks', text: 'Everything running, with logs, a shell, updates and delete. Each app is a compose file you can open and edit.' },
             { icon: 'drive', title: 'Volumes', text: 'App data lives in the location you just picked, one folder per app, plus any named volumes an app declares.' },
             ...(hasZfs ? [{ icon: 'history', title: 'Restore points', text: 'Apps on ZFS save a restore point before updates automatically. Turn on daily restore points per app or in Settings → Maintenance.' }] : []),
-            { icon: 'settings', title: 'Settings', text: 'Storage, engines, catalogs, and the knobs you will not need on day one. Setup can be run again from Advanced.' },
+            { icon: 'settings', title: 'Settings', text: 'Storage, engines, catalogs, and defaults. Setup can be run again from Settings → General.' },
           ] as g}
             <div class="flex items-start gap-3">
               <span class="shrink-0 w-8 h-8 rounded-lg bg-fjord-bg border border-fjord-border flex items-center justify-center text-fjord-accent"><Icon name={g.icon} size={16} /></span>
@@ -922,8 +922,8 @@
         </div>
       {/if}
 
-      <!-- footer -->
-      <div class="flex items-center gap-3 mt-7 pt-5 border-t border-fjord-border">
+      <!-- sticky footer so Back / Skip / Continue stay reachable on tall steps -->
+      <div class="sticky bottom-0 z-10 flex items-center gap-3 mt-7 -mx-7 -mb-7 px-7 py-4 bg-fjord-card/95 backdrop-blur-sm border-t border-fjord-border rounded-b-xl shadow-[0_-6px_16px_-6px_rgba(0,0,0,0.2)]">
         {#if step > 0}
           <button on:click={back} disabled={navigating || busy} class="px-3 py-2 rounded-lg text-sm font-medium text-fjord-fg-muted hover:text-fjord-fg disabled:opacity-40">Back</button>
         {/if}

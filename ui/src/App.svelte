@@ -78,7 +78,7 @@
   let originalMakejail = '';
   let currentView: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt' | 'jail' = 'stacks';
   // Settings and System sub-tabs, mirrored into the URL like the views.
-  let settingsTab: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account' = 'storage';
+  let settingsTab: 'general' | 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'account' = 'general';
   let systemTab: 'checks' | 'cleanup' | 'history' = 'checks';
   // Seed non-stack routes synchronously from location.hash so deep links
   // (e.g. #/system/checks, #/settings/maintenance) paint their view and tabs
@@ -95,13 +95,15 @@
     } else if (initSection === 'settings') {
       currentView = 'settings';
       settingsTab =
-        initName === 'extensions' || initName === 'plugins'
-          ? 'extensions'
-          : initName === 'maintenance' || initName === 'updates' || initName === 'restore-points'
-            ? 'maintenance'
-            : initName === 'catalogs' || initName === 'names' || initName === 'advanced' || initName === 'account'
-              ? initName
-              : 'storage';
+        initName === 'storage'
+          ? 'storage'
+          : initName === 'extensions' || initName === 'plugins'
+            ? 'extensions'
+            : initName === 'maintenance' || initName === 'updates' || initName === 'restore-points'
+              ? 'maintenance'
+              : initName === 'catalogs' || initName === 'names' || initName === 'account'
+                ? initName
+                : 'general';
     }
   }
 
@@ -158,8 +160,21 @@
     loadVolumes();
     preloadJailBases('', true);
   }
+  // Phones: the sidebar is a drawer behind a menu button, not a column
+  // that leaves the page a sliver. narrow follows the viewport.
+  let narrow = false;
+  let navOpen = false;
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    const mq = window.matchMedia('(max-width: 767px)');
+    narrow = mq.matches;
+    mq.addEventListener('change', (e) => { narrow = e.matches; if (!narrow) navOpen = false; });
+  }
+  // Picking anything in the drawer closes it.
+  $: if (narrow && (selectedStack || currentView)) navOpen = false;
+
   let daemonVersion = ''; // shown under the sidebar
-  let drawerOpen = true; // bottom panel: open by default
+  // Bottom panel: open by default on desktop, collapsed on phones unless a job is active/errored.
+  let drawerOpen = !narrow;
   let stackDetail: StackDetail | null = null;
   try {
     const d = localStorage.getItem('fjord.drawerOpen');
@@ -175,18 +190,6 @@
     if (t === 'terminal') drawerTab = 'output'; // migrate old value
     else if (t === 'output' || t === 'logs' || t === 'shell') drawerTab = t;
   } catch {}
-
-  // Phones: the sidebar is a drawer behind a menu button, not a column
-  // that leaves the page a sliver. narrow follows the viewport.
-  let narrow = false;
-  let navOpen = false;
-  if (typeof window !== 'undefined' && window.matchMedia) {
-    const mq = window.matchMedia('(max-width: 767px)');
-    narrow = mq.matches;
-    mq.addEventListener('change', (e) => { narrow = e.matches; if (!narrow) navOpen = false; });
-  }
-  // Picking anything in the drawer closes it.
-  $: if (narrow && (selectedStack || currentView)) navOpen = false;
 
   // A director-backed appjail stack: its runtime spec is appjail-director.yml,
   // not compose.yaml (kept only for status/log service discovery). The primary
@@ -296,7 +299,7 @@
   let checkingUpdate = false;
 
   async function checkForUpdate(name: string) {
-    if (!name || (isDraft && selectedStack?.name === name)) return;
+    if (!name || (selectedStack?.name === name && !selectedStack.dir)) return;
     checkingUpdate = true;
     updateInfo = null;
     try {
@@ -479,6 +482,9 @@
       originalMakejail = '';
       return;
     }
+    if (narrow && (stack.busy || execStatus[stack.name] === 'running' || execStatus[stack.name] === 'error')) {
+      drawerOpen = true;
+    }
     // The list's .env has its secrets blanked: the editor needs the stack's
     // own answer. Without it (fjord did not answer, the session ended) the
     // list's copy is shown but never saved -- it would blank the passwords.
@@ -585,7 +591,7 @@
     // Resources tab is engine-scoped to this stack (see loadNetworks/loadVolumes).
     loadNetworks(stack!.name);
     loadVolumes(stack!.name);
-    checkForUpdate(stack!.name); // fire-and-forget; badge fills in when it returns
+    if (stack!.dir) checkForUpdate(stack!.name); // fire-and-forget; badge fills in when it returns
     // The Logs tab persists across refreshes -- if it's the active view, start
     // streaming now instead of waiting for a tab click.
     tick().then(() => {
@@ -736,15 +742,17 @@
       await selectStack(null);
     } else if (section === 'settings') {
       currentView = 'settings';
-      // 'plugins', 'updates', and 'restore-points' are pre-rename routes; keep them working for old links
+      // 'plugins', 'updates', 'restore-points', and 'advanced' are pre-rename routes; keep them working for old links
       settingsTab =
-        name === 'extensions' || name === 'plugins'
-          ? 'extensions'
-          : name === 'maintenance' || name === 'updates' || name === 'restore-points'
-            ? 'maintenance'
-            : name === 'catalogs' || name === 'names' || name === 'advanced' || name === 'account'
-              ? name
-              : 'storage';
+        name === 'storage'
+          ? 'storage'
+          : name === 'extensions' || name === 'plugins'
+            ? 'extensions'
+            : name === 'maintenance' || name === 'updates' || name === 'restore-points'
+              ? 'maintenance'
+              : name === 'catalogs' || name === 'names' || name === 'account'
+                ? name
+                : 'general';
       await selectStack(null);
     } else if (section === 'stacks' && name) {
       currentView = 'stacks';
@@ -1643,6 +1651,7 @@
     {fleet}
     {updatingAll}
     {daemonVersion}
+    {theme}
     {narrow}
     bind:navOpen
     onReload={loadStacks}
@@ -1651,6 +1660,8 @@
     }}
     on:create={openCreateCustom}
     on:update-all={openUpdateAll}
+    on:toggle-theme={toggleTheme}
+    on:open-shortcuts={() => (showShortcuts = true)}
     on:navigate={(e) => {
       if (!confirmDiscardIfDirty(undefined)) return;
       selectStack(null);
@@ -1659,7 +1670,7 @@
     }}
   />
 
-  <main class="relative flex-1 min-w-0 bg-fjord-bg/95 flex flex-col h-screen overflow-hidden {narrow ? '' : 'pr-8'}">
+  <main class="relative flex-1 min-w-0 bg-fjord-bg/95 flex flex-col h-screen overflow-hidden">
     {#if narrow}
       <!-- Phone bar: the menu opens the drawer; the brand goes home. -->
       <div class="flex items-center gap-2 px-2 py-1.5 border-b border-fjord-border bg-fjord-bg shrink-0">
@@ -1688,17 +1699,6 @@
           ><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button
         >
       </div>
-    {:else}
-      <!-- Theme toggle: floats in main's right gutter so it stays top-right in
-           every view without colliding with each view's own action row. -->
-      <button
-        type="button"
-        on:click={toggleTheme}
-        title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-        aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-        class="absolute top-4 right-4 z-30 w-8 h-8 flex items-center justify-center rounded-lg text-fjord-fg-muted hover:text-fjord-fg hover:bg-fjord-border transition-colors"
-        ><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button
-      >
     {/if}
     <GlobalBanner
       {conditions}
@@ -1802,6 +1802,7 @@
     {:else if currentView === 'adopt'}
       <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
         {#key viewEpoch}<Adopt
+          {hostOS}
           on:back={() => (currentView = 'stacks')}
           on:adopted={async (e) => {
             await loadStacks();

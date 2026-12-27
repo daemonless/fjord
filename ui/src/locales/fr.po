@@ -171,10 +171,6 @@ msgid "Nothing here has to be done now; the Stacks page can adopt them later."
 msgstr "Rien à faire maintenant ; la page Piles pourra les adopter plus tard."
 
 #: src/Adopt.svelte
-msgid "← Stacks"
-msgstr "← Piles"
-
-#: src/Adopt.svelte
 msgid "<0/> Looking for containers…"
 msgstr "<0/> Recherche des conteneurs…"
 
@@ -626,17 +622,21 @@ msgstr "<0>F</0>JORD"
 msgid "Search stacks…"
 msgstr "Rechercher une pile…"
 
+#: src/Adopt.svelte
 #: src/Dashboard.svelte
 #: src/GlobalBanner.svelte
 #: src/Networks.svelte
 #: src/Sidebar.svelte
+#: src/StackDetail.svelte
 msgid "Running"
 msgstr "En marche"
 
+#: src/Adopt.svelte
 #: src/Dashboard.svelte
 #: src/JailDaemons.svelte
 #: src/Networks.svelte
 #: src/Sidebar.svelte
+#: src/StackDetail.svelte
 msgid "Stopped"
 msgstr "Arrêtée"
 
@@ -722,15 +722,15 @@ msgstr "Glissez pour redimensionner · double-clic pour réinitialiser"
 
 #: src/App.svelte
 #: src/App.svelte
-#: src/App.svelte
-#: src/App.svelte
+#: src/Sidebar.svelte
+#: src/Sidebar.svelte
 msgid "Switch to light theme"
 msgstr "Passer au thème clair"
 
 #: src/App.svelte
 #: src/App.svelte
-#: src/App.svelte
-#: src/App.svelte
+#: src/Sidebar.svelte
+#: src/Sidebar.svelte
 msgid "Switch to dark theme"
 msgstr "Passer au thème sombre"
 
@@ -856,7 +856,6 @@ msgstr "<0>Arrêter {0} ?</0> Arrête et retire les conteneurs. Vos données son
 msgid "Delete stack and data"
 msgstr "Supprimer la pile et ses données"
 
-#: src/Networks.svelte
 #: src/Networks.svelte
 #: src/Networks.svelte
 #: src/Networks.svelte
@@ -1014,6 +1013,7 @@ msgid "Update"
 msgstr "Mettre à jour"
 
 #: src/JailDaemons.svelte
+#: src/System.svelte
 #: src/Toasts.svelte
 #: src/Toasts.svelte
 msgid "Dismiss"
@@ -1251,20 +1251,10 @@ msgstr "· et {0} de plus"
 msgid "View"
 msgstr "Vue"
 
-#. 0: stoppedByYou
-#: src/Dashboard.svelte
-msgid "· {0} stopped"
-msgstr "· {0} arrêtée(s)"
-
 #. 0: runningCount
 #: src/Dashboard.svelte
 msgid "All {0} running"
 msgstr "Les {0} en marche"
-
-#. 0: updateCount; 1: updateCount === 1 ? '' \\: 's'
-#: src/Dashboard.svelte
-msgid "{0} update{1} available"
-msgstr "{0} mise{1} à jour en attente"
 
 #: src/Dashboard.svelte
 #: src/SetupWizard.svelte
@@ -1716,10 +1706,6 @@ msgid "Networks"
 msgstr "Réseaux"
 
 #: src/Networks.svelte
-msgid "<0/> New Network…"
-msgstr "<0/> Nouveau réseau…"
-
-#: src/Networks.svelte
 msgid "Networks Unavailable"
 msgstr "Réseaux indisponibles"
 
@@ -1755,11 +1741,6 @@ msgstr "Passerelle IPv6"
 #: src/SetupWizard.svelte
 msgid "Remove"
 msgstr "Retirer"
-
-#. 0: privateNets.length; 1: privateNets.length === 1 ? 'network' \\: 'networks'
-#: src/Networks.svelte
-msgid "{0} {1} not reachable from your LAN"
-msgstr "{0} {1} non joignable(s) depuis votre LAN"
 
 #: src/Networks.svelte
 msgid "Either engine can attach to it."
@@ -2250,10 +2231,6 @@ msgid "Catalogs"
 msgstr "Catalogues"
 
 #: src/Settings.svelte
-msgid "Advanced"
-msgstr "Avancé"
-
-#: src/Settings.svelte
 msgid "About the App data folder"
 msgstr "À propos du dossier des données d'application"
 
@@ -2404,10 +2381,6 @@ msgstr "Activer {0}"
 #: src/Settings.svelte
 msgid "Features"
 msgstr "Fonctions"
-
-#: src/Settings.svelte
-msgid "Optional behaviours on top of the core. Homelab adds the Movies, TV, Music… presets under Storage → Folder sets and their automatic pick-up at install."
-msgstr "Comportements facultatifs au-dessus du cœur. Homelab ajoute les préréglages Films, Séries, Musique… dans Stockage → Jeux de dossiers et leur prise en compte automatique à l'installation."
 
 #. 0: refreshLastError
 #: src/Settings.svelte
@@ -2680,10 +2653,6 @@ msgid "suggested"
 msgstr "suggéré"
 
 #: src/SetupWizard.svelte
-msgid "Movies, TV, Music, Downloads, Books, Photos as ready-made folder sets. Apps that want one of those folders pick it up at install instead of asking. Turn it off if this host isn't a media box."
-msgstr "Films, Séries, Musique, Téléchargements, Livres, Photos comme jeux de dossiers tout prêts. Les applications qui veulent l'un de ces dossiers le prennent à l'installation au lieu de demander. Désactivez si cet hôte n'est pas une machine multimédia."
-
-#: src/SetupWizard.svelte
 msgid "Disable Homelab folder presets"
 msgstr "Désactiver les préréglages de dossiers Homelab"
 
@@ -2747,10 +2716,7 @@ msgstr "Volumes"
 msgid "App data lives in the location you just picked, one folder per app, plus any named volumes an app declares."
 msgstr "Les données des applications vivent dans l'emplacement que vous venez de choisir, un dossier par application, plus les volumes nommés qu'une application déclare."
 
-#: src/SetupWizard.svelte
-msgid "Storage, engines, catalogs, and the knobs you will not need on day one. Setup can be run again from Advanced."
-msgstr "Stockage, moteurs, catalogues, et les réglages dont vous n'aurez pas besoin le premier jour. La configuration peut être relancée depuis Avancé."
-
+#: src/Adopt.svelte
 #: src/CreateJail.svelte
 #: src/SetupWizard.svelte
 #: src/StackDetail.svelte
@@ -2998,10 +2964,6 @@ msgstr "NFS a besoin d'un serveur et d'un chemin exporté"
 msgid "SMB needs a server and share name"
 msgstr "SMB a besoin d'un serveur et d'un nom de partage"
 
-#: src/Volumes.svelte
-msgid "<0/> New Volume…"
-msgstr "<0/> Nouveau volume…"
-
 #. 0: anonCount; 1: anonCount === 1 ? '' \\: 's'
 #: src/Volumes.svelte
 msgid "<0/> Show {0} anonymous volume{1} (container-managed)"
@@ -3010,14 +2972,6 @@ msgstr "<0/> Afficher {0} volume{1} sans nom (gestion par le conteneur)"
 #: src/Volumes.svelte
 msgid "Volumes Unavailable"
 msgstr "Volumes indisponibles"
-
-#: src/Volumes.svelte
-msgid "No Volumes"
-msgstr "Aucun volume"
-
-#: src/Volumes.svelte
-msgid "New Volume…"
-msgstr "Nouveau volume…"
 
 #: src/Volumes.svelte
 msgid "Stacks mounting this volume"
@@ -3283,10 +3237,6 @@ msgstr "Navigateur inconnu"
 msgid "Sign-in is off (<0/>): only this host and the proxy in front of it can reach fjord, with no password."
 msgstr "La connexion est désactivée (<0/>) : seuls cet hôte et le proxy devant lui peuvent atteindre fjord, sans mot de passe."
 
-#: src/Account.svelte
-msgid "this browser"
-msgstr "ce navigateur"
-
 #. 0: s.addr; 1: when(s.lastUsed)
 #: src/Account.svelte
 msgid "{0} · last used {1}"
@@ -3323,11 +3273,6 @@ msgid "Current password"
 msgstr "Mot de passe actuel"
 
 #: src/Account.svelte
-#: src/SignIn.svelte
-msgid "User name"
-msgstr "Nom d'utilisateur"
-
-#: src/Account.svelte
 msgid "New password"
 msgstr "Nouveau mot de passe"
 
@@ -3346,10 +3291,6 @@ msgstr "Connecté"
 #: src/Account.svelte
 msgid "Browsers signed in as <0/>. A session ends after 30 days unused."
 msgstr "Navigateurs connectés en tant que <0/>. Une session prend fin après 30 jours sans activité."
-
-#: src/Account.svelte
-msgid "User name and password"
-msgstr "Nom d'utilisateur et mot de passe"
 
 #: src/Account.svelte
 msgid "Every other browser is signed out when you change them. Forgot the password? On the host, as root: <0/>"
@@ -4021,6 +3962,7 @@ msgstr "Actualisé"
 
 #: src/Shortcuts.svelte
 #: src/Shortcuts.svelte
+#: src/Sidebar.svelte
 msgid "Keyboard shortcuts"
 msgstr "Raccourcis clavier"
 
@@ -4029,10 +3971,12 @@ msgid "Docs"
 msgstr "Docs"
 
 #: src/Dashboard.svelte
+#: src/StackDetail.svelte
 msgid "Partial"
 msgstr "Partielle"
 
 #: src/Dashboard.svelte
+#: src/StackDetail.svelte
 msgid "Checking"
 msgstr "Vérification"
 
@@ -6455,11 +6399,7 @@ msgstr "<0/> Copier"
 msgid "Enable in System > Checks"
 msgstr "Activer dans Système > Vérifications"
 
-#: src/InstallWizard.svelte
-#: src/InstallWizard.svelte
-msgid "Start after install"
-msgstr "Démarrer après l'installation"
-
+#: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 #: src/StackDetail.svelte
 msgid "Create stopped"
@@ -6672,7 +6612,7 @@ msgstr "Les modifications enregistrées ne sont pas encore appliquées"
 msgid "Automatic update{0} failed"
 msgstr "La mise à jour automatique{0} a échoué"
 
-#. 0: missingRequires.map((r) => r.name).join(', ')
+#. 0: activeMissingRequires.map((r) => r.name).join(', ')
 #: src/InstallWizard.svelte
 msgid "Requires {0}"
 msgstr "Requiert {0}"
@@ -6917,10 +6857,6 @@ msgstr "Aucun catalogue d'images de base configuré."
 #: src/Settings.svelte
 msgid "<0/> Add base catalog URL"
 msgstr "<0/> Ajouter une URL de catalogue de base"
-
-#: src/Settings.svelte
-msgid "OS base image sources offered when creating a persistent jail or container, with version tags cached from each catalog."
-msgstr "Sources d'images de base OS proposées lors de la création d'une jail ou d'un conteneur persistant, avec les étiquettes de version mises en cache depuis chaque catalogue."
 
 #: src/Settings.svelte
 msgid "App sources for the store. Each is a base URL publishing <0/>, icons, and manifests (another fjord instance's <1/> URL also works). Order sets <2>priority</2>: the highest-priority catalog provides an app's icon and default repository."
@@ -7685,6 +7621,7 @@ msgid "Stopping"
 msgstr "Arrêt"
 
 #: src/JailDaemons.svelte
+#: src/StackDetail.svelte
 msgid "Restarting"
 msgstr "Redémarrage"
 
@@ -8303,10 +8240,6 @@ msgid "Adopted {0}: stopped, as it was"
 msgstr "{0} adopté : arrêté, comme avant"
 
 #: src/Adopt.svelte
-msgid "Containers and jails on this host that no stack owns (started by hand, a script, or another tool). Adopting one turns what the engine recorded into a stack: same image, mounts, network address and name. <0/>"
-msgstr "Conteneurs et jails sur cet hôte qu'aucune pile ne possède (démarrés à la main, par un script ou un autre outil). En adopter un transforme ce que le moteur a enregistré en pile : même image, montages, adresse réseau et nom. <0/>"
-
-#: src/Adopt.svelte
 msgid "Nothing to adopt: every container on this host already belongs to a stack."
 msgstr "Rien à adopter : chaque conteneur sur cet hôte appartient déjà à une pile."
 
@@ -8386,10 +8319,6 @@ msgstr "{0}. Vous pouvez toujours le créer ci-dessous et le sélectionner."
 #: src/MarkdownNotes.svelte
 msgid "Could not copy: select the text instead"
 msgstr "Impossible de copier : sélectionnez le texte à la place"
-
-#: src/FolderRows.svelte
-msgid "No folders yet; add one below."
-msgstr "Aucun dossier pour l'instant ; ajoutez-en un ci-dessous."
 
 #: src/HistoryList.svelte
 msgid "<0/> Loading history…"
@@ -8481,14 +8410,6 @@ msgstr "{0} a été recréé ; démarrez ses piles"
 #: src/Networks.svelte
 msgid "Give a stack its own address instead of publishing ports on the host. Attach one when installing, or from a stack's <0>Services</0> tab."
 msgstr "Donne à une pile sa propre adresse au lieu de publier des ports sur l'hôte. Attachez-en un à l'installation, ou depuis l'onglet <0>Services</0> d'une pile."
-
-#: src/Networks.svelte
-msgid "Built in: always available, nothing to delete"
-msgstr "Intégré : toujours disponible, rien à supprimer"
-
-#: src/Networks.svelte
-msgid "No networks yet; create one to give stacks an address of their own."
-msgstr "Aucun réseau pour l'instant ; créez-en un pour donner aux piles leur propre adresse."
 
 #: src/Networks.svelte
 msgid "The engine's own default network: it makes this one itself, and the bridge mode needs it"
@@ -8608,9 +8529,11 @@ msgid "Nothing else in this stack shares a network with <0/>, so its own parts c
 msgstr "Rien d'autre dans cette pile ne partage de réseau avec <0/>, ses composants ne peuvent donc plus la joindre ; elle continuera à tourner sans répondre. Remettez-la sur un réseau partagé."
 
 #: src/ServiceResources.svelte
+#: src/ServiceResources.svelte
 msgid "No other network to add; make one on the Networks page."
 msgstr "Aucun autre réseau à ajouter ; créez-en un sur la page Réseaux."
 
+#: src/ServiceResources.svelte
 #: src/ServiceResources.svelte
 msgid "On this engine bridge stands alone; pick a network instead to add more."
 msgstr "Sur ce moteur, bridge est exclusif ; choisissez plutôt un réseau pour en ajouter d'autres."
@@ -8915,26 +8838,16 @@ msgstr "Créer sur mesure"
 
 #: src/CreateJail.svelte
 #: src/CreateJail.svelte
+#: src/InstallWizard.svelte
+#: src/InstallWizard.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
 msgid "Start after creating"
 msgstr "Démarrer après la création"
 
-#: src/CreateJail.svelte
-msgid "<0/> Create & open shell"
-msgstr "<0/> Créer et ouvrir un shell"
-
-#: src/CreateJail.svelte
-msgid "<0/> Create stopped"
-msgstr "<0/> Créer arrêté"
-
 #: src/CreateModeSwitch.svelte
 msgid "Creation mode"
 msgstr "Mode de création"
-
-#: src/CreateModeSwitch.svelte
-msgid "Persistent rootfs, shell, packages, and services"
-msgstr "Système de fichiers persistant, shell, paquets et services"
 
 #: src/CreateModeSwitch.svelte
 msgid "Compose stack"
@@ -8970,3 +8883,167 @@ msgstr "Annuler les modifications non enregistrées et restaurer le fichier de d
 #: src/StackDetail.svelte
 msgid "Create stack"
 msgstr "Créer la pile"
+
+#: src/Account.svelte
+msgid "this session"
+msgstr "cette session"
+
+#: src/Account.svelte
+#: src/SignIn.svelte
+msgid "Username"
+msgstr "Nom d'utilisateur"
+
+#: src/Account.svelte
+msgid "Username and password"
+msgstr "Nom d'utilisateur et mot de passe"
+
+#: src/Adopt.svelte
+msgid "Containers and jails on this host that no stack owns (started by hand, a script, or another tool)."
+msgstr "Conteneurs et jails sur cet hôte qui n’appartiennent à aucune pile (démarrés à la main, par un script ou un autre outil)."
+
+#: src/Adopt.svelte
+msgid "Containers on this host that no stack owns (started by hand, a script, or another tool)."
+msgstr "Conteneurs sur cet hôte qui n’appartiennent à aucune pile (démarrés à la main, par un script ou un autre outil)."
+
+#: src/Adopt.svelte
+msgid "<0/> Adopting one turns what the engine recorded into a stack: same image, mounts, network address and name. <1/>"
+msgstr "<0/> En adopter un transforme ce que le moteur a enregistré en pile : même image, mêmes montages, même adresse réseau et même nom. <1/>"
+
+#. 0: overflowCategories.length
+#: src/AppStore.svelte
+msgid "More ({0})"
+msgstr "Plus ({0})"
+
+#: src/AutoUpdateOffer.svelte
+msgid "fjord can keep your apps up to date by itself."
+msgstr "fjord peut garder vos applications à jour automatiquement."
+
+#. 0: start; 1: end
+#: src/AutoUpdateOffer.svelte
+msgid "Each night between {0} and {1} it installs rebuilds and new minor versions, one app at a time, and rolls back any that fails. New major versions still wait for you. <0>Change the time</0>"
+msgstr "Chaque nuit entre {0} et {1}, il installe les reconstructions et les nouvelles versions mineures, une application à la fois, et annule celles qui échouent. Les nouvelles versions majeures vous attendent toujours. <0>Changer l’horaire</0>"
+
+#: src/AutoUpdateOffer.svelte
+msgid "Turn on for your app"
+msgstr "Activer pour votre application"
+
+#. 0: unasked.length
+#: src/AutoUpdateOffer.svelte
+msgid "Turn on for all {0} apps"
+msgstr "Activer pour les {0} applications"
+
+#: src/AutoUpdateOffer.svelte
+msgid "Not now"
+msgstr "Pas maintenant"
+
+#: src/CreateJail.svelte
+msgid "Enter a name to continue."
+msgstr "Saisissez un nom pour continuer."
+
+#: src/CreateJail.svelte
+msgid "Choose a base image to continue."
+msgstr "Choisissez une image de base pour continuer."
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+#: src/StackDetail.svelte
+#: src/StackDetail.svelte
+msgid "Roll another name"
+msgstr "Tirer un autre nom"
+
+#: src/CreateJail.svelte
+msgid "Create & open shell"
+msgstr "Créer et ouvrir le shell"
+
+#: src/CreateModeSwitch.svelte
+msgid "Full environment with shell, packages, and services"
+msgstr "Environnement complet avec shell, paquets et services"
+
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
+msgid "1 stopped"
+msgstr "1 arrêtée"
+
+#. 0: stoppedByYou
+#. 0: stoppedByYou
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
+msgid "{0} stopped"
+msgstr "{0} arrêtées"
+
+#: src/Dashboard.svelte
+msgid "0 running"
+msgstr "0 en marche"
+
+#. 0: runningCount
+#. 0: runningCount
+#: src/Dashboard.svelte
+#: src/Dashboard.svelte
+msgid "{0} running"
+msgstr "{0} en marche"
+
+#: src/Dashboard.svelte
+msgid "1 update available"
+msgstr "1 mise à jour disponible"
+
+#. 0: updateCount
+#: src/Dashboard.svelte
+msgid "{0} updates available"
+msgstr "{0} mises à jour disponibles"
+
+#: src/Networks.svelte
+msgid "<0/> New network"
+msgstr "<0/> Nouveau réseau"
+
+#: src/Networks.svelte
+msgid "No custom networks yet; create one to give stacks an address of their own."
+msgstr "Aucun réseau personnalisé pour le moment ; créez-en un pour donner une adresse dédiée à vos piles."
+
+#: src/Networks.svelte
+msgid "1 network not reachable from your LAN"
+msgstr "1 réseau non joignable depuis votre LAN"
+
+#. 0: privateNets.length
+#: src/Networks.svelte
+msgid "{0} networks not reachable from your LAN"
+msgstr "{0} réseaux non joignables depuis votre LAN"
+
+#: src/Sidebar.svelte
+msgid "Keyboard shortcuts (?)"
+msgstr "Raccourcis clavier (?)"
+
+#: src/SetupWizard.svelte
+msgid "Movies, TV, Music, Downloads, Ebooks, Photos as ready-made folder sets. Apps that want one of those folders pick it up at install instead of asking. Turn it off if this host isn't a media box."
+msgstr "Films, Séries, Musique, Téléchargements, Livres numériques, Photos comme ensembles de dossiers prêts à l'emploi. Les applications qui en ont besoin les reprennent à l'installation sans demander. Désactivez si cet hôte n'est pas un serveur multimédia."
+
+#: src/SetupWizard.svelte
+msgid "Storage, engines, catalogs, and defaults. Setup can be run again from Settings → General."
+msgstr "Stockage, moteurs, catalogues et valeurs par défaut. L'assistant peut être relancé depuis Paramètres → Général."
+
+#: src/Settings.svelte
+msgid "General"
+msgstr "Général"
+
+#: src/Settings.svelte
+msgid "Optional behaviors on top of the core. Homelab adds the Movies, TV, and Music presets under Storage → Folder sets and their automatic pick-up at install."
+msgstr "Comportements optionnels au-dessus du cœur. Homelab ajoute les préréglages Films, Séries et Musique sous Stockage → Ensembles de dossiers et leur reprise automatique à l'installation."
+
+#: src/Settings.svelte
+msgid "OS base image sources offered when creating a persistent jail, with version tags cached from each catalog."
+msgstr "Sources d'images de base proposées lors de la création d'une jail persistante, avec les étiquettes de version en cache pour chaque catalogue."
+
+#: src/Settings.svelte
+msgid "OS base image sources offered when creating a persistent container, with version tags cached from each catalog."
+msgstr "Sources d'images de base proposées lors de la création d'un conteneur persistant, avec les étiquettes de version en cache pour chaque catalogue."
+
+#: src/Volumes.svelte
+msgid "<0/> New volume"
+msgstr "<0/> Nouveau volume"
+
+#: src/Volumes.svelte
+msgid "No volumes"
+msgstr "Aucun volume"
+
+#: src/Volumes.svelte
+msgid "New volume"
+msgstr "Nouveau volume"

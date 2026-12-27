@@ -18,7 +18,9 @@
   // Stacks page it came from. initial: a list the caller already looked up,
   // shown at once instead of looking again.
   export let embedded = false;
+  export let hostOS = 'freebsd';
   export let initial: Candidate[] | null = null;
+  $: isFreeBSD = hostOS === 'freebsd';
   // An adopt is running: other adopt buttons, and the wizard's, wait.
   export let working = false;
   $: working = allBusy || !!busy;
@@ -115,16 +117,20 @@
 </script>
 
 <div class="h-full flex flex-col">
-  <div class="flex items-center justify-between gap-6 mb-4 shrink-0">
-    <div class="max-w-3xl">
+  <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 sm:gap-6 mb-4 shrink-0">
+    <div class="min-w-0 max-w-prose">
       <h2 class="text-2xl font-bold text-fjord-fg">{embedded ? 'Already running on this host' : 'Adopt existing containers'}</h2>
-      <div class="text-sm text-fjord-fg-dim">
-        Containers and jails on this host that no stack owns (started by hand, a script, or another tool).
+      <div class="text-sm text-fjord-fg-dim mt-0.5">
+        {#if isFreeBSD}
+          Containers and jails on this host that no stack owns (started by hand, a script, or another tool).
+        {:else}
+          Containers on this host that no stack owns (started by hand, a script, or another tool).
+        {/if}
         Adopting one turns what the engine recorded into a stack: same image, mounts, network address and name.
         {#if embedded}Nothing here has to be done now; the Stacks page can adopt them later.{/if}
       </div>
     </div>
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-2 shrink-0">
       {#if list.filter((c) => !c.error).length > 1}
         {#if confirmAll}
           <span class="text-xs text-fjord-fg-secondary max-w-xs">
@@ -146,7 +152,13 @@
           >
         {/if}
       {/if}
-      {#if !embedded}<button on:click={() => dispatch('back')} class="text-sm text-fjord-fg-muted hover:text-fjord-fg">← Stacks</button>{/if}
+      {#if !embedded}
+        <button
+          type="button"
+          on:click={() => dispatch('back')}
+          class="px-3 py-1.5 rounded-lg text-sm bg-fjord-border hover:bg-fjord-accent hover:text-white text-fjord-fg-secondary transition-colors"
+        >Back</button>
+      {/if}
     </div>
   </div>
 
@@ -164,7 +176,10 @@
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                   <span class="font-semibold text-fjord-fg">{c.name}</span>
-                  <span class="text-[10px] font-semibold uppercase tracking-wide {c.state === 'running' ? 'text-fjord-success' : 'text-fjord-fg-dim'}">{c.state}</span>
+                  <span class="inline-flex items-center gap-1 text-xs font-medium {c.state === 'running' ? 'text-fjord-success' : 'text-fjord-fg-dim'}">
+                    <span class="w-1.5 h-1.5 rounded-full {c.state === 'running' ? 'bg-fjord-success' : 'bg-fjord-neutral'}"></span>
+                    {c.state === 'running' ? 'Running' : c.state === 'exited' || c.state === 'stopped' ? 'Stopped' : c.state}
+                  </span>
                 </div>
                 {#if isProject(c)}
                   <div class="text-xs text-fjord-fg-dim truncate">

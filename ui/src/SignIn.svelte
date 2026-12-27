@@ -79,11 +79,11 @@
     {#if setup}
       <label class="block text-sm text-fjord-fg-secondary mb-1" for="signin-code">Setup code</label>
       <input id="signin-code" bind:this={first} bind:value={code} class="{input} font-mono uppercase" autocomplete="off" spellcheck="false" required />
-      <p class="text-xs text-fjord-fg-dim mt-1">On the host, as root:</p>
+      <p class="text-xs text-fjord-fg-muted mt-1">On the host, as root:</p>
       <code class="block mb-4 mt-0.5 text-xs font-mono text-fjord-fg-body select-all break-all">cat {state.setupCodePath}</code>
     {/if}
 
-    <label class="block text-sm text-fjord-fg-secondary mb-1" for="signin-user">User name</label>
+    <label class="block text-sm text-fjord-fg-secondary mb-1" for="signin-user">Username</label>
     {#if setup}
       <input id="signin-user" bind:value={user} class="{input} mb-4" autocomplete="username" required />
     {:else}

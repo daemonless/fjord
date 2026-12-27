@@ -166,7 +166,7 @@
           <div class="min-w-0 flex-1">
             <div class="text-sm text-fjord-fg-body" title={s.browser}>
               {browserName(s.browser)}
-              {#if s.current}<span class="ml-2 text-[10px] font-semibold uppercase tracking-wide text-fjord-success">this browser</span>{/if}
+              {#if s.current}<span class="ml-2 text-[10px] font-semibold uppercase tracking-wide text-fjord-success">this session</span>{/if}
             </div>
             <div class="text-xs text-fjord-fg-dim font-mono">{s.addr} · last used {when(s.lastUsed)}</div>
           </div>
@@ -189,12 +189,12 @@
       {/if}
     {/if}
 
-    <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">User name and password</h3>
+    <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Username and password</h3>
     <p class="text-xs text-fjord-fg-dim mb-3">Every other browser is signed out when you change them. Forgot the password? On the host, as root: <code class="font-mono">fjordd passwd</code></p>
-    <form on:submit|preventDefault={changePassword} class="grid grid-cols-[10rem_1fr] gap-x-4 gap-y-3 items-center">
+    <form on:submit|preventDefault={changePassword} class="grid grid-cols-1 sm:grid-cols-[10rem_1fr] gap-x-4 gap-y-3 items-center">
       <label class="text-sm text-fjord-fg-muted" for="acct-current">Current password</label>
       <input id="acct-current" type="password" bind:value={current} autocomplete="current-password" class={input} required />
-      <label class="text-sm text-fjord-fg-muted" for="acct-user">User name</label>
+      <label class="text-sm text-fjord-fg-muted" for="acct-user">Username</label>
       <input id="acct-user" bind:value={newUser} autocomplete="username" class={input} required />
       <label class="text-sm text-fjord-fg-muted" for="acct-new">New password</label>
       <div><input id="acct-new" type="password" bind:value={password} autocomplete="new-password" class={input} required /><PasswordStrength {password} /></div>

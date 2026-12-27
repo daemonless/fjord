@@ -18,15 +18,17 @@ export type DateFormat = {
   url?: string;
 };
 
+const cleanDash = (s: string) => s.replace(/\s*\u2014\s*/g, ', ');
+
 const ISO: DateFormat[] = catalog.formats
   .filter((f) => f.verdict === 'Approved')
   .map((f) => ({
     id: f.id,
     iso: true,
-    standard: f.standard,
-    description: f.description,
+    standard: cleanDash(f.standard),
+    description: cleanDash(f.description),
     format: f.format,
-    ref: f.reference.label,
+    ref: cleanDash(f.reference.label),
     url: f.reference.url,
   }));
 
