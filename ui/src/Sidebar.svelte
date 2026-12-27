@@ -3,11 +3,9 @@
   import { auth } from './auth';
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
-  import DistroMark from './DistroMark.svelte';
   import EngineMark from './EngineMark.svelte';
   import { fitMenu } from './fitMenu';
   import { appIcons, iconFor, tile, initial } from './appIcons';
-  import { stackJailDistro } from './jailDistro';
   import { hasActiveNotices } from './failureNotices';
   import {
     behind,
@@ -408,10 +406,8 @@
               <span class="w-2 h-2 rounded-full shrink-0 {dot(stack.status)}"></span>
               {#if iconFor($appIcons, stack)}
                 <img src={iconFor($appIcons, stack)} alt="" draggable="false" class="w-4 h-4 rounded shrink-0 object-contain" />
-              {:else if stack.state?.persistent_jail}
-                <DistroMark distro={stackJailDistro(stack, hostOS)} size={18} rounded="rounded" />
               {:else}
-                <span class="w-4 h-4 rounded shrink-0 flex items-center justify-center text-[8px] font-bold tracking-tighter text-fjord-fg" style="background:{tile(label(stack))}">{initial(label(stack))}</span>
+                <span class="w-4 h-4 rounded shrink-0 flex items-center justify-center text-[8px] font-bold tracking-tighter text-white" style="background:{tile(label(stack))}">{initial(label(stack))}</span>
               {/if}
               <span class="truncate">{label(stack)}</span>
               {#if stack.state?.persistent_jail}
