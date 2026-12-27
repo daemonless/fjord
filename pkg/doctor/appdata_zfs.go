@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/daemonless/fjord/pkg/dataset"
 )
@@ -55,21 +56,43 @@ func appDataZFSFix(ctx context.Context, loc string, plan dataset.LocationPlan) s
 	return fmt.Sprintf("# For new apps only (existing data in %s stays where it is unless moved):\nzfs create -o mountpoint=/containers %s/containers", clean, pool)
 }
 
-func appDataZFSCheck(ctx context.Context, loc string) (Check, bool) {
+func appDataZFSCheck(loc string) (Check, bool) {
 	loc = strings.TrimSpace(loc)
-	if loc == "" || !appDataHasZFS(ctx) {
+	if loc == "" {
 		return Check{}, false
 	}
-	plan := appDataPlanLoc(ctx, loc)
+	var (
+		mu     sync.Mutex
+		probed bool
+		hasZFS bool
+		plan   dataset.LocationPlan
+	)
+	loadPlan := func(pctx context.Context) (bool, dataset.LocationPlan) {
+		mu.Lock()
+		defer mu.Unlock()
+		if probed {
+			return hasZFS, plan
+		}
+		hasZFS = appDataHasZFS(pctx)
+		if hasZFS {
+			plan = appDataPlanLoc(pctx, loc)
+		}
+		probed = true
+		return hasZFS, plan
+	}
 	chk := Check{
 		ID:       "app-data-zfs",
 		Name:     "App data ZFS dataset",
 		Group:    "extras",
 		HostOnly: true,
 		Optional: true,
+		Action:   "Create ZFS dataset",
 		Why:      "fjord only snapshots dedicated ZFS datasets so a restore never touches the OS root. Putting your default App data folder on its own ZFS dataset gives every new app automatic restore points.",
 		Probe: func(pctx context.Context) (Status, string) {
-			p := appDataPlanLoc(pctx, loc)
+			z, p := loadPlan(pctx)
+			if !z {
+				return OK, "ZFS is not in use on this host"
+			}
 			if p.AlreadyDataset {
 				return OK, fmt.Sprintf("%s (%s)", loc, p.Dataset)
 			}
@@ -86,19 +109,35 @@ func appDataZFSCheck(ctx context.Context, loc string) (Check, bool) {
 			}
 			return Warn, fmt.Sprintf("%s is a plain folder; move it to a ZFS dataset so new apps get restore points", loc)
 		},
-		Fix: appDataZFSFix(ctx, loc, plan),
-	}
-	if plan.Creatable {
-		chk.Action = "Create ZFS dataset"
-		chk.Commands = []string{appDataZFSFix(ctx, loc, plan)}
-		chk.Install = func(ictx context.Context, w io.Writer) error {
+		FixFunc: func() string {
+			z, p := loadPlan(context.Background())
+			if !z {
+				return ""
+			}
+			return appDataZFSFix(context.Background(), loc, p)
+		},
+		Installed: func() bool {
+			z, p := loadPlan(context.Background())
+			return !z || !p.Creatable
+		},
+		Install: func(ictx context.Context, w io.Writer) error {
+			z, p := loadPlan(ictx)
+			if !z {
+				return fmt.Errorf("ZFS is not available on this host")
+			}
+			if !p.Creatable {
+				if p.Reason != "" {
+					return fmt.Errorf("cannot create ZFS dataset at %s: %s", loc, p.Reason)
+				}
+				return fmt.Errorf("cannot create ZFS dataset at %s", loc)
+			}
 			ds, err := appDataCreateLoc(ictx, loc)
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(w, "Created ZFS dataset %s at %s\n", ds, loc)
 			return nil
-		}
+		},
 	}
 	return chk, true
 }

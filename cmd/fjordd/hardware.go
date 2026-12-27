@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
@@ -11,7 +13,10 @@ import (
 	"github.com/daemonless/fjord/pkg/history"
 	"github.com/daemonless/fjord/pkg/manifest"
 	"github.com/daemonless/fjord/pkg/stack"
+	"gopkg.in/yaml.v3"
 )
+
+const freebsdPodmanGPUUnsupportedReason = "GPU passthrough on FreeBSD requires the AppJail engine."
 
 // gpuPlan carries both the app's hardware.gpu intent and this host's current
 // render-node GPU availability for the install wizard and stack Settings.
@@ -98,15 +103,134 @@ func buildGPUPlan(cfg *stack.GPUConfig, enabled bool, info doctor.GPUInfo) *gpuP
 
 var detectGPUFn = doctor.DetectGPU
 
-func stackGPUView(st *stack.Stack) *gpuPlan {
-	if st == nil || st.State == nil || (st.State.GPU == nil && !st.State.GPUEnabled) {
+func (s *server) stackEngine(st *stack.Stack) string {
+	if st != nil {
+		if eng := st.EngineName(); eng != "" {
+			return eng
+		}
+		if strings.TrimSpace(st.Director) != "" {
+			return "director"
+		}
+	}
+	if s != nil {
+		if eng := s.defaultEngine(); eng != "" {
+			return eng
+		}
+	}
+	return "podman"
+}
+
+// gpuSupportedForEngine reports whether host GPU render-node passthrough is
+// supported for eng on this host OS. On FreeBSD, Podman/ocijail cannot expose
+// /dev/dri/renderD* symlinks with group-writable 0660 permissions, so GPU
+// passthrough is gated to AppJail on FreeBSD while Linux Podman and FreeBSD
+// AppJail remain enabled.
+func (s *server) gpuSupportedForEngine(eng string) (bool, string) {
+	if eng == "" && s != nil {
+		eng = s.defaultEngine()
+	}
+	hostOS := runtime.GOOS
+	if s != nil {
+		hostOS = s.effectiveOS()
+	}
+	if hostOS == "freebsd" && eng == "podman" {
+		return false, freebsdPodmanGPUUnsupportedReason
+	}
+	return true, ""
+}
+
+func (s *server) buildGPUPlan(cfg *stack.GPUConfig, enabled bool, info doctor.GPUInfo, eng string) *gpuPlan {
+	plan := buildGPUPlan(cfg, enabled, info)
+	if plan == nil {
 		return nil
 	}
-	cfg := st.State.GPU
+	if ok, reason := s.gpuSupportedForEngine(eng); !ok {
+		plan.Available = false
+		plan.Mismatch = reason
+	}
+	return plan
+}
+
+// hasDirectorGPU reports whether any service in appjail-director.yml has a
+// devfs device rule exposing /dev/dri or /dev/drm.
+func hasDirectorGPU(directorYML string) bool {
+	if strings.TrimSpace(directorYML) == "" {
+		return false
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(directorYML), &doc); err != nil {
+		return false
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return false
+	}
+	root := doc.Content[0]
+	for _, name := range directorServiceNames(root) {
+		svc := directorService(root, name)
+		if svc == nil {
+			continue
+		}
+		for i := 0; i+1 < len(svc.Content); i += 2 {
+			if svc.Content[i].Value != "options" || svc.Content[i+1].Kind != yaml.SequenceNode {
+				continue
+			}
+			for _, n := range svc.Content[i+1].Content {
+				if n.Kind == yaml.MappingNode && len(n.Content) >= 2 && n.Content[0].Value == "device" {
+					r := strings.TrimSpace(n.Content[1].Value)
+					if isAppJailGPUDevfsRule(r) || r == "path dri" || r == "path drm" || strings.HasPrefix(r, "path dri/") {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func stackHasGPUOnDisk(st *stack.Stack) bool {
+	if st == nil {
+		return false
+	}
+	if strings.TrimSpace(st.Director) != "" {
+		return hasDirectorGPU(st.Director)
+	}
+	return composepkg.HasServiceGPU(st.Compose)
+}
+
+func (s *server) resolveStackGPUConfig(ctx context.Context, st *stack.Stack) *stack.GPUConfig {
+	if st == nil || st.State == nil {
+		return nil
+	}
+	if st.State.GPU != nil {
+		return st.State.GPU
+	}
+	if st.State.PersistentJail || st.State.Origin.AppID == "" || s == nil {
+		return nil
+	}
+	raw, err := s.originManifest(ctx, st)
+	if err != nil {
+		return nil
+	}
+	m, err := manifest.Parse(string(raw))
+	if err != nil || m.Hardware == nil || m.Hardware.GPU == nil {
+		return nil
+	}
+	return stackGPUFromManifest(m.Hardware.GPU)
+}
+
+func (s *server) stackGPUView(ctx context.Context, st *stack.Stack) *gpuPlan {
+	if st == nil || st.State == nil || st.State.PersistentJail {
+		return nil
+	}
+	enabled := stackHasGPUOnDisk(st)
+	cfg := s.resolveStackGPUConfig(ctx, st)
+	if cfg == nil && !enabled {
+		return nil
+	}
 	if cfg == nil {
 		cfg = &stack.GPUConfig{Mode: "optional"}
 	}
-	return buildGPUPlan(cfg, st.State.GPUEnabled, detectGPUFn())
+	return s.buildGPUPlan(cfg, enabled, detectGPUFn(), s.stackEngine(st))
 }
 
 // stackGPU handles POST /api/stacks/<name>/gpu {"enabled": bool}.
@@ -136,12 +260,18 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 		http.Error(w, "host GPU toggle is not supported for persistent jails", http.StatusBadRequest)
 		return
 	}
-	cfg := st.State.GPU
+	cfg := s.resolveStackGPUConfig(r.Context(), st)
 	if cfg == nil {
 		cfg = &stack.GPUConfig{Mode: "optional"}
 	}
+	eng := s.stackEngine(st)
+	supported, unsupReason := s.gpuSupportedForEngine(eng)
 	info := detectGPUFn()
 	if req.Enabled {
+		if !supported {
+			http.Error(w, unsupReason, http.StatusConflict)
+			return
+		}
 		if !info.Available {
 			http.Error(w, "no GPU render node (/dev/dri/renderD*) is available on this host", http.StatusConflict)
 			return
@@ -153,7 +283,7 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 		if !s.requireStepUp(w, r) {
 			return
 		}
-	} else if cfg.Mode == "required" {
+	} else if cfg.Mode == "required" && supported {
 		http.Error(w, "required host GPU cannot be disabled for this app", http.StatusConflict)
 		return
 	}
@@ -214,5 +344,5 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 		})
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(buildGPUPlan(cfg, req.Enabled, info))
+	json.NewEncoder(w).Encode(s.buildGPUPlan(cfg, req.Enabled, info, eng))
 }

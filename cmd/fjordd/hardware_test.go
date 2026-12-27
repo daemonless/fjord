@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/daemonless/fjord/pkg/catalog"
 	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/stack"
 	"gopkg.in/yaml.v3"
@@ -139,7 +141,7 @@ func TestStackGPUPersistsStateAndCompose(t *testing.T) {
 
 	root := t.TempDir()
 	mgr := stack.NewManager(filepath.Join(root, "stacks"))
-	s := &server{manager: mgr, fjordRoot: root}
+	s := &server{manager: mgr, fjordRoot: root, hostOSOverride: "linux", defEngine: "podman"}
 
 	st := &stack.Stack{
 		Name: "birdnet",
@@ -315,7 +317,7 @@ func TestStackGPUNativeDirectorAndPersistentJailGuard(t *testing.T) {
 
 	root := t.TempDir()
 	mgr := stack.NewManager(filepath.Join(root, "stacks"))
-	s := &server{manager: mgr, fjordRoot: root}
+	s := &server{manager: mgr, fjordRoot: root, hostOSOverride: "linux", defEngine: "podman"}
 
 	// Native AppJail stack (empty Compose, non-empty Director) succeeds atomically.
 	native := &stack.Stack{
@@ -366,5 +368,256 @@ func TestStackGPUNativeDirectorAndPersistentJailGuard(t *testing.T) {
 	s.stackGPU(rr2, req2, "devbox")
 	if rr2.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on persistent jail gpu toggle, got %d body=%q", rr2.Code, rr2.Body.String())
+	}
+}
+
+func TestGPUEngineGatingFreeBSDvsLinux(t *testing.T) {
+	origDetect := detectGPUFn
+	t.Cleanup(func() { detectGPUFn = origDetect })
+	detectGPUFn = func() doctor.GPUInfo {
+		return doctor.GPUInfo{
+			Available: true,
+			Hardware:  true,
+			Vendor:    "Intel",
+			Devices:   []string{"/dev/dri/renderD128", "/dev/drm/128"},
+			GIDs:      []int{44},
+		}
+	}
+
+	cfg := &stack.GPUConfig{Mode: "optional", Vendors: []string{"intel"}}
+	info := detectGPUFn()
+
+	// FreeBSD + Podman: gated to AppJail.
+	fb := &server{hostOSOverride: "freebsd", defEngine: "podman"}
+	if ok, reason := fb.gpuSupportedForEngine("podman"); ok || !strings.Contains(reason, "AppJail") {
+		t.Fatalf("FreeBSD podman gpuSupportedForEngine = (%v, %q), want (false, AppJail reason)", ok, reason)
+	}
+	pFBPodman := fb.buildGPUPlan(cfg, true, info, "podman")
+	if pFBPodman.Available || !strings.Contains(pFBPodman.Mismatch, "AppJail") {
+		t.Fatalf("FreeBSD podman buildGPUPlan = %+v, want unavailable with AppJail mismatch", pFBPodman)
+	}
+
+	// FreeBSD + AppJail: supported.
+	if ok, reason := fb.gpuSupportedForEngine("appjail"); !ok || reason != "" {
+		t.Fatalf("FreeBSD appjail gpuSupportedForEngine = (%v, %q), want (true, \"\")", ok, reason)
+	}
+	pFBAppJail := fb.buildGPUPlan(cfg, true, info, "appjail")
+	if !pFBAppJail.Available || pFBAppJail.Mismatch != "" {
+		t.Fatalf("FreeBSD appjail buildGPUPlan = %+v, want available", pFBAppJail)
+	}
+
+	// Linux + Podman: supported.
+	lx := &server{hostOSOverride: "linux", defEngine: "podman"}
+	if ok, reason := lx.gpuSupportedForEngine("podman"); !ok || reason != "" {
+		t.Fatalf("Linux podman gpuSupportedForEngine = (%v, %q), want (true, \"\")", ok, reason)
+	}
+	pLxPodman := lx.buildGPUPlan(cfg, true, info, "podman")
+	if !pLxPodman.Available || pLxPodman.Mismatch != "" {
+		t.Fatalf("Linux podman buildGPUPlan = %+v, want available", pLxPodman)
+	}
+
+	// Day-2 stackGPU on FreeBSD Podman rejects enable (409) but allows disabling
+	// an already-enabled GPU config cleanly (200).
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	fb.manager = mgr
+	fb.fjordRoot = root
+
+	st := &stack.Stack{
+		Name: "jellyfin",
+		Compose: `services:
+  jellyfin:
+    image: ghcr.io/daemonless/jellyfin:latest
+    devices:
+      - /dev/drm/128:/dev/drm/128
+    group_add:
+      - "44"
+    environment:
+      VIDEO_GID: "44"
+`,
+	}
+	if err := mgr.Save(st); err != nil {
+		t.Fatalf("save stack: %v", err)
+	}
+	if err := mgr.SaveState("jellyfin", &stack.State{
+		Engine:     "podman",
+		GPU:        cfg,
+		GPUEnabled: true,
+	}); err != nil {
+		t.Fatalf("save state: %v", err)
+	}
+
+	// Enabling on FreeBSD Podman is refused with 409 and AppJail message.
+	enReq := httptest.NewRequest(http.MethodPost, "/api/stacks/jellyfin/gpu", bytes.NewReader([]byte(`{"enabled":true}`)))
+	enRR := httptest.NewRecorder()
+	fb.stackGPU(enRR, enReq, "jellyfin")
+	if enRR.Code != http.StatusConflict || !strings.Contains(enRR.Body.String(), "AppJail") {
+		t.Fatalf("FreeBSD podman enable = (%d, %q), want 409 mentioning AppJail", enRR.Code, enRR.Body.String())
+	}
+
+	// Disabling an already-enabled FreeBSD Podman stack succeeds cleanly.
+	disReq := httptest.NewRequest(http.MethodPost, "/api/stacks/jellyfin/gpu", bytes.NewReader([]byte(`{"enabled":false}`)))
+	disRR := httptest.NewRecorder()
+	fb.stackGPU(disRR, disReq, "jellyfin")
+	if disRR.Code != http.StatusOK {
+		t.Fatalf("FreeBSD podman disable = (%d, %q), want 200", disRR.Code, disRR.Body.String())
+	}
+	reloaded, err := mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if strings.Contains(reloaded.Compose, "/dev/drm/128") || strings.Contains(reloaded.Compose, "VIDEO_GID") {
+		t.Fatalf("expected GPU removed from compose after FreeBSD podman disable:\n%s", reloaded.Compose)
+	}
+}
+
+func TestStackGPUViewBackfillAndDiskTruth(t *testing.T) {
+	origDetect := detectGPUFn
+	t.Cleanup(func() { detectGPUFn = origDetect })
+	detectGPUFn = func() doctor.GPUInfo {
+		return doctor.GPUInfo{
+			Available: true,
+			Hardware:  true,
+			Vendor:    "Intel",
+			Devices:   []string{"/dev/dri/renderD128"},
+			GIDs:      []int{992},
+		}
+	}
+
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+
+	// Seed a catalog manifest for jellyfin declaring optional GPU support.
+	catDir := filepath.Join(root, "catalog")
+	srcDir := filepath.Join(catDir, "default")
+	if err := os.MkdirAll(filepath.Join(srcDir, "manifests"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rawCat, _ := json.Marshal(map[string]any{
+		"apps": []map[string]any{{"id": "jellyfin", "name": "Jellyfin"}},
+	})
+	if err := os.WriteFile(filepath.Join(srcDir, "catalog.json"), rawCat, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const jfManifest = `name: jellyfin
+services:
+  jellyfin:
+    image: ghcr.io/example/jellyfin:latest
+x-fjord:
+  hardware:
+    gpu:
+      mode: optional
+      vendors:
+        - intel
+      api:
+        - vaapi
+`
+	if err := os.WriteFile(filepath.Join(srcDir, "manifests", "jellyfin.yaml"), []byte(jfManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat := catalog.New(catDir, []catalog.Source{{ID: "default", Name: "default", URL: "http://example.invalid/cat"}})
+
+	s := &server{
+		manager:        mgr,
+		cat:            cat,
+		fjordRoot:      root,
+		hostOSOverride: "linux",
+		defEngine:      "podman",
+	}
+
+	// (a) v0.5.1 catalog stack with State.GPU == nil exposes stackGPUView without mutating state.json.
+	v051 := &stack.Stack{
+		Name: "jellyfin",
+		Compose: `services:
+  jellyfin:
+    image: ghcr.io/example/jellyfin:latest
+`,
+	}
+	if err := mgr.Save(v051); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("jellyfin", &stack.State{
+		Engine: "podman",
+		Origin: stack.OriginInfo{Type: "catalog", AppID: "jellyfin", Catalog: "default"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := s.stackGPUView(context.Background(), loaded)
+	if view == nil || view.Mode != "optional" || !view.Available || view.Enabled {
+		t.Fatalf("v0.5.1 backfill stackGPUView = %+v, want optional/available/disabled", view)
+	}
+	// Reading stackGPUView must not mutate state.json on disk.
+	afterRead, _ := mgr.LoadState("jellyfin")
+	if afterRead.GPU != nil {
+		t.Fatalf("stackGPUView mutated state.json on read: %+v", afterRead.GPU)
+	}
+
+	// Toggling GPU caches State.GPU on disk.
+	req := httptest.NewRequest(http.MethodPost, "/api/stacks/jellyfin/gpu", bytes.NewReader([]byte(`{"enabled":true}`)))
+	rr := httptest.NewRecorder()
+	s.stackGPU(rr, req, "jellyfin")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("enable GPU on v0.5.1 stack = (%d, %q)", rr.Code, rr.Body.String())
+	}
+	afterToggle, _ := mgr.LoadState("jellyfin")
+	if afterToggle.GPU == nil || len(afterToggle.GPU.Vendors) != 1 || afterToggle.GPU.Vendors[0] != "intel" {
+		t.Fatalf("expected State.GPU cached on toggle, got %+v", afterToggle.GPU)
+	}
+
+	// (b) Manually removing /dev/dri from compose.yaml updates stackGPUView.Enabled to false
+	// even though state.json still has stale GPUEnabled=true.
+	edited, err := mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viewOn := s.stackGPUView(context.Background(), edited); viewOn == nil || !viewOn.Enabled {
+		t.Fatalf("expected Enabled=true when /dev/dri is present, got %+v", viewOn)
+	}
+	edited.Compose = `services:
+  jellyfin:
+    image: ghcr.io/example/jellyfin:latest
+`
+	if err := mgr.Save(edited); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.State.GPUEnabled {
+		t.Fatalf("precondition failed: expected stale state.json GPUEnabled=true")
+	}
+	viewOff := s.stackGPUView(context.Background(), reloaded)
+	if viewOff == nil || viewOff.Enabled {
+		t.Fatalf("expected Enabled=false after manual /dev/dri removal, got %+v", viewOff)
+	}
+
+	// Director-backed stack derives Enabled from appjail-director.yml on disk.
+	aj := &stack.Stack{
+		Name: "aj-jf",
+		Director: `services:
+  jellyfin:
+    name: jellyfin
+    options:
+      - device: path dri unhide mode 0755
+`,
+		State: &stack.State{
+			Engine:     "appjail",
+			GPU:        &stack.GPUConfig{Mode: "optional"},
+			GPUEnabled: false, // stale false on disk
+		},
+	}
+	fb := &server{hostOSOverride: "freebsd", defEngine: "appjail"}
+	if v := fb.stackGPUView(context.Background(), aj); v == nil || !v.Enabled {
+		t.Fatalf("expected AppJail director GPU Enabled=true from disk, got %+v", v)
+	}
+	aj.Director = "services:\n  jellyfin:\n    name: jellyfin\n"
+	aj.State.GPUEnabled = true // stale true on disk
+	if v := fb.stackGPUView(context.Background(), aj); v == nil || v.Enabled {
+		t.Fatalf("expected AppJail director GPU Enabled=false after rule removal, got %+v", v)
 	}
 }

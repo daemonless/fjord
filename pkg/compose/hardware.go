@@ -96,8 +96,15 @@ func SetServiceGPU(composeYAML string, targetServices []string, enabled bool, de
 			if updateSeqRemove(svc, "devices", isGPUDeviceMapping) {
 				changed = true
 			}
-			if len(gidSet) > 0 {
-				if updateSeqRemove(svc, "group_add", func(s string) bool { return gidSet[strings.TrimSpace(s)] }) {
+			dropGIDs := make(map[string]bool, len(gidSet)+1)
+			for g := range gidSet {
+				dropGIDs[g] = true
+			}
+			if existingGID := getServiceEnvKey(svc, "VIDEO_GID"); existingGID != "" {
+				dropGIDs[existingGID] = true
+			}
+			if len(dropGIDs) > 0 {
+				if updateSeqRemove(svc, "group_add", func(s string) bool { return dropGIDs[strings.TrimSpace(s)] }) {
 					changed = true
 				}
 			} else {
@@ -117,6 +124,77 @@ func SetServiceGPU(composeYAML string, targetServices []string, enabled bool, de
 		return composeYAML, nil
 	}
 	return encodeRoot(root)
+}
+
+// HasServiceGPU reports whether any service in composeYAML maps a /dev/dri or
+// /dev/drm device node.
+func HasServiceGPU(composeYAML string) bool {
+	if strings.TrimSpace(composeYAML) == "" {
+		return false
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(composeYAML), &doc); err != nil {
+		return false
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return false
+	}
+	services := mapGet(doc.Content[0], "services")
+	if services == nil || services.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(services.Content); i += 2 {
+		svc := deref(services.Content[i+1])
+		if svc == nil || svc.Kind != yaml.MappingNode {
+			continue
+		}
+		devs := mapGet(svc, "devices")
+		if devs == nil || devs.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, n := range devs.Content {
+			switch n.Kind {
+			case yaml.ScalarNode:
+				if hasGPUDeviceMapping(n.Value) {
+					return true
+				}
+			case yaml.MappingNode:
+				if src := mapGet(n, "source"); src != nil && hasGPUDeviceMapping(src.Value) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasGPUDeviceMapping(spec string) bool {
+	spec = strings.TrimSpace(spec)
+	host, _, _ := strings.Cut(spec, ":")
+	host = strings.TrimSpace(host)
+	return host == "/dev/dri" || strings.HasPrefix(host, "/dev/dri/") ||
+		host == "/dev/drm" || strings.HasPrefix(host, "/dev/drm/")
+}
+
+func getServiceEnvKey(svc *yaml.Node, key string) string {
+	env := mapGet(svc, "environment")
+	if env == nil {
+		return ""
+	}
+	switch env.Kind {
+	case yaml.MappingNode:
+		if cur := mapGet(env, key); cur != nil {
+			return strings.TrimSpace(cur.Value)
+		}
+	case yaml.SequenceNode:
+		prefix := key + "="
+		for _, n := range env.Content {
+			if strings.HasPrefix(n.Value, prefix) {
+				return strings.TrimSpace(strings.TrimPrefix(n.Value, prefix))
+			}
+		}
+	}
+	return ""
 }
 
 func formatGPUDeviceMappings(devices []string) []string {

@@ -240,12 +240,20 @@ type indexEntry struct {
 	} `json:"platform"`
 }
 
-// pickPlatform chooses the host's entry: exact os/arch first, then arch
-// alone (an index that names no OS, or a Linux image on the Linuxulator).
+// pickPlatform chooses the host's entry: exact os/arch first, then
+// linux/<goarch> on FreeBSD (for Linuxulator images), then arch alone (an
+// index that names no OS).
 func pickPlatform(ms []indexEntry, goos, goarch string) string {
 	for _, m := range ms {
 		if m.Platform.OS == goos && m.Platform.Architecture == goarch {
 			return m.Digest
+		}
+	}
+	if goos == "freebsd" {
+		for _, m := range ms {
+			if m.Platform.OS == "linux" && m.Platform.Architecture == goarch {
+				return m.Digest
+			}
 		}
 	}
 	for _, m := range ms {

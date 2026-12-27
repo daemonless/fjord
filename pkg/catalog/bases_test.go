@@ -48,3 +48,64 @@ func TestCacheBases(t *testing.T) {
 		t.Fatalf("BaseCount(LocalID) = %d, want 3", got)
 	}
 }
+
+func TestCacheBasesConfiguredSourcesWinOverLocalSeed(t *testing.T) {
+	dir := t.TempDir()
+	// Stale local seed has an older tag list for base-rcd plus a seed-only repo.
+	seed := `{
+		"os": ["freebsd"],
+		"bases": [
+			{"id": "base-rcd", "name": "Stale Seed", "repo": "ghcr.io/daemonless/base-rcd", "default_tag": "14", "tags": ["14"]},
+			{"id": "seed-only", "name": "Seed Only", "repo": "ghcr.io/example/seed-only", "default_tag": "1", "tags": ["1"]}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "catalog.json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enabled configured source has fresher tags for base-rcd.
+	freshDir := filepath.Join(dir, "bases-freebsd")
+	if err := os.MkdirAll(freshDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fresh := `{
+		"kind": "bases",
+		"os": ["freebsd"],
+		"bases": [
+			{"id": "base-rcd", "name": "Fresh Source", "repo": "ghcr.io/daemonless/base-rcd", "default_tag": "15", "tags": ["15", "15-pkg"]}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(freshDir, "catalog.json"), []byte(fresh), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disabled source must be ignored even if listed first.
+	disabledDir := filepath.Join(dir, "disabled-bases")
+	if err := os.MkdirAll(disabledDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	disabled := `{
+		"kind": "bases",
+		"bases": [
+			{"id": "base-rcd", "name": "Disabled Source", "repo": "ghcr.io/daemonless/base-rcd", "default_tag": "99", "tags": ["99"]}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(disabledDir, "catalog.json"), []byte(disabled), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := New(dir, []Source{
+		{ID: "disabled-bases", Name: "Disabled", Disabled: true},
+		{ID: "bases-freebsd", Name: "FreeBSD Bases"},
+	})
+	got := c.Bases(nil)
+	if len(got) != 2 {
+		t.Fatalf("Bases() len = %d (%+v), want 2", len(got), got)
+	}
+	if got[0].Name != "Fresh Source" || got[0].Catalog != "bases-freebsd" || got[0].DefaultTag != "15" {
+		t.Fatalf("Bases()[0] = %+v, want Fresh Source from bases-freebsd", got[0])
+	}
+	if got[1].ID != "seed-only" || got[1].Catalog != LocalID {
+		t.Fatalf("Bases()[1] = %+v, want seed-only from local", got[1])
+	}
+}

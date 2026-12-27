@@ -4,11 +4,16 @@
   "title": "Fjord Catalog",
   "description": "Schema for Fjord catalog.json",
   "type": "object",
-  "required": ["catalog_name", "fjord_version", "maintainer", "generated", "apps"],
+  "required": ["catalog_name", "fjord_version", "maintainer", "generated"],
+  "anyOf": [
+    { "required": ["apps"] },
+    { "required": ["bases"] }
+  ],
   "properties": {
     "catalog_name": { "type": "string" },
     "fjord_version": { "type": "string" },
     "catalog_version": { "type": "string" },
+    "kind": { "type": "string", "enum": ["apps", "bases"] },
     "maintainer": { "type": "string" },
     "icon": { "type": "string" },
     "os": {
@@ -16,6 +21,31 @@
       "items": { "type": "string" }
     },
     "generated": { "type": "string", "format": "date-time" },
+    "bases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "repo"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9._-]+$" },
+          "name": { "type": "string" },
+          "group": { "type": "string" },
+          "repo": { "type": "string", "minLength": 1 },
+          "description": { "type": "string" },
+          "recommended": { "type": "boolean" },
+          "default_tag": { "type": "string" },
+          "tags": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "os": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "keep_alive": { "type": "boolean" }
+        }
+      }
+    },
     "apps": {
       "type": "array",
       "items": {

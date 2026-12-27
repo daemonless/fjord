@@ -376,7 +376,7 @@ func (s *server) stackDetail(w http.ResponseWriter, r *http.Request, name string
 		Restart:         s.restartViewOf(st, loadSettings(s.fjordRoot)),
 		Recovery:        s.recoveryViewOf(st),
 		LinuxCompat:     s.isStackLinuxCompat(st),
-		GPU:             stackGPUView(st),
+		GPU:             s.stackGPUView(r.Context(), st),
 	})
 }
 

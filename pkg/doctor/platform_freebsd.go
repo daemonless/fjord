@@ -214,7 +214,7 @@ func platform(cfg Config) platformInfo {
 	if backend == "netavark" {
 		checks = forNetavark(checks, dnsPath)
 	}
-	if chk, ok := appDataZFSCheck(context.Background(), cfg.AppData); ok {
+	if chk, ok := appDataZFSCheck(cfg.AppData); ok {
 		checks = append(checks, chk)
 	}
 	return platformInfo{os: "freebsd", mode: mode, canInstall: pkgErr == nil, checks: checks}
@@ -1489,13 +1489,21 @@ func linuxulatorCheck() Check {
 		},
 		Install: installLinuxulator,
 		Installed: func() bool {
-			if !linuxulatorHasKldstat() {
-				return false
-			}
-			miss, err := linuxulatorMissingModules(context.Background(), runtime.GOARCH, linuxulatorKldCheck)
-			return err == nil && len(miss) == 0
+			return linuxulatorInstalledWith(context.Background(), runtime.GOARCH, linuxulatorHasKldstat(), linuxulatorKldCheck, linuxulatorSysctlRead)
 		},
 	}
+}
+
+func linuxulatorInstalledWith(ctx context.Context, arch string, hasKldstat bool, kldCheck kldCheckFunc, sysctlRead sysctlReadFunc) bool {
+	if !hasKldstat {
+		return false
+	}
+	miss, err := linuxulatorMissingModules(ctx, arch, kldCheck)
+	if err != nil || len(miss) > 0 {
+		return false
+	}
+	inotify, _ := sysctlRead(ctx, "vfs.inotify.max_user_instances")
+	return strings.TrimSpace(inotify) != "-1"
 }
 
 func linuxulatorProbe(ctx context.Context) (Status, string) {
@@ -1516,10 +1524,8 @@ func linuxulatorProbeWith(ctx context.Context, arch string, hasKldstat bool, kld
 
 func linuxulatorArchModule(arch string) (string, []string) {
 	switch arch {
-	case "amd64":
+	case "amd64", "arm64":
 		return "linux64", []string{"linux64elf"}
-	case "arm64":
-		return "linux", []string{"linux64elf", "linuxelf"}
 	default:
 		return "", nil
 	}
@@ -1583,11 +1589,18 @@ func linuxulatorFix(arch string, hasKldstat bool, kldCheck kldCheckFunc, sysctlR
 			}
 		}
 		if len(fsMiss) > 0 {
-			lines = append(lines, "kldload -n "+strings.Join(fsMiss, " "))
+			lines = append(lines,
+				"kldload -n "+strings.Join(fsMiss, " "),
+				"# persist across reboots (or add matching entries in /etc/fstab):",
+				`sysrc kld_list+="`+strings.Join(fsMiss, " ")+`"`,
+			)
 		}
 	}
 	if strings.TrimSpace(inotify) == "-1" {
-		lines = append(lines, "sysctl vfs.inotify.max_user_instances=256")
+		lines = append(lines,
+			"sysctl vfs.inotify.max_user_instances=256",
+			"echo 'vfs.inotify.max_user_instances=256' >> "+sysctlConf,
+		)
 	}
 	if len(lines) == 0 {
 		return "sysrc linux_enable=YES\nservice linux start"
@@ -1596,16 +1609,17 @@ func linuxulatorFix(arch string, hasKldstat bool, kldCheck kldCheckFunc, sysctlR
 }
 
 func installLinuxulator(ctx context.Context, w io.Writer) error {
-	return installLinuxulatorWith(ctx, w, linuxulatorKldCheck, linuxulatorRunShown)
+	return installLinuxulatorWith(ctx, w, linuxulatorKldCheck, linuxulatorSysctlRead, linuxulatorRunShown, sysctlConf)
 }
 
-func installLinuxulatorWith(ctx context.Context, w io.Writer, kldCheck kldCheckFunc, runCmd cmdRunnerFunc) error {
+func installLinuxulatorWith(ctx context.Context, w io.Writer, kldCheck kldCheckFunc, sysctlRead sysctlReadFunc, runCmd cmdRunnerFunc, sysctlPath string) error {
 	if err := runCmd(ctx, w, nil, "sysrc", "linux_enable=YES"); err != nil {
 		return err
 	}
 	if err := runCmd(ctx, w, nil, "service", "linux", "start"); err != nil {
 		return err
 	}
+	var fsLoaded []string
 	for _, mod := range []string{"linprocfs", "linsysfs", "fdescfs", "tmpfs"} {
 		loaded, err := kldCheck(ctx, mod, mod)
 		if err != nil {
@@ -1615,6 +1629,20 @@ func installLinuxulatorWith(ctx context.Context, w io.Writer, kldCheck kldCheckF
 			if err := runCmd(ctx, w, nil, "kldload", mod); err != nil {
 				return err
 			}
+			fsLoaded = append(fsLoaded, mod)
+		}
+	}
+	if len(fsLoaded) > 0 {
+		if err := runCmd(ctx, w, nil, "sysrc", "kld_list+="+strings.Join(fsLoaded, " ")); err != nil {
+			return err
+		}
+	}
+	if inotify, _ := sysctlRead(ctx, "vfs.inotify.max_user_instances"); strings.TrimSpace(inotify) == "-1" {
+		if err := runCmd(ctx, w, nil, "sysctl", "vfs.inotify.max_user_instances=256"); err != nil {
+			return err
+		}
+		if err := keepSysctl(w, sysctlPath, "vfs.inotify.max_user_instances", "256"); err != nil {
+			return err
 		}
 	}
 	return nil

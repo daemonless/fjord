@@ -145,7 +145,7 @@ func (s *server) handleInstallSize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON payload", 400)
 		return
 	}
-	images, err := installImages(req, s.cat.AppImage(req.AppID))
+	images, err := installImages(req, s.cat.AppImageFor(req.Catalog, req.AppID))
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return

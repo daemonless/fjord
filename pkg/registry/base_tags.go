@@ -107,7 +107,7 @@ var (
 	baseDateRe  = regexp.MustCompile(`(?:^|[-._])(19|20)\d{6}(?:$|[-._])`)
 	baseArchRe  = regexp.MustCompile(`(?i)-(amd64|arm64|aarch64|ppc64le|s390x|x86_64|armhf|armv7|i386|386|riscv64)$`)
 	baseNoiseRe = regexp.MustCompile(`(?i)(^sha256-|\.(sig|att|sbom)$|beta|alpha|rc\d|prerelease|snap|snapshot|nightly|kitten|backports|experimental|modular|branched|heisenbug|-RELEASE-|^\d+\.\d+p\d+$|^\d+\.\d+-[A-Za-z0-9]+-\d+\.\d+)`)
-	baseNumRe   = regexp.MustCompile(`^(\d+)(?:\.(\d+))?(?:-(latest|quarterly|slim|minimal))?$`)
+	baseNumRe   = regexp.MustCompile(`^(\d+)(?:\.(\d+))?(?:-(latest|quarterly|slim|minimal|pkg-latest|pkg))?$`)
 
 	baseNamedOrder = map[string]int{
 		"latest":      0,
@@ -125,11 +125,13 @@ var (
 	}
 
 	baseSuffixOrder = map[string]int{
-		"":          0,
-		"slim":      1,
-		"minimal":   1,
-		"latest":    2,
-		"quarterly": 3,
+		"":           0,
+		"slim":       1,
+		"minimal":    1,
+		"latest":     2,
+		"quarterly":  3,
+		"pkg":        4,
+		"pkg-latest": 5,
 	}
 )
 
@@ -140,10 +142,32 @@ type majorTag struct {
 }
 
 type minorTag struct {
-	maj int
-	min int
-	suf string
-	tag string
+	maj    int
+	min    int
+	minStr string
+	suf    string
+	tag    string
+}
+
+func isUbuntuSeries(minors []minorTag) bool {
+	if len(minors) < 2 {
+		return false
+	}
+	matched := 0
+	hasLTS := false
+	for _, m := range minors {
+		if m.maj >= 10 && m.maj <= 99 && (m.minStr == "04" || m.minStr == "10") {
+			matched++
+			if m.maj%2 == 0 && m.minStr == "04" {
+				hasLTS = true
+			}
+		}
+	}
+	return hasLTS && matched*5 >= len(minors)*4
+}
+
+func isUbuntuLTS(m minorTag) bool {
+	return m.maj >= 10 && m.maj <= 99 && m.maj%2 == 0 && m.minStr == "04"
 }
 
 // FilterBaseTags selects a clean, short, newest-first list of OS base image
@@ -177,7 +201,7 @@ func FilterBaseTags(tags []string, preferred string) []string {
 				if err != nil {
 					continue
 				}
-				minors = append(minors, minorTag{maj: maj, min: minv, suf: suf, tag: t})
+				minors = append(minors, minorTag{maj: maj, min: minv, minStr: m[2], suf: suf, tag: t})
 			}
 			seen[t] = true
 			continue
@@ -212,12 +236,19 @@ func FilterBaseTags(tags []string, preferred string) []string {
 	}
 
 	var outMin []string
-	// Include minor releases when the repo has 0 or 1 major channel (e.g.
-	// Alpine 3 + 3.25..3.22, Daemonless 15 + 15.2/15.1, Ubuntu 26.04..24.04,
+	// Include minor releases when the repo has 0, 1, or 2 major channels (e.g.
+	// Alpine 3 + 3.25..3.22, Daemonless 15/14 + 15.2/15.1, Ubuntu 26.04..22.04,
 	// FreeBSD 15.2..14.4). Multi-major distros (Debian, Rocky, Alma, Fedora)
 	// already expose clean major channels without crowding out latest.
-	if len(topMajNums) <= 1 {
+	if len(topMajNums) <= 2 {
+		ubuntuSeries := len(outMaj) == 0 && isUbuntuSeries(minors)
 		sort.Slice(minors, func(i, j int) bool {
+			if ubuntuSeries {
+				li, lj := isUbuntuLTS(minors[i]), isUbuntuLTS(minors[j])
+				if li != lj {
+					return li
+				}
+			}
 			if minors[i].maj != minors[j].maj {
 				return minors[i].maj > minors[j].maj
 			}
@@ -232,7 +263,7 @@ func FilterBaseTags(tags []string, preferred string) []string {
 		})
 		topMinPairs := map[[2]int]bool{}
 		for _, m := range minors {
-			if len(outMaj) > 0 && m.suf != "" {
+			if len(outMaj) > 0 && m.suf != "" && m.suf != "pkg" && m.suf != "pkg-latest" {
 				continue
 			}
 			pair := [2]int{m.maj, m.min}

@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/daemonless/fjord/pkg/catalog"
 )
 
 const sizeManifest = `services:
@@ -104,5 +112,53 @@ func TestCachedImageSize(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("%d registry calls, want 2", calls)
+	}
+}
+
+func TestHandleInstallSizeUsesCatalogScopedImage(t *testing.T) {
+	dir := t.TempDir()
+	for id, body := range map[string]string{
+		"cat-a": `{"apps":[{"id":"jellyfin","image":"ghcr.io/daemonless/jellyfin"}]}`,
+		"cat-b": `{"apps":[{"id":"jellyfin","image":"lscr.io/linuxserver/jellyfin"}]}`,
+	} {
+		if err := os.MkdirAll(filepath.Join(dir, id), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, id, "catalog.json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cat := catalog.New(dir, []catalog.Source{
+		{ID: "cat-a", Name: "Cat A"},
+		{ID: "cat-b", Name: "Cat B"},
+	})
+
+	old := registryImageSize
+	registryImageSize = func(_ context.Context, image string) (int64, int, error) {
+		return 4096, 2, nil
+	}
+	defer func() { registryImageSize = old }()
+
+	srv := &server{cat: cat}
+	payload, err := json.Marshal(installRequest{
+		AppID:    "jellyfin",
+		Catalog:  "cat-b",
+		Tag:      "nightly",
+		Manifest: "services:\n  jellyfin:\n    image: lscr.io/linuxserver/jellyfin:latest\nx-fjord:\n  version: \"0.1\"\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	srv.handleInstallSize(rec, httptest.NewRequest(http.MethodPost, "/api/apps/size", bytes.NewReader(payload)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("handleInstallSize = %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp installSizeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Images) != 1 || resp.Images[0].Image != "lscr.io/linuxserver/jellyfin:nightly" {
+		t.Fatalf("handleInstallSize images = %+v, want [lscr.io/linuxserver/jellyfin:nightly]", resp.Images)
 	}
 }
