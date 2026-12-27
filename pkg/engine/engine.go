@@ -575,12 +575,14 @@ type DiskRow struct {
 // PruneOptions selects what a Prune should reclaim. Empty = nothing. Each
 // backend honors only what its PruneCapabilities report; the rest is ignored.
 type PruneOptions struct {
-	Containers bool `json:"containers"` // stopped containers
-	Images     bool `json:"images"`     // dangling images
-	AllImages  bool `json:"allImages"`  // ALL images not used by a container (implies Images)
-	Volumes    bool `json:"volumes"`    // volumes not used by any container
-	Networks   bool `json:"networks"`   // networks no container is attached to
-	Build      bool `json:"build"`      // build leftovers: working containers, build cache
+	Containers   bool     `json:"containers"` // stopped containers
+	Images       bool     `json:"images"`     // dangling images
+	AllImages    bool     `json:"allImages"`  // ALL images not used by a container (implies Images)
+	Volumes      bool     `json:"volumes"`    // volumes not used by any container
+	Networks     bool     `json:"networks"`   // unused leftover compose private networks
+	Build        bool     `json:"build"`      // build leftovers: working containers
+	KeepNetworks []string `json:"-"`          // network names referenced by saved stacks
+	KeepProjects []string `json:"-"`          // saved stack project names whose private networks stay
 }
 
 // PruneCapabilities says which PruneOptions a backend can act on, so the UI

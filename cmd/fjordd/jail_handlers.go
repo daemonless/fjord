@@ -549,6 +549,7 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 		// while busyOps[name] is still "installing".
 		defer pw.Close()
 		defer unlock()
+		defer s.invalidateDiskUsage(be)
 		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout())
 		defer cancel()
 		if err := pj.CreateJail(ctx, spec, out); err != nil {

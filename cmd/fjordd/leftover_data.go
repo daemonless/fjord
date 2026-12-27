@@ -151,16 +151,20 @@ func (s *server) listLeftovers(ctx context.Context, includeDetails bool) (leftov
 		})
 	}
 	if includeDetails {
-		s.describeLeftovers(ctx, &out, listed)
+		s.describeLeftovers(ctx, &out, listed, used)
 	} else {
 		for _, r := range loadKeptRecords(s.fjordRoot) {
-			if r.SetAside && !listed[r.Path] && isRealDir(r.Path) {
-				out.Folders = append(out.Folders, leftoverDir{
-					dataDir: dataDir{Path: r.Path},
-					Name:    r.Name, AppID: r.AppID, Catalog: r.Catalog, Version: r.Version,
-					SetAside: true, Until: r.Until,
-				})
+			if !r.SetAside || listed[r.Path] || !isRealDir(r.Path) {
+				continue
 			}
+			if real := resolved(r.Path); anyInside(used, real) || containsAny(used, real) {
+				continue
+			}
+			out.Folders = append(out.Folders, leftoverDir{
+				dataDir: dataDir{Path: r.Path},
+				Name:    r.Name, AppID: r.AppID, Catalog: r.Catalog, Version: r.Version,
+				SetAside: true, Until: r.Until,
+			})
 		}
 	}
 	sort.Slice(out.Folders, func(i, j int) bool { return out.Folders[i].Path < out.Folders[j].Path })
@@ -171,7 +175,7 @@ func (s *server) listLeftovers(ctx context.Context, includeDetails bool) (leftov
 // deleted, whether the catalog can install the app again, what a dataset
 // takes with it, and the folders a fresh install set aside. Records of
 // folders that are gone are dropped.
-func (s *server) describeLeftovers(ctx context.Context, out *leftovers, listed map[string]bool) {
+func (s *server) describeLeftovers(ctx context.Context, out *leftovers, listed map[string]bool, used []string) {
 	recs := map[string]keptRecord{}
 	var gone []string
 	for _, r := range loadKeptRecords(s.fjordRoot) {
@@ -180,6 +184,9 @@ func (s *server) describeLeftovers(ctx context.Context, out *leftovers, listed m
 			gone = append(gone, r.Path)
 		case r.SetAside:
 			if listed[r.Path] {
+				continue
+			}
+			if real := resolved(r.Path); anyInside(used, real) || containsAny(used, real) {
 				continue
 			}
 			n, more := dirSize(r.Path, time.Second)
@@ -215,7 +222,7 @@ func (s *server) describeLeftovers(ctx context.Context, out *leftovers, listed m
 			if snaps, err := listSnapshotsFn(ctx, f.Dataset, false); err == nil {
 				f.RestorePoints = len(snaps)
 			}
-			if kept, err := listKeptCopiesFn(ctx, f.tag); err == nil {
+			if kept, err := listKeptCopiesFn(ctx, f.tag, f.Dataset); err == nil {
 				f.KeptCopies = len(kept)
 			}
 		}
@@ -253,7 +260,7 @@ func (s *server) removeLeftover(ctx context.Context, f leftoverDir) error {
 		tag := f.tag
 		// Kept copies first: they are clones of its snapshots, and it cannot
 		// be destroyed under them.
-		if kept, err := listKeptCopiesFn(ctx, tag); err == nil {
+		if kept, err := listKeptCopiesFn(ctx, tag, f.Dataset); err == nil {
 			for _, kc := range kept {
 				if _, err := destroyKeptCopyFn(ctx, kc.Dataset, tag); err != nil {
 					return fmt.Errorf("kept copy %s: %w", kc.Dataset, err)

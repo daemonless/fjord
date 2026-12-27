@@ -938,6 +938,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	// Watched where the engine can: a crash loop at install raises the
 	// failure banner, as it does after an update.
 	be := s.backendFor(st)
+	defer s.invalidateDiskUsage(be)
 	up := be.Up
 	if iw, ok := be.(engine.InstallWatcher); ok {
 		up = iw.UpWatched
