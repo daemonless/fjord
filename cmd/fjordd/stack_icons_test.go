@@ -625,3 +625,86 @@ func TestSendIconBytesMatchesMaxStackIconBytes(t *testing.T) {
 		t.Fatalf("300 KB icon was not sent: got %d bytes, want %d", len(f.icons["h1"]), len(at300KB))
 	}
 }
+
+func TestHandleInstallAtomicCustomIcon(t *testing.T) {
+	s, mgr, cat := newIconTestServer(t)
+	ensureInstance(s.fjordRoot)
+	s.defEngine = "podman"
+	s.backends = map[string]engine.Backend{"podman": &spyInstallBackend{Backend: engine.Unavailable("podman")}}
+	s.platformsFn = builtHere
+
+	// Place a catalog icon for "caddy" so we prove copyStackIcon does not overwrite the user's custom icon.
+	catIconDir := filepath.Join(s.fjordRoot, "catalog", "daemonless", "icons")
+	if err := os.MkdirAll(catIconDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	catalogSVG := `<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>`
+	if err := os.WriteFile(filepath.Join(catIconDir, "caddy.svg"), []byte(catalogSVG), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat.SetSources([]catalog.Source{{ID: "daemonless", Name: "Daemonless", URL: "https://example.test/cat"}})
+
+	manifestYAML := `services:
+  caddy:
+    image: ghcr.io/daemonless/caddy:latest
+    ports:
+      - "${WEB_PORT}:80"
+x-fjord:
+  web_port: "${WEB_PORT}"
+  variables:
+    - name: WEB_PORT
+      type: port
+      default: "8080"
+`
+	startFalse := false
+
+	// 1. Invalid custom icon is rejected before creating the stack.
+	badSVG := base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))
+	badBody, _ := json.Marshal(installRequest{
+		Name:     "caddy-bad-icon",
+		AppID:    "caddy",
+		Manifest: manifestYAML,
+		Engine:   "podman",
+		Values:   map[string]string{"WEB_PORT": "18181"},
+		Start:    &startFalse,
+		Icon:     &stackIconRequest{Source: "upload", Ext: "svg", Data: badSVG},
+	})
+	badRec := httptest.NewRecorder()
+	s.handleInstall(badRec, httptest.NewRequest(http.MethodPost, "/api/apps/install", bytes.NewReader(badBody)))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid install icon status = %d, want 400 (body=%q)", badRec.Code, badRec.Body.String())
+	}
+	if stacks, err := mgr.List(); err != nil || len(stacks) != 0 {
+		t.Fatalf("expected 0 stacks after invalid icon rejection, got %d (err=%v)", len(stacks), err)
+	}
+
+	// 2. Valid custom icon is persisted atomically and not overwritten by catalog icon.
+	customSVG := `<svg xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9"/></svg>`
+	customB64 := base64.StdEncoding.EncodeToString([]byte(customSVG))
+	goodBody, _ := json.Marshal(installRequest{
+		Name:     "caddy-custom-icon",
+		AppID:    "caddy",
+		Manifest: manifestYAML,
+		Engine:   "podman",
+		Values:   map[string]string{"WEB_PORT": "18182"},
+		Start:    &startFalse,
+		Icon:     &stackIconRequest{Source: "upload", Ext: "svg", Data: customB64},
+	})
+	goodRec := httptest.NewRecorder()
+	s.handleInstall(goodRec, httptest.NewRequest(http.MethodPost, "/api/apps/install", bytes.NewReader(goodBody)))
+	if goodRec.Code != http.StatusOK {
+		t.Fatalf("valid install icon status = %d: %s", goodRec.Code, goodRec.Body.String())
+	}
+	id := goodRec.Header().Get("X-Fjord-Stack-Id")
+	if id == "" {
+		t.Fatalf("missing X-Fjord-Stack-Id header")
+	}
+	st, err := mgr.Get(id)
+	if err != nil {
+		t.Fatalf("Get(%s): %v", id, err)
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(st.Dir, "icon.svg"))
+	if err != nil || string(gotBytes) != customSVG {
+		t.Fatalf("saved install icon = %q (%v), want custom SVG %q", string(gotBytes), err, customSVG)
+	}
+}

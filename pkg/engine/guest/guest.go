@@ -18,10 +18,19 @@ import (
 var Script string
 
 // KeepAliveLoop runs as PID 1 for bare OS base images that ship without an
-// init daemon. Sleeping in the background and waiting in `/bin/sh` lets PID 1
-// handle SIGTERM/SIGINT immediately (<10ms instead of Podman's 10s SIGKILL
-// timeout) and reap reparented child processes on wakeup.
-const KeepAliveLoop = "trap 'kill $! 2>/dev/null || :; wait 2>/dev/null || :; exit 0' TERM INT HUP; while :; do sleep 86400 & wait $! || :; done"
+// init daemon. It first performs a container-safe boot pass to start enabled
+// services, then sleeps in the background and waits in `/bin/sh` so PID 1
+// handles SIGTERM/SIGINT immediately (<10ms instead of Podman's 10s SIGKILL
+// timeout) and reaps reparented child processes on wakeup.
+const KeepAliveLoop = `_bg=""; ` +
+	`if [ -x /sbin/rcd ]; then /sbin/rcd >/dev/null 2>&1 </dev/null & _bg=$!; ` +
+	`elif [ -f /etc/rc.subr ] && [ -r /etc/rc ]; then /bin/sh /etc/rc >/dev/null 2>&1 </dev/null || :; ` +
+	`elif command -v openrc >/dev/null 2>&1; then mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc default >/dev/null 2>&1 </dev/null || :; ` +
+	`elif command -v runsvdir >/dev/null 2>&1 && [ -d /var/service ]; then runsvdir -P /var/service >/dev/null 2>&1 </dev/null & _bg=$!; ` +
+	`elif [ -d /etc/rc2.d ]; then for _s in /etc/rc2.d/S*; do [ -x "$_s" ] && "$_s" start >/dev/null 2>&1 </dev/null || :; done; ` +
+	`fi; ` +
+	`trap 'kill $! $_bg 2>/dev/null || :; wait 2>/dev/null || :; exit 0' TERM INT HUP; ` +
+	`while :; do sleep 86400 & wait $! || :; done`
 
 // ExecArgs builds the `/bin/sh -s -- <subcmd> [args...]` invocation paired with
 // Script on stdin.
@@ -62,20 +71,20 @@ func ParseServices(raw string) []engine.JailService {
 		switch f[0] {
 		case "rcd":
 			if len(f) >= 4 {
-				byName[f[1]] = engine.JailService{
-					Name:    f[1],
-					Running: f[2] == "running",
-					Enabled: strings.EqualFold(f[3], "YES"),
+				if _, exists := byName[f[1]]; !exists {
+					byName[f[1]] = engine.JailService{
+						Name:    f[1],
+						Running: f[2] == "running",
+						Enabled: strings.EqualFold(f[3], "YES"),
+					}
 				}
 			}
 		case "rcctl":
-			if _, exists := byName[f[1]]; !exists {
-				st := strings.ToLower(f[2])
-				byName[f[1]] = engine.JailService{
-					Name:    f[1],
-					Running: st == "running" || st == "started",
-					Enabled: st != "disabled" && st != "nostart",
-				}
+			st := strings.ToLower(f[2])
+			byName[f[1]] = engine.JailService{
+				Name:    f[1],
+				Running: st == "running" || st == "started",
+				Enabled: st != "disabled" && st != "nostart",
 			}
 		}
 	}

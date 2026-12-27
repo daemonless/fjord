@@ -7462,6 +7462,7 @@ msgid "Save changes and apply them to the running services"
 msgstr "Save changes and apply them to the running services"
 
 #: src/StackDetail.svelte
+#: src/StackDetail.svelte
 msgid "Save & Apply"
 msgstr "Save & Apply"
 
@@ -7908,13 +7909,6 @@ msgstr "{0}({1}{2} writable<0/>)"
 
 #: src/App.svelte
 #: src/App.svelte
-msgid "Installed, but could not save the chosen icon."
-msgstr "Installed, but could not save the chosen icon."
-
-#: src/App.svelte
-#: src/App.svelte
-#: src/CreateJail.svelte
-#: src/CreateJail.svelte
 msgid "Created, but could not save the chosen icon."
 msgstr "Created, but could not save the chosen icon."
 
@@ -8077,11 +8071,9 @@ msgid "Opened shell"
 msgstr "Opened shell"
 
 #: src/Shell.svelte
-#: src/Shell.svelte
 msgid "Confirm your password to close this shell."
 msgstr "Confirm your password to close this shell."
 
-#: src/Shell.svelte
 #: src/Shell.svelte
 msgid "Could not close shell"
 msgstr "Could not close shell"
@@ -9051,3 +9043,15 @@ msgstr "New volume"
 #: src/App.svelte
 msgid "Save conflict"
 msgstr "Save conflict"
+
+#: src/StackDetail.svelte
+msgid "Replace rootfs snapshots?"
+msgstr "Replace rootfs snapshots?"
+
+#: src/StackDetail.svelte
+msgid "Applying these changes recreates the container layer. Files inside / stay intact, but earlier rootfs snapshots (including pinned ones) will be replaced by a fresh restore point."
+msgstr "Applying these changes recreates the container layer. Files inside / stay intact, but earlier rootfs snapshots (including pinned ones) will be replaced by a fresh restore point."
+
+#: src/StackDetail.svelte
+msgid "Apply Changes"
+msgstr "Apply Changes"

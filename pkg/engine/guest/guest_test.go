@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func isolatedToolDir(t *testing.T, tools ...string) string {
@@ -25,6 +28,11 @@ func TestScriptSyntaxValidPOSIX(t *testing.T) {
 	cmd.Stdin = strings.NewReader(Script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("/bin/sh -n failed: %v\n%s", err, string(out))
+	}
+	keepCmd := exec.Command("/bin/sh", "-n")
+	keepCmd.Stdin = strings.NewReader(KeepAliveLoop)
+	if out, err := keepCmd.CombinedOutput(); err != nil {
+		t.Fatalf("KeepAliveLoop /bin/sh -n failed: %v\n%s", err, string(out))
 	}
 }
 
@@ -223,5 +231,132 @@ esac
 	}
 	if svcs[1].Name != "nginx" || !svcs[1].Running || !svcs[1].Enabled {
 		t.Fatalf("unexpected nginx entry: %+v", svcs[1])
+	}
+}
+
+func TestParseServicesRcctlTakesPrecedenceOverRcd(t *testing.T) {
+	// Order 1: rcctl before rcd (exact order emitted by cmd_svc_list on base-rcd images).
+	svcs1 := ParseServices("rcctl nginx started\nrcd nginx stopped NO\n")
+	if len(svcs1) != 1 || svcs1[0].Name != "nginx" || !svcs1[0].Running || !svcs1[0].Enabled {
+		t.Fatalf("rcctl-first precedence failed: %+v", svcs1)
+	}
+	// Order 2: rcd before rcctl still yields rcctl.
+	svcs2 := ParseServices("rcd nginx stopped NO\nrcctl nginx started\n")
+	if len(svcs2) != 1 || svcs2[0].Name != "nginx" || !svcs2[0].Running || !svcs2[0].Enabled {
+		t.Fatalf("rcd-first precedence failed: %+v", svcs2)
+	}
+}
+
+func TestGuestSvcControlDetachesBackgroundDaemonFDs(t *testing.T) {
+	root := t.TempDir()
+	initDir := filepath.Join(root, "etc", "init.d")
+	if err := os.MkdirAll(initDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pidFile := filepath.Join(root, "bg.pid")
+	// Fake init script that spawns a background child inheriting stdout/stderr
+	// without closing them; cmd_svc_control must not hang waiting for the pipe.
+	initScript := "#!/bin/sh\n" +
+		"echo \"starting bgdaemon ($1)\"\n" +
+		"sleep 30 &\n" +
+		"echo $! > " + pidFile + "\n" +
+		"exit 0\n"
+	if err := os.WriteFile(filepath.Join(initDir, "bgdaemon"), []byte(initScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+
+	fakeBin := isolatedToolDir(t, "sleep", "rm", "mktemp")
+	args := ExecArgs("svc-control", "bgdaemon", "start")
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin = strings.NewReader(Script)
+	cmd.Env = []string{"PATH=" + fakeBin, "FJORD_GUEST_ROOT=" + root}
+
+	done := make(chan struct{})
+	var out []byte
+	var runErr error
+	go func() {
+		out, runErr = cmd.CombinedOutput()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		t.Fatal("svc-control hung waiting on backgrounded daemon stdout/stderr FDs")
+	}
+	if runErr != nil {
+		t.Fatalf("svc-control failed: %v\n%s", runErr, string(out))
+	}
+	if !strings.Contains(string(out), "starting bgdaemon (start)") {
+		t.Fatalf("missing daemon output: %q", string(out))
+	}
+}
+
+func TestGuestFreeBSDPkgbaseFilteringAndRemovalRefusal(t *testing.T) {
+	fakeBin := isolatedToolDir(t)
+	fakePkg := filepath.Join(fakeBin, "pkg")
+	// Simulates a FreeBSD 15 pkgbase jail with zero user-installed packages:
+	// only FreeBSD-* base packages (auto=0) and an auto-installed dependency (auto=1).
+	pkgScript := `#!/bin/sh
+if [ "$1" = "-N" ]; then exit 0; fi
+if [ "$1" = "query" ]; then
+  printf '0 FreeBSD-runtime 15.0\n0 FreeBSD-clibs 15.0\n1 libfoo 1.2.3\n'
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakePkg, []byte(pkgScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	args := ExecArgs("pkg-list")
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin = strings.NewReader(Script)
+	cmd.Env = []string{"PATH=" + fakeBin}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("pkg-list failed: %v", err)
+	}
+	if pkgs := ParsePackages(string(out)); len(pkgs) != 0 {
+		t.Fatalf("expected empty package list on pkgbase-only jail, got %+v", pkgs)
+	}
+
+	// FreeBSD-* removal must be refused with non-zero exit code.
+	rmArgs := ExecArgs("pkg-remove", "FreeBSD-runtime")
+	rmCmd := exec.Command(rmArgs[0], rmArgs[1:]...)
+	rmCmd.Stdin = strings.NewReader(Script)
+	rmCmd.Env = []string{"PATH=" + fakeBin}
+	if rmOut, err := rmCmd.CombinedOutput(); err == nil || !strings.Contains(string(rmOut), "refusing to remove") {
+		t.Fatalf("expected refusal removing FreeBSD-runtime, got err=%v out=%q", err, string(rmOut))
+	}
+}
+
+func TestGuestSvcEnableSystemdWithoutPID1ReturnsClearError(t *testing.T) {
+	root := t.TempDir()
+	fakeBin := isolatedToolDir(t)
+	fakeSystemctl := filepath.Join(fakeBin, "systemctl")
+	if err := os.WriteFile(fakeSystemctl, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	args := ExecArgs("svc-enable", "nginx", "YES")
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin = strings.NewReader(Script)
+	cmd.Env = []string{"PATH=" + fakeBin, "FJORD_GUEST_ROOT=" + root}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected error enabling service without systemd PID 1, got output: %q", string(out))
+	}
+	if !strings.Contains(string(out), "systemd is not running as PID 1") {
+		t.Fatalf("expected clear systemd PID 1 error, got: %q", string(out))
 	}
 }

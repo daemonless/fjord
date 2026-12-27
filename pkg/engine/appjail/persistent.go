@@ -36,14 +36,20 @@ var (
 )
 
 var (
-	releasesMu            sync.Mutex
-	releasesCached        []engine.JailRelease
-	releasesFetched       time.Time
-	remoteReleasesMu      sync.Mutex
-	remoteReleasesCached  []string
-	remoteReleasesFetched time.Time
-	remoteReleasesErrAt   time.Time
-	bridgeLeaseMu         sync.Mutex
+	releasesMu             sync.Mutex
+	releasesCached         []engine.JailRelease
+	releasesFetched        time.Time
+	remoteReleasesMu       sync.Mutex
+	remoteReleasesCached   []string
+	remoteReleasesFetched  time.Time
+	remoteReleasesErrAt    time.Time
+	remoteReleasesInFlight bool
+	remoteReleasesDone     chan struct{}
+	remoteReleasesBaseURL  = "https://download.freebsd.org/releases/"
+	remoteReleasesClient   = http.DefaultClient
+	bridgeLeaseMu          sync.Mutex
+	acquireBridgeLeaseFn   = acquireBridgeLease
+	epairNetForFn          = epairNetFor
 )
 
 var (
@@ -88,7 +94,8 @@ func invalidateReleasesCache() {
 // Releases returns native FreeBSD releases for AppJail: locally fetched
 // releases (`appjail fetch list`, Fetched=true) merged with official published
 // FreeBSD releases <= the host kernel version (Fetched=false, auto-fetched on
-// create via `appjail fetch www`).
+// create via `appjail fetch www`). Remote discovery never blocks the caller;
+// cold or stale remote caches trigger a singleflight background refresh.
 func (b *Backend) Releases(ctx context.Context) ([]engine.JailRelease, error) {
 	releasesMu.Lock()
 	if !releasesFetched.IsZero() && time.Since(releasesFetched) < 30*time.Second {
@@ -104,7 +111,7 @@ func (b *Backend) Releases(ctx context.Context) ([]engine.JailRelease, error) {
 	}
 	arch := freebsdArchName(runtime.GOARCH)
 	hostVer, hostMaj, hostMin := hostFreeBSDRelease(ctx)
-	remote := remoteFreeBSDReleases(ctx, arch)
+	remote := cachedRemoteFreeBSDReleases(arch)
 	res := mergeFreeBSDReleases(arch, hostVer, hostMaj, hostMin, local, remote)
 
 	releasesMu.Lock()
@@ -180,47 +187,64 @@ func hostFreeBSDRelease(ctx context.Context) (baseVer string, maj, min int) {
 	return "", 0, 0
 }
 
-func remoteFreeBSDReleases(ctx context.Context, arch string) []string {
+func cachedRemoteFreeBSDReleases(arch string) []string {
 	remoteReleasesMu.Lock()
-	if !remoteReleasesFetched.IsZero() && time.Since(remoteReleasesFetched) < 15*time.Minute {
-		cp := append([]string(nil), remoteReleasesCached...)
-		remoteReleasesMu.Unlock()
-		return cp
-	}
-	if !remoteReleasesErrAt.IsZero() && time.Since(remoteReleasesErrAt) < 2*time.Minute {
-		cp := append([]string(nil), remoteReleasesCached...)
-		remoteReleasesMu.Unlock()
-		return cp
+	cp := append([]string(nil), remoteReleasesCached...)
+	fresh := !remoteReleasesFetched.IsZero() && time.Since(remoteReleasesFetched) < 15*time.Minute
+	cooling := !remoteReleasesErrAt.IsZero() && time.Since(remoteReleasesErrAt) < 2*time.Minute
+	if !fresh && !cooling && !remoteReleasesInFlight {
+		remoteReleasesInFlight = true
+		done := make(chan struct{})
+		remoteReleasesDone = done
+		baseURL := remoteReleasesBaseURL
+		client := remoteReleasesClient
+		go refreshRemoteFreeBSDReleases(arch, baseURL, client, done)
 	}
 	remoteReleasesMu.Unlock()
+	return cp
+}
 
-	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	u := "https://download.freebsd.org/releases/" + arch + "/"
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil
+func refreshRemoteFreeBSDReleases(arch, baseURL string, client *http.Client, done chan struct{}) {
+	defer close(done)
+	defer func() {
+		remoteReleasesMu.Lock()
+		remoteReleasesInFlight = false
+		remoteReleasesMu.Unlock()
+	}()
+
+	if client == nil {
+		client = http.DefaultClient
 	}
-	resp, err := http.DefaultClient.Do(req)
+	reqCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	u := strings.TrimRight(baseURL, "/") + "/" + arch + "/"
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
 	if err != nil {
 		remoteReleasesMu.Lock()
 		remoteReleasesErrAt = time.Now()
 		remoteReleasesMu.Unlock()
-		return nil
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		remoteReleasesMu.Lock()
+		remoteReleasesErrAt = time.Now()
+		remoteReleasesMu.Unlock()
+		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		remoteReleasesMu.Lock()
 		remoteReleasesErrAt = time.Now()
 		remoteReleasesMu.Unlock()
-		return nil
+		return
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if err != nil {
 		remoteReleasesMu.Lock()
 		remoteReleasesErrAt = time.Now()
 		remoteReleasesMu.Unlock()
-		return nil
+		return
 	}
 	seen := map[string]bool{}
 	var vers []string
@@ -239,7 +263,9 @@ func remoteFreeBSDReleases(ctx context.Context, arch string) []string {
 		remoteReleasesErrAt = time.Now()
 	}
 	remoteReleasesMu.Unlock()
-	return vers
+	if len(vers) > 0 {
+		invalidateReleasesCache()
+	}
 }
 
 func mergeFreeBSDReleases(arch, hostVer string, hostMaj, hostMin int, local []engine.JailRelease, remote []string) []engine.JailRelease {
@@ -1181,9 +1207,10 @@ func (b *Backend) SetServiceEnabled(ctx context.Context, name, service string, e
 	return nil
 }
 
-// stripAppJailTemplateNetworking removes vnet/ip4/network-hook lines from an
-// existing AppJail template.conf while preserving base lifecycle parameters
-// (persist, allow.*, mount.devfs, devfs_ruleset, exec.start, exec.stop, etc.).
+// stripAppJailTemplateNetworking removes vnet/ip4/network/nat/expose-hook
+// lines from an existing AppJail template.conf while preserving base lifecycle
+// parameters (persist, allow.*, mount.devfs, devfs_ruleset, exec.start,
+// exec.stop, etc.).
 func stripAppJailTemplateNetworking(raw string) []string {
 	var kept []string
 	for _, line := range strings.Split(raw, "\n") {
@@ -1200,6 +1227,8 @@ func stripAppJailTemplateNetworking(raw string) []string {
 			continue
 		case "exec.prestart", "exec.poststart", "exec.poststop":
 			if strings.Contains(trimmed, "appjail network ") ||
+				strings.Contains(trimmed, "appjail nat ") ||
+				strings.Contains(trimmed, "appjail expose ") ||
 				strings.Contains(trimmed, "appjail-net/") ||
 				strings.Contains(trimmed, "/sbin/ifconfig ") ||
 				strings.Contains(trimmed, "/sbin/route ") {
@@ -1211,8 +1240,144 @@ func stripAppJailTemplateNetworking(raw string) []string {
 	return kept
 }
 
-// ApplyJailConfig applies compose.yaml network and fstab storage mount changes
-// to a persistent AppJail jail in place without touching its rootfs.
+// replaceAppJailTemplateAllow replaces all allow.* directives in a parsed
+// AppJail template with the desired allowFlags from Compose.
+func replaceAppJailTemplateAllow(lines []string, allowFlags []string) []string {
+	var filtered []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		key := trimmed
+		if idx := strings.IndexAny(trimmed, ":+="); idx >= 0 {
+			key = strings.TrimSpace(trimmed[:idx])
+		}
+		if strings.HasPrefix(key, "allow.") {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	if len(allowFlags) == 0 {
+		return filtered
+	}
+	out := make([]string, 0, len(filtered)+len(allowFlags))
+	inserted := false
+	for _, line := range filtered {
+		out = append(out, line)
+		if !inserted && strings.TrimSpace(line) == "persist" {
+			out = append(out, allowFlags...)
+			inserted = true
+		}
+	}
+	if !inserted {
+		out = append(append([]string(nil), allowFlags...), out...)
+	}
+	return out
+}
+
+type savedHelperFile struct {
+	data []byte
+	mode os.FileMode
+}
+
+func snapshotEpairDHCPHelpers(jailName string) map[string]savedHelperFile {
+	if jailName == "" || strings.ContainsAny(jailName, "/\\*?[]") || strings.Contains(jailName, "..") {
+		return nil
+	}
+	helperDir := filepath.Clean(appjailNetHelperDir())
+	candidates := []string{
+		filepath.Join(helperDir, jailName+".sh"),
+		filepath.Join(helperDir, jailName+".lease"),
+	}
+	if matches, err := filepath.Glob(filepath.Join(helperDir, jailName+"-*.*")); err == nil {
+		for _, m := range matches {
+			if strings.HasSuffix(m, ".sh") || strings.HasSuffix(m, ".lease") {
+				if rel, rerr := filepath.Rel(helperDir, m); rerr == nil && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+					candidates = append(candidates, m)
+				}
+			}
+		}
+	}
+	saved := map[string]savedHelperFile{}
+	for _, p := range candidates {
+		fi, err := os.Stat(p)
+		if err != nil || fi.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		saved[p] = savedHelperFile{data: data, mode: fi.Mode().Perm()}
+	}
+	return saved
+}
+
+func restoreEpairDHCPHelpers(jailName string, saved map[string]savedHelperFile) {
+	removeEpairDHCPHelper(jailName)
+	if len(saved) == 0 {
+		return
+	}
+	_ = os.MkdirAll(appjailNetHelperDir(), 0o755)
+	for p, f := range saved {
+		mode := f.mode
+		if mode == 0 {
+			mode = 0o600
+		}
+		_ = stack.WriteFileAtomic(p, f.data, mode)
+	}
+}
+
+type stagedDHCPHelper struct {
+	scriptPath   string
+	leasePath    string
+	scriptStaged string
+	leaseStaged  string
+}
+
+func stageEpairDHCPHelper(jailName, bridge, iface, mac string, initial bridgeLease, setDefaultGW bool) (stagedDHCPHelper, error) {
+	helperDir := appjailNetHelperDir()
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		return stagedDHCPHelper{}, err
+	}
+	helperKey := jailName
+	if iface != "" && iface != shortIface(jailName) {
+		helperKey = jailName + "-" + iface
+	}
+	leaseFile := filepath.Join(helperDir, helperKey+".lease")
+	scriptFile := filepath.Join(helperDir, helperKey+".sh")
+	leaseStaged := leaseFile + ".staged"
+	scriptStaged := scriptFile + ".staged"
+
+	leaseBody := fmt.Sprintf("IP=%s\nMASK=%s\nGW=%s\nDNS=%s\nTS=%d\n",
+		initial.IP, initial.Mask, initial.Gateway, initial.DNS, time.Now().Unix())
+	if err := os.WriteFile(leaseStaged, []byte(leaseBody), 0o600); err != nil {
+		return stagedDHCPHelper{}, err
+	}
+	helper := buildEpairDHCPHelperScript(jailName, bridge, "sb_"+iface, mac, leaseFile, setDefaultGW)
+	if err := os.WriteFile(scriptStaged, []byte(helper), 0o755); err != nil {
+		_ = os.Remove(leaseStaged)
+		return stagedDHCPHelper{}, err
+	}
+	return stagedDHCPHelper{
+		scriptPath:   scriptFile,
+		leasePath:    leaseFile,
+		scriptStaged: scriptStaged,
+		leaseStaged:  leaseStaged,
+	}, nil
+}
+
+func cleanupStagedHelpers(staged []stagedDHCPHelper) {
+	for _, st := range staged {
+		_ = os.Remove(st.scriptStaged)
+		_ = os.Remove(st.leaseStaged)
+	}
+}
+
+// ApplyJailConfig applies compose.yaml network, port, allow.*, and fstab
+// storage mount changes to a persistent AppJail jail in place without touching
+// its rootfs.
 func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Writer) error {
 	return b.applyJailConfig(ctx, s, out, false)
 }
@@ -1230,6 +1395,11 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 	mode := compose.NetworkMode(s.Compose)
 	if mode == compose.Host || mode == compose.None {
 		return fmt.Errorf("switching an AppJail jail to %q network mode requires recreating the jail", mode)
+	}
+
+	wantAllowFlags, aerr := engine.ComposeAllowFlags(svc.Annotations)
+	if aerr != nil {
+		return aerr
 	}
 
 	forbidRoot := engine.FjordRootFromEnv()
@@ -1297,65 +1467,13 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 	confDir := filepath.Join(filepath.Dir(jailRoot), "conf")
 	tplPath := filepath.Join(confDir, "template.conf")
 
-	_, wasRunning := jailRunning(ctx, name, nil, false)
-	if wasRunning {
-		fmt.Fprintf(out, "$ appjail stop %s\n", name)
-		sc := exec.CommandContext(ctx, "appjail", "stop", name)
-		sc.Stdout = out
-		sc.Stderr = out
-		if err := sc.Run(); err != nil {
-			return fmt.Errorf("stop jail: %w", err)
-		}
-	}
-
-	dsts := make([]string, 0, len(vols))
-	for _, v := range vols {
-		dsts = append(dsts, v.dst)
-	}
-	if err := ensureSafeJailMountTargets(jailRoot, dsts); err != nil {
-		return err
-	}
-
-	// Remove all existing nullfs entries first so `fstab set` never appends duplicate NRO rows.
-	if fstabOut, lerr := exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "list", "-HIpt", "nro", "type").Output(); lerr == nil {
-		var nros []string
-		for _, line := range strings.Split(strings.TrimSpace(string(fstabOut)), "\n") {
-			f := strings.Fields(line)
-			if len(f) >= 2 && f[1] == "nullfs" {
-				nros = append(nros, f[0])
-			}
-		}
-		// Remove in reverse order so NRO indices stay stable if renumbered.
-		for i := len(nros) - 1; i >= 0; i-- {
-			_ = exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "remove", "-n", nros[i]).Run()
-		}
-	}
-	for _, v := range vols {
-		fArgs := []string{"fstab", "jail", name, "set", "-d", v.src, "-m", v.dst, "-t", "nullfs", "-o", v.opts}
-		fmt.Fprintf(out, "$ appjail %s\n", strings.Join(fArgs, " "))
-		fc := exec.CommandContext(ctx, "appjail", fArgs...)
-		fc.Stdout = out
-		fc.Stderr = out
-		if err := fc.Run(); err != nil {
-			return fmt.Errorf("fstab %s -> %s: %w", v.src, v.dst, err)
-		}
-	}
-	cc := exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "compile")
-	cc.Stdout = out
-	cc.Stderr = out
-	if err := cc.Run(); err != nil {
-		return fmt.Errorf("compile fstab: %w", err)
-	}
-
-	// Rewrite template.conf networking to match desired attachments.
 	rawTplBytes, err := os.ReadFile(tplPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", tplPath, err)
 	}
 	isLinux := strings.Contains(string(rawTplBytes), "linuxfs") ||
 		strings.HasPrefix(strings.ToLower(strings.TrimSpace(svc.Platform)), "linux")
-	baseLines := stripAppJailTemplateNetworking(string(rawTplBytes))
-	removeEpairDHCPHelper(name)
+	baseLines := replaceAppJailTemplateAllow(stripAppJailTemplateNetworking(string(rawTplBytes)), wantAllowFlags)
 
 	desiredAtts := atts
 	if len(desiredAtts) == 0 {
@@ -1366,7 +1484,7 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 	for _, a := range desiredAtts {
 		target := strings.TrimSpace(a.Network)
 		if target != "" && target != compose.Bridge {
-			if _, ok := epairNetFor(target); ok {
+			if _, ok := epairNetForFn(target); ok {
 				anyEpair = true
 				break
 			}
@@ -1410,16 +1528,26 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		addLine(key, fmt.Sprintf("%q", cmdStr), seen)
 	}
 
+	// Stage all DHCP leases, helper files, and virtualnet IP reservations
+	// BEFORE stopping the jail or deleting previous helpers/fstab/template.conf.
+	var stagedHelpers []stagedDHCPHelper
+	var virtualnets []string
+	seenVnet := map[string]bool{}
+	stageFail := func(err error) error {
+		cleanupStagedHelpers(stagedHelpers)
+		return err
+	}
+
 	for idx, a := range desiredAtts {
 		target := strings.TrimSpace(a.Network)
 		if target == "" || target == compose.Bridge {
 			target = ensureDefaultVirtualnet(ctx)
 			if target == "" {
-				return fmt.Errorf("no default AppJail virtual network available")
+				return stageFail(fmt.Errorf("no default AppJail virtual network available"))
 			}
 		}
 		iface := shortIndexedIface(name, idx)
-		if hn, isEpair := epairNetFor(target); isEpair {
+		if hn, isEpair := epairNetForFn(target); isEpair {
 			mac := jailEpairMAC(hn.Bridge, name)
 			if idx > 0 {
 				mac = jailEpairMAC(hn.Bridge, fmt.Sprintf("%s-%d", name, idx))
@@ -1448,20 +1576,21 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 				}
 				psHook, perr := buildStaticEpairPoststart(name, iface, mac, cidr, gw)
 				if perr != nil {
-					return perr
+					return stageFail(perr)
 				}
 				addHook("exec.poststart", psHook, &hasPost)
 			} else {
-				lease, lerr := acquireBridgeLease(ctx, hn.Bridge, mac, name, out)
+				lease, lerr := acquireBridgeLeaseFn(ctx, hn.Bridge, mac, name, out)
 				if lerr != nil {
-					return lerr
+					return stageFail(lerr)
 				}
-				helperPath, herr := writeEpairDHCPHelper(name, hn.Bridge, iface, mac, lease, idx == 0)
+				sh, herr := stageEpairDHCPHelper(name, hn.Bridge, iface, mac, lease, idx == 0)
 				if herr != nil {
-					return herr
+					return stageFail(herr)
 				}
-				addHook("exec.prestart", helperPath+" prestart", &hasPre)
-				addHook("exec.poststart", helperPath+" poststart", &hasPost)
+				stagedHelpers = append(stagedHelpers, sh)
+				addHook("exec.prestart", sh.scriptPath+" prestart", &hasPre)
+				addHook("exec.poststart", sh.scriptPath+" poststart", &hasPost)
 			}
 			continue
 		}
@@ -1474,9 +1603,13 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		}
 		resOut, rerr := exec.CommandContext(ctx, "appjail", "network", "reserve", "-j", name, "-n", target, "-a", reqAddr).CombinedOutput()
 		if rerr != nil {
-			return fmt.Errorf("reserve address on %s: %s", target, strings.TrimSpace(string(resOut)))
+			return stageFail(fmt.Errorf("reserve address on %s: %s", target, strings.TrimSpace(string(resOut))))
 		}
 		reservedIP := strings.TrimSpace(string(resOut))
+		if !seenVnet[target] {
+			seenVnet[target] = true
+			virtualnets = append(virtualnets, target)
+		}
 		if !usesVnet {
 			cidrOut, cerr := exec.CommandContext(ctx, "appjail", "network", "get", "-I", "--", target, "cidr").Output()
 			cidr := strings.TrimSpace(string(cidrOut))
@@ -1497,6 +1630,21 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		}
 	}
 
+	var validPorts []compose.PortMap
+	for _, p := range svc.Ports {
+		if p.Host > 0 && p.Container > 0 {
+			validPorts = append(validPorts, p)
+		}
+	}
+	if len(virtualnets) > 0 {
+		addHook("exec.prestart", `appjail nat on jail "${name}"`, &hasPre)
+		addHook("exec.poststop", `appjail nat off jail "${name}"`, &hasStop)
+		if len(validPorts) > 0 {
+			addHook("exec.prestart", `appjail expose on "${name}"`, &hasPre)
+			addHook("exec.poststop", `appjail expose off "${name}"`, &hasStop)
+		}
+	}
+
 	var outLines []string
 	outLines = append(outLines, baseLines...)
 	if usesVnet {
@@ -1504,7 +1652,162 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 	}
 	outLines = append(outLines, netLines...)
 	newTpl := strings.Join(outLines, "\n") + "\n"
+
+	// Snapshot previous helpers and nullfs fstab entries so any post-stop
+	// failure restores the jail cleanly.
+	prevHelpers := snapshotEpairDHCPHelpers(name)
+	var prevFstab []cleanVol
+	if fstabSnap, ferr := exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "list", "-HIpt", "device", "mountpoint", "type", "options").Output(); ferr == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(fstabSnap)), "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 3 && f[2] == "nullfs" {
+				opts := "rw"
+				if len(f) >= 4 && f[3] != "" {
+					opts = f[3]
+				}
+				prevFstab = append(prevFstab, cleanVol{src: f[0], dst: f[1], opts: opts})
+			}
+		}
+	}
+
+	_, wasRunning := jailRunning(ctx, name, nil, false)
+	if wasRunning {
+		fmt.Fprintf(out, "$ appjail stop %s\n", name)
+		sc := exec.CommandContext(ctx, "appjail", "stop", name)
+		sc.Stdout = out
+		sc.Stderr = out
+		if err := sc.Run(); err != nil {
+			cleanupStagedHelpers(stagedHelpers)
+			return fmt.Errorf("stop jail: %w", err)
+		}
+	}
+
+	fstabChanged := false
+	rollback := func() {
+		cleanupStagedHelpers(stagedHelpers)
+		_ = stack.WriteFileAtomic(tplPath, rawTplBytes, 0o644)
+		restoreEpairDHCPHelpers(name, prevHelpers)
+		if fstabChanged {
+			if fstabOut, lerr := exec.CommandContext(context.Background(), "appjail", "fstab", "jail", name, "list", "-HIpt", "nro", "type").Output(); lerr == nil {
+				var nros []string
+				for _, line := range strings.Split(strings.TrimSpace(string(fstabOut)), "\n") {
+					f := strings.Fields(line)
+					if len(f) >= 2 && f[1] == "nullfs" {
+						nros = append(nros, f[0])
+					}
+				}
+				for i := len(nros) - 1; i >= 0; i-- {
+					_ = exec.CommandContext(context.Background(), "appjail", "fstab", "jail", name, "remove", "-n", nros[i]).Run()
+				}
+			}
+			for _, pv := range prevFstab {
+				_ = exec.CommandContext(context.Background(), "appjail", "fstab", "jail", name, "set", "-d", pv.src, "-m", pv.dst, "-t", "nullfs", "-o", pv.opts).Run()
+			}
+			_ = exec.CommandContext(context.Background(), "appjail", "fstab", "jail", name, "compile").Run()
+		}
+		if wasRunning {
+			_ = exec.CommandContext(context.Background(), "appjail", "start", name).Run()
+		}
+	}
+
+	dsts := make([]string, 0, len(vols))
+	for _, v := range vols {
+		dsts = append(dsts, v.dst)
+	}
+	if err := ensureSafeJailMountTargets(jailRoot, dsts); err != nil {
+		rollback()
+		return err
+	}
+
+	// Remove all existing nullfs entries first so `fstab set` never appends duplicate NRO rows.
+	fstabChanged = true
+	if fstabOut, lerr := exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "list", "-HIpt", "nro", "type").Output(); lerr == nil {
+		var nros []string
+		for _, line := range strings.Split(strings.TrimSpace(string(fstabOut)), "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 2 && f[1] == "nullfs" {
+				nros = append(nros, f[0])
+			}
+		}
+		// Remove in reverse order so NRO indices stay stable if renumbered.
+		for i := len(nros) - 1; i >= 0; i-- {
+			_ = exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "remove", "-n", nros[i]).Run()
+		}
+	}
+	for _, v := range vols {
+		fArgs := []string{"fstab", "jail", name, "set", "-d", v.src, "-m", v.dst, "-t", "nullfs", "-o", v.opts}
+		fmt.Fprintf(out, "$ appjail %s\n", strings.Join(fArgs, " "))
+		fc := exec.CommandContext(ctx, "appjail", fArgs...)
+		fc.Stdout = out
+		fc.Stderr = out
+		if err := fc.Run(); err != nil {
+			rollback()
+			return fmt.Errorf("fstab %s -> %s: %w", v.src, v.dst, err)
+		}
+	}
+	cc := exec.CommandContext(ctx, "appjail", "fstab", "jail", name, "compile")
+	cc.Stdout = out
+	cc.Stderr = out
+	if err := cc.Run(); err != nil {
+		rollback()
+		return fmt.Errorf("compile fstab: %w", err)
+	}
+
+	// Reconcile AppJail NAT rules for virtualnet attachments.
+	if natOut, nerr := exec.CommandContext(ctx, "appjail", "nat", "list", "jail", "-HIpt", name, "network").Output(); nerr == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(natOut)), "\n") {
+			if oldNet := strings.TrimSpace(line); oldNet != "" {
+				_ = exec.CommandContext(ctx, "appjail", "nat", "remove", "jail", "-n", oldNet, "--", name).Run()
+			}
+		}
+	}
+	for _, vn := range virtualnets {
+		nArgs := []string{"nat", "add", "jail", "-n", vn, "--", name}
+		fmt.Fprintf(out, "$ appjail %s\n", strings.Join(nArgs, " "))
+		nc := exec.CommandContext(ctx, "appjail", nArgs...)
+		nc.Stdout = out
+		nc.Stderr = out
+		if err := nc.Run(); err != nil {
+			rollback()
+			return fmt.Errorf("configure nat on %s: %w", vn, err)
+		}
+	}
+
+	// Reconcile AppJail expose rules from svc.Ports.
+	_ = exec.CommandContext(ctx, "appjail", "expose", "remove", "all", name).Run()
+	if len(virtualnets) > 0 && len(validPorts) > 0 {
+		exposeNet := virtualnets[0]
+		for _, p := range validPorts {
+			protoFlag := "-t"
+			if strings.EqualFold(strings.TrimSpace(p.Proto), "udp") {
+				protoFlag = "-u"
+			}
+			eArgs := []string{"expose", "set", "-k", exposeNet, "-p", fmt.Sprintf("%d:%d", p.Host, p.Container), protoFlag, "--", name}
+			fmt.Fprintf(out, "$ appjail %s\n", strings.Join(eArgs, " "))
+			ec := exec.CommandContext(ctx, "appjail", eArgs...)
+			ec.Stdout = out
+			ec.Stderr = out
+			if err := ec.Run(); err != nil {
+				rollback()
+				return fmt.Errorf("expose port %d:%d: %w", p.Host, p.Container, err)
+			}
+		}
+	}
+
+	// Atomically promote staged DHCP helpers and write template.conf.
+	removeEpairDHCPHelper(name)
+	for _, sh := range stagedHelpers {
+		if err := os.Rename(sh.leaseStaged, sh.leasePath); err != nil {
+			rollback()
+			return fmt.Errorf("install DHCP lease %s: %w", sh.leasePath, err)
+		}
+		if err := os.Rename(sh.scriptStaged, sh.scriptPath); err != nil {
+			rollback()
+			return fmt.Errorf("install DHCP helper %s: %w", sh.scriptPath, err)
+		}
+	}
 	if err := stack.WriteFileAtomic(tplPath, []byte(newTpl), 0o644); err != nil {
+		rollback()
 		return fmt.Errorf("update %s: %w", tplPath, err)
 	}
 
@@ -1514,6 +1817,7 @@ func (b *Backend) applyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		st.Stdout = out
 		st.Stderr = out
 		if err := st.Run(); err != nil {
+			rollback()
 			return fmt.Errorf("start jail: %w", err)
 		}
 	}
@@ -1643,7 +1947,21 @@ func persistentStatus(ctx context.Context, s *stack.Stack) engine.StackStatus {
 	}
 	addr := ""
 	var addrs map[string]string
+	var ports []engine.Port
 	if up {
+		svcs := compose.ParseServices(s.Compose, s.EnvMap())
+		if len(svcs) > 0 {
+			for _, p := range svcs[0].Ports {
+				if p.Host > 0 && p.Container > 0 {
+					ports = append(ports, engine.Port{
+						HostIP:        p.IP,
+						HostPort:      p.Host,
+						ContainerPort: p.Container,
+						Protocol:      p.Proto,
+					})
+				}
+			}
+		}
 		if out, err := exec.CommandContext(ctx, "appjail", "jail", "get", "-I", "--", name, "network_ip4").Output(); err == nil {
 			addr = strings.TrimSpace(string(out))
 			if idx := strings.IndexByte(addr, ','); idx >= 0 {
@@ -1671,7 +1989,7 @@ func persistentStatus(ctx context.Context, s *stack.Stack) engine.StackStatus {
 		atts := compose.AttachedNetworks(s.Compose)
 		if len(atts) > 0 {
 			isLinux := false
-			for _, svc := range compose.ParseServices(s.Compose, s.EnvMap()) {
+			for _, svc := range svcs {
 				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(svc.Platform)), "linux") {
 					isLinux = true
 					break
@@ -1730,6 +2048,7 @@ func persistentStatus(ctx context.Context, s *stack.Stack) engine.StackStatus {
 				State:     state,
 				Address:   addr,
 				Addresses: addrs,
+				Ports:     ports,
 			},
 		},
 	}

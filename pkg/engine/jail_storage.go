@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -375,6 +376,39 @@ func ValidateAllowFlags(allow []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// ComposeAllowFlags extracts and validates FreeBSD org.freebsd.jail.allow.*
+// annotations from a Compose service's annotations map. Truthy entries
+// ("true", "1", "yes") are normalized to "allow.<flag>" in sorted order;
+// falsy entries ("false", "0", "no", "") are omitted.
+func ComposeAllowFlags(annotations map[string]string) ([]string, error) {
+	if len(annotations) == 0 {
+		return nil, nil
+	}
+	var keys []string
+	for k := range annotations {
+		if strings.HasPrefix(k, "org.freebsd.jail.allow.") {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	sort.Strings(keys)
+	var raw []string
+	for _, k := range keys {
+		val := strings.ToLower(strings.TrimSpace(annotations[k]))
+		switch val {
+		case "", "false", "0", "no":
+			continue
+		case "true", "1", "yes":
+			raw = append(raw, strings.TrimPrefix(k, "org.freebsd.jail."))
+		default:
+			return nil, fmt.Errorf("%w: invalid value %q for annotation %s", ErrInvalidInput, annotations[k], k)
+		}
+	}
+	return ValidateAllowFlags(raw)
 }
 
 // FormatJailMountOpt formats canonical mount option flags (ro, z, Z).

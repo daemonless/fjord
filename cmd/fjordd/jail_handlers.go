@@ -225,20 +225,21 @@ func (s *server) lookupCatalogBaseRepo(want string) (repo, defaultTag string) {
 }
 
 type createJailRequest struct {
-	Name        string   `json:"name"`
-	DisplayName string   `json:"displayName,omitempty"`
-	Engine      string   `json:"engine,omitempty"`
-	Release     string   `json:"release"`
-	Type        string   `json:"type,omitempty"` // "thin" | "thick"
-	Platform    string   `json:"platform,omitempty"`
-	KeepAlive   bool     `json:"keepAlive,omitempty"`
-	Network     string   `json:"network,omitempty"`
-	IP          string   `json:"ip,omitempty"`
-	Allow       []string `json:"allow,omitempty"`
-	Mounts      []string `json:"mounts,omitempty"`
-	Packages    []string `json:"packages,omitempty"`
-	WebPort     int      `json:"webPort,omitempty"`
-	Start       *bool    `json:"start,omitempty"`
+	Name        string            `json:"name"`
+	DisplayName string            `json:"displayName,omitempty"`
+	Engine      string            `json:"engine,omitempty"`
+	Release     string            `json:"release"`
+	Type        string            `json:"type,omitempty"` // "thin" | "thick"
+	Platform    string            `json:"platform,omitempty"`
+	KeepAlive   bool              `json:"keepAlive,omitempty"`
+	Network     string            `json:"network,omitempty"`
+	IP          string            `json:"ip,omitempty"`
+	Allow       []string          `json:"allow,omitempty"`
+	Mounts      []string          `json:"mounts,omitempty"`
+	Packages    []string          `json:"packages,omitempty"`
+	WebPort     int               `json:"webPort,omitempty"`
+	Start       *bool             `json:"start,omitempty"`
+	Icon        *stackIconRequest `json:"icon,omitempty"`
 }
 
 // handleJailCreate creates and starts a persistent jail or container and
@@ -410,7 +411,7 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 
 	var cb strings.Builder
 	if req.WebPort > 0 {
-		fmt.Fprintf(&cb, "x-fjord:\n  info:\n    web_port: %d\n", req.WebPort)
+		fmt.Fprintf(&cb, "x-fjord:\n  web_port: \"%d\"\n", req.WebPort)
 	}
 	fmt.Fprintf(&cb, "services:\n  %s:\n    image: %q\n    restart: unless-stopped\n",
 		name, req.Release)
@@ -488,15 +489,34 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if c := clashes(st, s.takenAddresses(r.Context(), name), fixInWizard); len(c) > 0 {
+	if c := s.conflicts(r.Context(), st, fixInWizard); len(c) > 0 {
 		unlock()
 		http.Error(w, strings.Join(c, "; "), http.StatusConflict)
 		return
+	}
+	var resolvedIcon *resolvedStackIcon
+	if req.Icon != nil {
+		var iconErr *stackIconError
+		resolvedIcon, iconErr = s.resolveStackIcon(r.Context(), *req.Icon)
+		if iconErr != nil {
+			unlock()
+			http.Error(w, iconErr.msg, iconErr.status)
+			return
+		}
 	}
 	if err := s.manager.Save(st); err != nil {
 		unlock()
 		http.Error(w, "save stack: "+err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if resolvedIcon != nil {
+		if _, err := writeStackIcon(st.Dir, resolvedIcon.ext, resolvedIcon.data); err != nil {
+			_ = s.manager.Delete(name)
+			unlock()
+			http.Error(w, "save icon: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		st.Icon, st.IconRev = stack.IconInfo(st.Dir)
 	}
 	if problems := s.provisionBindDirs(st, nil); len(problems) > 0 {
 		_ = s.manager.Delete(name)
@@ -556,6 +576,7 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 			if !strings.Contains(seen.String(), "[error]") {
 				fmt.Fprintf(out, "[error] %v\n", err)
 			}
+			s.writeHistory(name, note, true, err.Error())
 			// Never destroy a pre-existing unmanaged container or jail on the host.
 			if !strings.Contains(err.Error(), "already exists on this host") {
 				dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)

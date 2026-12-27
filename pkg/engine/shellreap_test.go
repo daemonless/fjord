@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -87,5 +88,58 @@ func TestLoginShellCmdHonorsPasswdAndFallsBackCleanly(t *testing.T) {
 		if strings.TrimSpace(string(outBad)) != "/bin/sh" {
 			t.Fatalf("fallback for %s got SHELL=%q, want /bin/sh", badShell, string(outBad))
 		}
+	}
+
+	// Ensure POSIX test syntax (no -o operator inside [ ... ]).
+	if strings.Contains(cmd[2], " -o ") {
+		t.Fatalf("LoginShellCmd contains non-POSIX -o test operator:\n%s", cmd[2])
+	}
+}
+
+func TestProcPidsWithEnv(t *testing.T) {
+	procDir := t.TempDir()
+	mkProc := func(pid, ns string, env []string) {
+		pdir := filepath.Join(procDir, pid)
+		nsDir := filepath.Join(pdir, "ns")
+		if err := os.MkdirAll(nsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if ns != "" {
+			if err := os.Symlink(ns, filepath.Join(nsDir, "pid")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		data := strings.Join(env, "\x00") + "\x00"
+		if err := os.WriteFile(filepath.Join(pdir, "environ"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// PID 1 is always ignored even if env matches.
+	mkProc("1", "pid:[4026532200]", []string{"PATH=/bin", "FJORD_SHELL=deadbeef01020304"})
+	// Matching PIDs in target namespace.
+	mkProc("210", "pid:[4026532200]", []string{"TERM=xterm", "FJORD_SHELL=deadbeef01020304"})
+	mkProc("215", "pid:[4026532200]", []string{"FJORD_SHELL=deadbeef01020304", "HOME=/root"})
+	// Same env token in a different PID namespace.
+	mkProc("310", "pid:[4026539999]", []string{"FJORD_SHELL=deadbeef01020304"})
+	// Prefix-only token must not match.
+	mkProc("410", "pid:[4026532200]", []string{"FJORD_SHELL=deadbeef0102030499"})
+	// Non-numeric /proc entry must be skipped.
+	if err := os.MkdirAll(filepath.Join(procDir, "self"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	gotNS := procPidsWithEnv(procDir, "FJORD_SHELL=deadbeef01020304", "pid:[4026532200]")
+	sort.Ints(gotNS)
+	wantNS := []int{210, 215}
+	if !reflect.DeepEqual(gotNS, wantNS) {
+		t.Fatalf("procPidsWithEnv(ns) = %v, want %v", gotNS, wantNS)
+	}
+
+	gotAll := procPidsWithEnv(procDir, "FJORD_SHELL=deadbeef01020304", "")
+	sort.Ints(gotAll)
+	wantAll := []int{210, 215, 310}
+	if !reflect.DeepEqual(gotAll, wantAll) {
+		t.Fatalf("procPidsWithEnv(all) = %v, want %v", gotAll, wantAll)
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -85,7 +86,9 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 		return // Upgrade already wrote the error
 	}
 	defer conn.Close()
-	sess, err := s.backendFor(st).Exec(context.Background(), engine.ExecOptions{Container: container})
+	startCtx, startCancel := context.WithTimeout(context.Background(), shellStartTimeout)
+	sess, err := s.backendFor(st).Exec(startCtx, engine.ExecOptions{Container: container})
+	startCancel()
 	if err != nil {
 		conn.WriteMessage(websocket.TextMessage, []byte("exec failed: "+err.Error()+"\r\n"))
 		// podman's API service older than podman: no shell will open until
@@ -304,10 +307,16 @@ func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, nam
 		initialName = cleanShellName(q.Get("name"))
 	}
 
-	ps, reattached, err := pShells.acquire(name, container, wantID, forceNew, initialName, sid, func() (engine.ExecSession, error) {
-		return s.backendFor(st).Exec(context.Background(), engine.ExecOptions{Container: container})
+	ps, reattached, err := pShells.acquire(name, container, wantID, forceNew, initialName, sid, func(ctx context.Context) (engine.ExecSession, error) {
+		startCtx, startCancel := context.WithTimeout(ctx, shellStartTimeout)
+		defer startCancel()
+		return s.backendFor(st).Exec(startCtx, engine.ExecOptions{Container: container})
 	})
 	if err != nil {
+		if errors.Is(err, errShellExited) {
+			conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeShellExited, "shell exited"))
+			return
+		}
 		conn.WriteMessage(websocket.TextMessage, []byte("exec failed: "+err.Error()+"\r\n"))
 		if detail := staleService(r.Context(), err); detail != "" {
 			s.triggerConditions()

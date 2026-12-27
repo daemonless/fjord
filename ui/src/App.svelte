@@ -1496,7 +1496,7 @@
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, manifest, values, ...(paths ? { paths } : {}), ...(appData ? { appData } : {}), ...(appId ? { app_id: appId } : {}), ...(e.detail.catalog ? { catalog: e.detail.catalog } : {}), ...(engine ? { engine } : {}), ...(tag ? { tag } : {}), ...(network ? { network, ip, ...(mac ? { mac } : {}) } : {}), ...(networkPlan ? { networkPlan } : {}), ...(netList?.length ? { networks: netList } : {}), ...(networkModes ? { networkModes } : {}), ...(choices ? { choices } : {}), ...(e.detail.givenName ? { givenName: e.detail.givenName } : {}), ...(restart ? { restart } : {}), ...(typeof e.detail.keepUpToDate === 'boolean' ? { keepUpToDate: e.detail.keepUpToDate } : {}), ...(e.detail.freshData ? { freshData: true } : {}), ...(e.detail.start === false ? { start: false } : {}), ...(typeof e.detail.gpu === 'boolean' ? { gpu: e.detail.gpu } : {}) }),
+          body: JSON.stringify({ name, manifest, values, ...(paths ? { paths } : {}), ...(appData ? { appData } : {}), ...(appId ? { app_id: appId } : {}), ...(e.detail.catalog ? { catalog: e.detail.catalog } : {}), ...(engine ? { engine } : {}), ...(tag ? { tag } : {}), ...(network ? { network, ip, ...(mac ? { mac } : {}) } : {}), ...(networkPlan ? { networkPlan } : {}), ...(netList?.length ? { networks: netList } : {}), ...(networkModes ? { networkModes } : {}), ...(choices ? { choices } : {}), ...(e.detail.givenName ? { givenName: e.detail.givenName } : {}), ...(restart ? { restart } : {}), ...(typeof e.detail.keepUpToDate === 'boolean' ? { keepUpToDate: e.detail.keepUpToDate } : {}), ...(e.detail.freshData ? { freshData: true } : {}), ...(e.detail.start === false ? { start: false } : {}), ...(typeof e.detail.gpu === 'boolean' ? { gpu: e.detail.gpu } : {}), ...(e.detail.pendingIcon ? { icon: e.detail.pendingIcon.request } : {}) }),
         },
         'Confirm your password to install this app with host-level access.',
       );
@@ -1515,23 +1515,6 @@
         return;
       }
       e.detail.accepted?.();
-      if (e.detail.pendingIcon && id) {
-        fetch(`/api/stacks/${encodeURIComponent(id)}/icon`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(e.detail.pendingIcon.request),
-        })
-          .then((ir) => {
-            if (!ir.ok) {
-              toast('Installed, but could not save the chosen icon.', { kind: 'error' });
-              return;
-            }
-            loadStacks();
-          })
-          .catch(() => {
-            toast('Installed, but could not save the chosen icon.', { kind: 'error' });
-          });
-      }
       // The stack is on disk now: a names provider's row and Open learn its
       // setup link at once (loadNames keeps looking while it comes up),
       // not after the install's stay-up check a minute later.
