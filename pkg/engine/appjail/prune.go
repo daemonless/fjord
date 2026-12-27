@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -98,19 +99,22 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 
 	ctrs := buildahContainers(ctx)
 	protected, ok := protectedJailContainers(ctx)
-	leftovers := 0
+	var leftoverItems []string
 	if ok {
 		for _, c := range ctrs {
 			if c.isReclaimableBuildLeftover(protected) {
-				leftovers++
+				leftoverItems = append(leftoverItems, strings.TrimPrefix(c.ContainerName, "/"))
 			}
 		}
 	}
+	sort.Strings(leftoverItems)
+	leftovers := len(leftoverItems)
 	rows = append(rows, engine.DiskRow{
 		Type: "Build containers", Total: len(ctrs), Active: len(ctrs) - leftovers,
 		Size: "-", Reclaimable: fmt.Sprintf("%d", leftovers),
 		RawReclaimable: int64(leftovers),
 		Note:           "AppJail OCI jail containers stay; only idle *-working-container build leftovers are reclaimable",
+		Items:          leftoverItems,
 	})
 	return rows, nil
 }
@@ -178,6 +182,7 @@ func buildahContainers(ctx context.Context) []buildahContainer {
 func imageRow(images []buildahImage) engine.DiskRow {
 	var total, dangling int64
 	var n, nd int
+	var items []string
 	for _, im := range images {
 		n++
 		sz := im.bytes()
@@ -185,8 +190,14 @@ func imageRow(images []buildahImage) engine.DiskRow {
 		if len(im.Names) == 0 {
 			nd++
 			dangling += sz
+			id := im.ID
+			if len(id) > 12 {
+				id = id[:12]
+			}
+			items = append(items, fmt.Sprintf("<untagged> %s (%s)", id, engine.HumanBytes(sz)))
 		}
 	}
+	sort.Strings(items)
 	pct := ""
 	if total > 0 {
 		pct = fmt.Sprintf(" (%d%%)", dangling*100/total)
@@ -194,6 +205,7 @@ func imageRow(images []buildahImage) engine.DiskRow {
 	return engine.DiskRow{
 		Type: "Images", Total: n, Active: n - nd,
 		Size: engine.HumanBytes(total), Reclaimable: engine.HumanBytes(dangling) + pct, RawReclaimable: dangling,
+		Items: items,
 	}
 }
 

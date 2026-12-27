@@ -104,6 +104,39 @@ func (s *server) invalidateDiskUsage(be engine.Backend) {
 	}
 }
 
+type unusedNetworksReporter interface {
+	UnusedNetworksRow(ctx context.Context, keepNetworks, keepProjects []string) (engine.DiskRow, error)
+}
+
+func (s *server) keptNetworks() (keepNetworks, keepProjects []string) {
+	if s == nil || s.manager == nil {
+		return nil, nil
+	}
+	stacks, err := s.manager.List()
+	if err != nil {
+		return nil, nil
+	}
+	seenNet := map[string]bool{}
+	for _, st := range stacks {
+		keepProjects = append(keepProjects, st.Name)
+		if def := st.Name + "_default"; !seenNet[def] {
+			seenNet[def] = true
+			keepNetworks = append(keepNetworks, def)
+		}
+		full, gerr := s.manager.Get(st.Name)
+		if gerr != nil || full.Compose == "" {
+			continue
+		}
+		for _, att := range composepkg.AttachedNetworks(full.Compose) {
+			if att.Network != "" && !seenNet[att.Network] {
+				seenNet[att.Network] = true
+				keepNetworks = append(keepNetworks, att.Network)
+			}
+		}
+	}
+	return keepNetworks, keepProjects
+}
+
 // handleDiskUsage reports reclaimable space and prune capabilities for one
 // engine (GET ?engine=<name>&refresh=1, default engine when omitted).
 func (s *server) handleDiskUsage(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +156,12 @@ func (s *server) handleDiskUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	if rows == nil {
 		rows = []engine.DiskRow{}
+	}
+	if nr, ok := b.(unusedNetworksReporter); ok {
+		keepNets, keepProjs := s.keptNetworks()
+		if netRow, nerr := nr.UnusedNetworksRow(ctx, keepNets, keepProjs); nerr == nil {
+			rows = append(rows, netRow)
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"engine": name, "capabilities": b.PruneCapabilities(), "rows": rows})
@@ -151,27 +190,8 @@ func (s *server) handlePrune(w http.ResponseWriter, r *http.Request) {
 	defer s.endPrune()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
 	defer cancel()
-	if req.Networks && s.manager != nil {
-		if stacks, lerr := s.manager.List(); lerr == nil {
-			seenNet := map[string]bool{}
-			for _, st := range stacks {
-				req.KeepProjects = append(req.KeepProjects, st.Name)
-				if def := st.Name + "_default"; !seenNet[def] {
-					seenNet[def] = true
-					req.KeepNetworks = append(req.KeepNetworks, def)
-				}
-				full, gerr := s.manager.Get(st.Name)
-				if gerr != nil || full.Compose == "" {
-					continue
-				}
-				for _, att := range composepkg.AttachedNetworks(full.Compose) {
-					if att.Network != "" && !seenNet[att.Network] {
-						seenNet[att.Network] = true
-						req.KeepNetworks = append(req.KeepNetworks, att.Network)
-					}
-				}
-			}
-		}
+	if req.Networks {
+		req.KeepNetworks, req.KeepProjects = s.keptNetworks()
 	}
 	report, err := b.Prune(ctx, req.PruneOptions)
 	if err != nil {

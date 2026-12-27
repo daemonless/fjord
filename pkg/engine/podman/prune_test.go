@@ -52,17 +52,26 @@ func TestDiskUsageDeduplicatesAndExplainsTaggedImagesAndPersistentContainers(t *
 	if err != nil {
 		t.Fatalf("DiskUsage: %v", err)
 	}
-	if len(rows) != 3 {
-		t.Fatalf("rows len = %d, want 3", len(rows))
+	if len(rows) != 4 {
+		t.Fatalf("rows len = %d, want 4", len(rows))
 	}
 	if rows[0].Total != 1 || rows[0].RawReclaimable != 100000000 {
 		t.Fatalf("images row = %+v, want Total=1 RawReclaimable=100000000", rows[0])
 	}
-	if !strings.Contains(rows[0].Note, "0B dangling; check All unused images") {
+	if !strings.Contains(rows[0].Note, "0B dangling") || !strings.Contains(rows[0].Note, "unused tagged images") {
 		t.Fatalf("images note = %q, want tagged-unused explanation", rows[0].Note)
+	}
+	if len(rows[0].Items) != 1 || !strings.Contains(rows[0].Items[0], "ghcr.io/example/base:1") {
+		t.Fatalf("images items = %v, want ghcr.io/example/base:1", rows[0].Items)
 	}
 	if rows[1].Total != 2 || rows[1].RawReclaimable != 1 || rows[1].Reclaimable != "1 stopped" {
 		t.Fatalf("containers row = %+v, want Total=2 Reclaimable=1 stopped", rows[1])
+	}
+	if len(rows[1].Items) != 1 || rows[1].Items[0] != "oldjob" {
+		t.Fatalf("containers items = %v, want [oldjob]", rows[1].Items)
+	}
+	if rows[3].Type != "Build containers" || rows[3].RawReclaimable != 0 {
+		t.Fatalf("build row = %+v, want Build containers with 0 reclaimable", rows[3])
 	}
 }
 

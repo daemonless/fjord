@@ -1159,6 +1159,11 @@ msgstr "{0}/{1} services"
 #: src/InstallWizard.svelte
 #: src/NamesPrompt.svelte
 #: src/StackDetail.svelte
+#: src/System.svelte
+#: src/System.svelte
+#: src/System.svelte
+#: src/System.svelte
+#: src/System.svelte
 msgid "None"
 msgstr "None"
 
@@ -2481,6 +2486,7 @@ msgstr "Run setup again"
 
 #: src/CreateJail.svelte
 #: src/SetupReady.svelte
+#: src/System.svelte
 msgid "AppJail"
 msgstr "AppJail"
 
@@ -2788,55 +2794,18 @@ msgstr "<0/> Running checks…"
 msgid "System Report Unavailable"
 msgstr "System Report Unavailable"
 
+#. 0: imgRow.active; 1: imgRow.total
+#. 0: ctrRow.active; 1: ctrRow.total
+#. 0: netRow.active; 1: netRow.total
+#. 0: buildRow.active; 1: buildRow.total
+#. 0: volRow.active; 1: volRow.total
 #: src/System.svelte
-msgid "Engine: <0/>"
-msgstr "Engine: <0/>"
-
 #: src/System.svelte
-msgid "<0/> Measuring…"
-msgstr "<0/> Measuring…"
-
-#. 0: row.active; 1: row.total
+#: src/System.svelte
+#: src/System.svelte
 #: src/System.svelte
 msgid "{0}/{1} in use"
 msgstr "{0}/{1} in use"
-
-#. 0: row.reclaimable
-#: src/System.svelte
-msgid "{0} reclaimable"
-msgstr "{0} reclaimable"
-
-#: src/System.svelte
-msgid "<0/> Stopped containers"
-msgstr "<0/> Stopped containers"
-
-#: src/System.svelte
-msgid "<0/> Dangling images"
-msgstr "<0/> Dangling images"
-
-#: src/System.svelte
-msgid "Networks no container is attached to"
-msgstr "Networks no container is attached to"
-
-#: src/System.svelte
-msgid "<0/> Unused networks"
-msgstr "<0/> Unused networks"
-
-#: src/System.svelte
-msgid "Working containers and cache left behind by image builds. Includes stopped containers, dangling images and unused networks."
-msgstr "Working containers and cache left behind by image builds. Includes stopped containers, dangling images and unused networks."
-
-#: src/System.svelte
-msgid "<0/> Build leftovers"
-msgstr "<0/> Build leftovers"
-
-#: src/System.svelte
-msgid "<0/> All unused images"
-msgstr "<0/> All unused images"
-
-#: src/System.svelte
-msgid "<0/> Unused volumes"
-msgstr "<0/> Unused volumes"
 
 #: src/System.svelte
 msgid "Remove the selected unused resources now?"
@@ -2884,14 +2853,6 @@ msgstr "{0} folder{1}, {2}"
 #: src/System.svelte
 msgid "Storage cleanup"
 msgstr "Storage cleanup"
-
-#: src/System.svelte
-msgid "Reclaim disk held by resources no stack uses. What can be cleaned depends on the engine."
-msgstr "Reclaim disk held by resources no stack uses. What can be cleaned depends on the engine."
-
-#: src/System.svelte
-msgid "Left-over app data"
-msgstr "Left-over app data"
 
 #: src/Terminal.svelte
 msgid "Executing…"
@@ -4246,7 +4207,17 @@ msgid "Steps"
 msgstr "Steps"
 
 #. 0: extraCount
+#. 0: imgRow.items.length - 10
+#. 0: ctrRow.items.length - 10
+#. 0: netRow.items.length - 10
+#. 0: buildRow.items.length - 10
+#. 0: volRow.items.length - 10
 #: src/Banner.svelte
+#: src/System.svelte
+#: src/System.svelte
+#: src/System.svelte
+#: src/System.svelte
+#: src/System.svelte
 msgid "+{0} more"
 msgstr "+{0} more"
 
@@ -5733,6 +5704,7 @@ msgstr "Install again"
 msgid "Host readiness, disk cleanup, and activity across all apps."
 msgstr "Host readiness, disk cleanup, and activity across all apps."
 
+#: src/System.svelte
 #: src/System.svelte
 msgid "<0/> Refresh"
 msgstr "<0/> Refresh"
@@ -8523,22 +8495,6 @@ msgstr "Stack sections"
 msgid "<0/> Still installing; this fills in as soon as the stack is written."
 msgstr "<0/> Still installing; this fills in as soon as the stack is written."
 
-#: src/System.svelte
-msgid "Removes every image not used by a container; they re-pull when next needed"
-msgstr "Removes every image not used by a container; they re-pull when next needed"
-
-#: src/System.svelte
-msgid "Deletes volumes not attached to any container; this can destroy data"
-msgstr "Deletes volumes not attached to any container; this can destroy data"
-
-#: src/System.svelte
-msgid "⚠ Unused volumes may hold real data; anything not currently mounted by a container will be deleted."
-msgstr "⚠ Unused volumes may hold real data; anything not currently mounted by a container will be deleted."
-
-#: src/System.svelte
-msgid "None: every folder there is in use."
-msgstr "None: every folder there is in use."
-
 #. 0: v.usedBy.join(', ')
 #: src/Volumes.svelte
 msgid "In use by {0}; detach it from those stacks first"
@@ -8553,7 +8509,7 @@ msgstr "mounts <0/>; leave the password empty to reuse one already stored for th
 msgid "{0} no longer exists on {1}"
 msgstr "{0} no longer exists on {1}"
 
-#. 0: pruneRunningEngine
+#. 0: engineDisplayName(pruneRunningEngine)
 #: src/System.svelte
 msgid "Cleanup is running on {0}. This page refreshes when it finishes."
 msgstr "Cleanup is running on {0}. This page refreshes when it finishes."
@@ -8566,10 +8522,6 @@ msgstr "Cleanup is running. This page refreshes when it finishes."
 #: src/System.svelte
 msgid "Cleanup failed: {0}"
 msgstr "Cleanup failed: {0}"
-
-#: src/System.svelte
-msgid "<0/> Cleanup is running. Left-over app data will refresh when it finishes."
-msgstr "<0/> Cleanup is running. Left-over app data will refresh when it finishes."
 
 #: src/System.svelte
 msgid "<0/> Deleting…"
@@ -9056,3 +9008,162 @@ msgstr "<0>Delete {0}?</0> Stops it and removes this container and its settings 
 #: src/StackDetail.svelte
 msgid "<0>Delete {0}?</0> Stops it and removes its containers and its settings in fjord."
 msgstr "<0>Delete {0}?</0> Stops it and removes its containers and its settings in fjord."
+
+#: src/System.svelte
+msgid "Podman"
+msgstr "Podman"
+
+#: src/System.svelte
+msgid "Reclaim disk space from unused resources on this host."
+msgstr "Reclaim disk space from unused resources on this host."
+
+#: src/System.svelte
+msgid "Container engine"
+msgstr "Container engine"
+
+#: src/System.svelte
+#: src/System.svelte
+msgid "Refresh storage usage"
+msgstr "Refresh storage usage"
+
+#: src/System.svelte
+msgid "<0/> Measuring storage…"
+msgstr "<0/> Measuring storage…"
+
+#: src/System.svelte
+msgid "No cleanup options available for this engine."
+msgstr "No cleanup options available for this engine."
+
+#: src/System.svelte
+msgid "Unused images"
+msgstr "Unused images"
+
+#: src/System.svelte
+msgid "Dangling layers left after updates.<0/>"
+msgstr "Dangling layers left after updates.<0/>"
+
+#: src/System.svelte
+msgid "<0/> Also remove unused tagged images (re-pulled when needed)"
+msgstr "<0/> Also remove unused tagged images (re-pulled when needed)"
+
+#: src/System.svelte
+msgid "Hide list"
+msgstr "Hide list"
+
+#: src/System.svelte
+msgid "Show 1 image"
+msgstr "Show 1 image"
+
+#. 0: imgRow.items.length
+#: src/System.svelte
+msgid "Show {0} images"
+msgstr "Show {0} images"
+
+#: src/System.svelte
+msgid "Stopped containers"
+msgstr "Stopped containers"
+
+#: src/System.svelte
+msgid "Exited containers (persistent jails stay)."
+msgstr "Exited containers (persistent jails stay)."
+
+#: src/System.svelte
+#: src/System.svelte
+msgid "Show 1 container"
+msgstr "Show 1 container"
+
+#. 0: ctrRow.items.length
+#. 0: buildRow.items.length
+#: src/System.svelte
+#: src/System.svelte
+msgid "Show {0} containers"
+msgstr "Show {0} containers"
+
+#: src/System.svelte
+msgid "Unused networks"
+msgstr "Unused networks"
+
+#: src/System.svelte
+msgid "Orphaned private stack networks (LAN and active stack networks stay)."
+msgstr "Orphaned private stack networks (LAN and active stack networks stay)."
+
+#: src/System.svelte
+msgid "Show 1 network"
+msgstr "Show 1 network"
+
+#. 0: netRow.items.length
+#: src/System.svelte
+msgid "Show {0} networks"
+msgstr "Show {0} networks"
+
+#: src/System.svelte
+msgid "Build leftovers"
+msgstr "Build leftovers"
+
+#: src/System.svelte
+msgid "Idle buildah containers (AppJail jails stay)."
+msgstr "Idle buildah containers (AppJail jails stay)."
+
+#. 0: buildRow.reclaimable
+#: src/System.svelte
+msgid "{0} idle"
+msgstr "{0} idle"
+
+#: src/System.svelte
+msgid "Unused volumes"
+msgstr "Unused volumes"
+
+#: src/System.svelte
+msgid "Data loss risk"
+msgstr "Data loss risk"
+
+#: src/System.svelte
+msgid "Unmounted local volumes; may hold app data."
+msgstr "Unmounted local volumes; may hold app data."
+
+#: src/System.svelte
+msgid "Show 1 volume"
+msgstr "Show 1 volume"
+
+#. 0: volRow.items.length
+#: src/System.svelte
+msgid "Show {0} volumes"
+msgstr "Show {0} volumes"
+
+#: src/System.svelte
+msgid "Remove selected resources, including unused volumes? This cannot be undone."
+msgstr "Remove selected resources, including unused volumes? This cannot be undone."
+
+#: src/System.svelte
+msgid "Select at least one category above to clean."
+msgstr "Select at least one category above to clean."
+
+#: src/System.svelte
+msgid "1 category selected, including unused volumes."
+msgstr "1 category selected, including unused volumes."
+
+#. 0: selectedPruneCount
+#: src/System.svelte
+msgid "{0} categories selected, including unused volumes."
+msgstr "{0} categories selected, including unused volumes."
+
+#: src/System.svelte
+msgid "1 category selected."
+msgstr "1 category selected."
+
+#. 0: selectedPruneCount
+#: src/System.svelte
+msgid "{0} categories selected."
+msgstr "{0} categories selected."
+
+#: src/System.svelte
+msgid "<0/> Cleanup is running. Leftover app data will refresh when it finishes."
+msgstr "<0/> Cleanup is running. Leftover app data will refresh when it finishes."
+
+#: src/System.svelte
+msgid "Every folder in your app-data locations is in use."
+msgstr "Every folder in your app-data locations is in use."
+
+#: src/System.svelte
+msgid "Leftover app data"
+msgstr "Leftover app data"

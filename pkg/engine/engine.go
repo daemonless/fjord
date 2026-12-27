@@ -570,6 +570,9 @@ type DiskRow struct {
 	// containers the runtime doesn't own (buildah builds, appjail jails) --
 	// so "in use" numbers that never move don't read as a failed prune.
 	Note string `json:"note,omitempty"`
+	// Items lists the names (or short IDs) of reclaimable resources in this
+	// category so the UI can show exactly what cleanup will remove.
+	Items []string `json:"items,omitempty"`
 }
 
 // PruneOptions selects what a Prune should reclaim. Empty = nothing. Each

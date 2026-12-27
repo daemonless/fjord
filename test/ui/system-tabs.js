@@ -22,7 +22,7 @@ const { BASE, sleep, note, signedIn, openPage } = require('./session');
     await page.getByRole('tab', { name: /^Cleanup/ }).click();
     await sleep(2000);
     let body = await page.locator('body').innerText();
-    note('Cleanup: its own address and content', hash() === '/system/cleanup' && /Storage cleanup/i.test(body) && /Left-over app data/i.test(body), '#' + hash());
+    note('Cleanup: its own address and content', hash() === '/system/cleanup' && /Storage cleanup/i.test(body) && /Leftover app data/i.test(body), '#' + hash());
     await page.getByRole('tab', { name: 'History', exact: true }).click();
     await sleep(2000);
     body = await page.locator('body').innerText();
