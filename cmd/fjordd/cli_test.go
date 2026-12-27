@@ -207,7 +207,7 @@ func setupCLITestServer(t *testing.T) (string, *server, *cliMockBackend) {
 	top := http.NewServeMux()
 	top.Handle("/api/", guardMutations(mux))
 	top.Handle("/catalog/", mux)
-	srv.hostAllow = newDynamicHostAllow(newHostAllow("netlab", "", ""))
+	srv.hostAllow = newDynamicHostAllow(newHostAllow("testhost", "", ""))
 	srv.initSelfHTTPS()
 	handler := guardHost(srv.hostAllow, srv.requireHTTPS(gate.wrap(top)))
 

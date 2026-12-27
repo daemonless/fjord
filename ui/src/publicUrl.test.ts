@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { publicUrlProblem, suggestedPublicUrl } from './publicUrl';
 
-const base = { webPort: '${WEB_PORT}', https: false, values: { WEB_PORT: '3456' }, host: 'netlab', ownAddress: false, ownIP: '', insidePort: '3456' };
+const base = { webPort: '${WEB_PORT}', https: false, values: { WEB_PORT: '3456' }, host: 'testhost', ownAddress: false, ownIP: '', insidePort: '3456' };
 
 describe('suggestedPublicUrl', () => {
   it('is this host and the published port', () => {
-    expect(suggestedPublicUrl(base)).toBe('http://netlab:3456');
-    expect(suggestedPublicUrl({ ...base, values: { WEB_PORT: '3460' } })).toBe('http://netlab:3460');
-    expect(suggestedPublicUrl({ ...base, webPort: '8443', https: true })).toBe('https://netlab:8443');
+    expect(suggestedPublicUrl(base)).toBe('http://testhost:3456');
+    expect(suggestedPublicUrl({ ...base, values: { WEB_PORT: '3460' } })).toBe('http://testhost:3460');
+    expect(suggestedPublicUrl({ ...base, webPort: '8443', https: true })).toBe('https://testhost:8443');
   });
   it('is the app’s own address and port on a LAN network', () => {
     expect(suggestedPublicUrl({ ...base, ownAddress: true, ownIP: '192.168.4.50', insidePort: '3456', values: { WEB_PORT: '9999' } })).toBe(

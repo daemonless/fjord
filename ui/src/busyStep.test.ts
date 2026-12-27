@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { busyStep } from './busyStep';
 
-// openspeedtest's install on netlab, as fjordd streamed it.
+// openspeedtest's install on a test host, as fjordd streamed it.
 const pull =
   '[fjord] pulling ghcr.io/daemonless/openspeedtest:latest: 100 MB in 24 layers. podman prints nothing while it downloads and writes them; fjord says every 15s that it is still going.\n' +
   '$ podman pull ghcr.io/daemonless/openspeedtest:latest\n' +

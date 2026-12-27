@@ -11,31 +11,36 @@ export const imageIcons = writable<Record<string, string>>({});
 export const catalogIconItems = writable<CatalogIconItem[]>([]);
 
 let loaded = false;
-export async function loadAppIcons() {
-  if (loaded) return;
+export function invalidateAppIcons() {
+  loaded = false;
+}
+export async function loadAppIcons(force = false) {
+  if (loaded && !force) return;
   loaded = true;
   try {
-    const r = await fetch('/catalog/catalog.json');
-    if (r.ok) {
-      const d = await r.json();
-      const apps = d.apps || [];
-      const m: Record<string, string> = {};
-      const entries: CatalogIconItem[] = [];
-      for (const a of apps) {
-        m[a.id] = a.icon;
-        if (a.icon) {
-          entries.push({
-            id: a.id,
-            name: a.name || a.id,
-            icon: a.icon,
-            catalog: a.catalog,
-          });
-        }
-      }
-      appIcons.set(m);
-      imageIcons.set(iconsByImage(apps));
-      catalogIconItems.set(entries);
+    const r = await fetch('/catalog/catalog.json', force ? { cache: 'no-store' } : undefined);
+    if (!r.ok) {
+      loaded = false;
+      return;
     }
+    const d = await r.json();
+    const apps = d.apps || [];
+    const m: Record<string, string> = {};
+    const entries: CatalogIconItem[] = [];
+    for (const a of apps) {
+      m[a.id] = a.icon;
+      if (a.icon) {
+        entries.push({
+          id: a.id,
+          name: a.name || a.id,
+          icon: a.icon,
+          catalog: a.catalog,
+        });
+      }
+    }
+    appIcons.set(m);
+    imageIcons.set(iconsByImage(apps));
+    catalogIconItems.set(entries);
   } catch {
     loaded = false; // let a later caller retry
   }

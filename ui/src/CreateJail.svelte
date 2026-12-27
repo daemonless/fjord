@@ -7,7 +7,7 @@
   import IconPickerModal from './IconPickerModal.svelte';
   import Spinner from './Spinner.svelte';
   import Switch from './Switch.svelte';
-  import { hasErrorLine } from './actions';
+  import { actionOutcome } from './actions';
   import { initial, tile } from './appIcons';
   import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import { detectJailDistro } from './jailDistro';
@@ -140,8 +140,8 @@
         const rec = bases.find((b) => !isLinuxOnlyBase(b) && isRecommendedBase(b)) ?? bases[0];
         selection = rec ? `oci:${rec.repo}` : releases[0] ? `rel:${releases[0].version}` : '__custom__';
       } else {
-        const rec = bases.find((b) => b.recommended);
-        selection = rec ? `oci:${rec.repo}` : '';
+        const rec = bases.find((b) => b.recommended) ?? bases[0];
+        selection = rec ? `oci:${rec.repo}` : '__custom__';
       }
     }
   }
@@ -365,7 +365,9 @@
   let mountRows: MountRow[] = [];
   let hasSELinux = false;
   let folderSets: FolderSetItem[] = [];
-  let storageBase = '/containers';
+  let appDataLocations: string[] = [];
+  let appDataChoice = '';
+  $: storageBase = appDataChoice || appDataLocations[0] || '/containers';
   let pickRowIdx: number | null = null;
   let skippedRemoteNote = '';
 
@@ -410,7 +412,7 @@
       const leaf = hostPath.split('/').filter(Boolean).pop() || baseSlug;
       const destPath = localPaths.length === 1 ? `/${baseSlug}` : `/${baseSlug}/${leaf}`;
       if (!next.some((r) => r.host === hostPath && r.dest === destPath)) {
-        next.push({ host: hostPath, dest: destPath, readOnly: false, selinux: '' });
+        next.push({ host: hostPath, dest: destPath, readOnly: false, selinux: hasSELinux ? 'z' : '' });
       }
     }
     mountRows = next;
@@ -463,15 +465,19 @@
     !portProblem;
   $: blockReason = creating || loadingBases || (!isNativeRelease && loadingTags)
     ? ''
-    : !cleanName || cleanName === 'reorder'
-      ? 'Enter a name to continue.'
-      : !resolvedRef
-        ? 'Choose a base image to continue.'
-        : mountProblem
-          ? mountProblem
-          : portProblem
-            ? portProblem
-            : '';
+    : cleanName === 'reorder'
+      ? '"reorder" is reserved; pick another name.'
+      : !cleanName
+        ? 'Enter a name to continue.'
+        : !resolvedRef
+          ? 'Choose a base image to continue.'
+          : !effectiveEngine
+            ? 'No compatible engine is enabled.'
+            : mountProblem
+              ? mountProblem
+              : portProblem
+                ? portProblem
+                : '';
   $: showAdvanced = isFreeBSD || (!isNativeRelease && availableOciEngines.length > 1);
 
   $: networkSummary =
@@ -687,8 +693,11 @@
     fetch('/api/settings/storage')
       .then((r) => (r.ok ? r.json() : null))
       .then((sd) => {
-        const locs: string[] = sd?.locations || sd?.appDataLocations || (sd?.base ? [sd.base] : []);
-        if (locs[0]) storageBase = locs[0];
+        const locs: string[] = (sd?.locations || sd?.appDataLocations || (sd?.base ? [sd.base] : [])).filter(Boolean);
+        if (locs.length) {
+          appDataLocations = locs;
+          appDataChoice = locs[0];
+        }
       })
       .catch(() => {});
     fetch('/api/folder-sets')
@@ -794,8 +803,14 @@
         }
         output += dec.decode();
       }
-      if (hasErrorLine(output)) {
-        errorMsg = `${isFreeBSD ? 'Jail' : 'Container'} creation failed. Check the output below.`;
+      const outcome = actionOutcome(
+        output,
+        isFreeBSD
+          ? 'Jail creation failed. Check the output below.'
+          : 'Container creation failed. Check the output below.',
+      );
+      if (outcome.status === 'error') {
+        errorMsg = outcome.message;
       } else {
         dispatch('created', { name: cleanName, start: startAfterCreate });
       }
@@ -886,7 +901,9 @@
                 <Icon name="refresh" size={14} />
               </button>
             </div>
-            {#if name.trim() && (!cleanName || cleanName === 'reorder')}
+            {#if name.trim() && cleanName === 'reorder'}
+              <p class="mt-1 text-xs text-fjord-danger">"reorder" is reserved; pick another name.</p>
+            {:else if name.trim() && !cleanName}
               <p class="mt-1 text-xs text-fjord-danger">Use letters, digits, dashes, or underscores.</p>
             {/if}
           </div>
@@ -948,9 +965,6 @@
                     {#each filteredGroups as g, gi}
                       <div class="px-3 pt-2 pb-1 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-fjord-fg-dim {gi > 0 ? 'border-t border-fjord-border/60 mt-1' : ''}">
                         <span class="truncate">{g.group}</span>
-                        {#if isFreeBSD}
-                          <span class="shrink-0 text-[10px] font-normal normal-case px-1.5 py-0.25 rounded bg-fjord-inset text-fjord-fg-muted">{g.osKind === 'linux' ? 'Linux OCI' : 'FreeBSD OCI'}</span>
-                        {/if}
                       </div>
                       {#each g.items as b (b.repo)}
                         {@const active = selection === `oci:${b.repo}`}
@@ -1042,7 +1056,6 @@
                     {#if isFreeBSD && linuxDisabled}
                       <div class="px-3 pt-2 pb-1 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-fjord-fg-dim border-t border-fjord-border/60 mt-1">
                         <span class="truncate">Linux (Ubuntu, Debian, Alpine…)</span>
-                        <span class="shrink-0 text-[10px] font-normal normal-case px-1.5 py-0.25 rounded bg-fjord-inset text-fjord-fg-muted">Linux OCI</span>
                       </div>
                       <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs text-fjord-fg-dim">
                         <span class="min-w-0">{linuxSettings && !linuxSettings.ready ? 'Linuxulator is not set up.' : 'Linux containers are turned off.'}</span>
@@ -1223,6 +1236,22 @@
               />
             </div>
 
+            {#if appDataLocations.length > 1}
+              <div>
+                <label for="cj-appdata" class="block text-xs font-medium text-fjord-fg-secondary mb-1">App data</label>
+                <select
+                  id="cj-appdata"
+                  bind:value={appDataChoice}
+                  class="w-full bg-fjord-inset border border-fjord-border rounded-lg px-3 py-2 text-sm font-mono text-fjord-fg focus:outline-none focus:border-fjord-accent"
+                >
+                  {#each appDataLocations as loc, i}
+                    <option value={loc}>{loc}{i === 0 ? ' (default)' : ''}</option>
+                  {/each}
+                </select>
+                <p class="mt-1 text-xs text-fjord-fg-dim">Default folder base for folder sets using <code class="font-mono">{'{{appdata}}'}</code>.</p>
+              </div>
+            {/if}
+
             <div class="space-y-2">
               <div class="block text-xs font-medium text-fjord-fg-secondary">Folders (optional)</div>
               {#if mountRows.length > 0}
@@ -1380,7 +1409,7 @@
         {/if}
 
         {#if blockReason}
-          <p id="cj-block-reason" class="text-xs text-fjord-fg-muted">{blockReason}</p>
+          <p id="cj-block-reason" class="text-xs {mountProblem || portProblem || cleanName === 'reorder' ? 'text-fjord-danger' : 'text-fjord-fg-muted'}">{blockReason}</p>
         {/if}
 
         <div class="pt-3 border-t border-fjord-border flex flex-wrap items-center justify-between gap-3">
@@ -1428,7 +1457,7 @@
 
 {#if pickRowIdx !== null}
   <DirPicker
-    start={mountRows[pickRowIdx]?.host || '/mnt'}
+    start={mountRows[pickRowIdx]?.host || storageBase || '/mnt'}
     on:select={(e) => {
       if (pickRowIdx !== null && mountRows[pickRowIdx]) {
         const picked = e.detail;

@@ -367,10 +367,12 @@ msgstr "Pick one of {0}"
 msgid "Enter a positive whole number and unit (e.g. 50g or 512m)"
 msgstr "Enter a positive whole number and unit (e.g. 50g or 512m)"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Update failed"
 msgstr "Update failed"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Start failed"
 msgstr "Start failed"
@@ -379,14 +381,17 @@ msgstr "Start failed"
 msgid "Start on boot failed"
 msgstr "Start on boot failed"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Install failed"
 msgstr "Install failed"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Stop failed"
 msgstr "Stop failed"
 
+#: src/history.ts
 #: src/stackHealth.ts
 msgid "Restart failed"
 msgstr "Restart failed"
@@ -411,3 +416,174 @@ msgstr "Needs a domain name, not an address"
 #: src/publicUrl.ts
 msgid "Needs a full domain name, like {0}.example.com"
 msgstr "Needs a full domain name, like {0}.example.com"
+
+#: src/adopt.ts
+msgid "Confirm your password to adopt this container with host-level access."
+msgstr "Confirm your password to adopt this container with host-level access."
+
+#. 0: what
+#: src/autoupdate.ts
+msgid "Updated{0}"
+msgstr "Updated{0}"
+
+#. 0: what; 1: reason
+#: src/autoupdate.ts
+msgid "Update failed{0} and was rolled back: {1}"
+msgstr "Update failed{0} and was rolled back: {1}"
+
+#. 0: what
+#: src/autoupdate.ts
+msgid "Update failed{0} and was rolled back"
+msgstr "Update failed{0} and was rolled back"
+
+#. 0: what; 1: reason
+#: src/autoupdate.ts
+msgid "Update failed{0}: {1}"
+msgstr "Update failed{0}: {1}"
+
+#. 0: what
+#: src/autoupdate.ts
+msgid "Update failed{0}"
+msgstr "Update failed{0}"
+
+#. 0: reason
+#: src/autoupdate.ts
+msgid "Waiting: {0}"
+msgstr "Waiting: {0}"
+
+#: src/autoupdate.ts
+msgid "Waiting"
+msgstr "Waiting"
+
+#. 0: reason
+#: src/autoupdate.ts
+msgid "Skipped: {0}"
+msgstr "Skipped: {0}"
+
+#: src/autoupdate.ts
+msgid "Skipped"
+msgstr "Skipped"
+
+#: src/history.ts
+msgid "Installed"
+msgstr "Installed"
+
+#: src/history.ts
+msgid "Adopted"
+msgstr "Adopted"
+
+#: src/history.ts
+msgid "Started"
+msgstr "Started"
+
+#: src/history.ts
+msgid "Stopped"
+msgstr "Stopped"
+
+#: src/history.ts
+msgid "Restarted"
+msgstr "Restarted"
+
+#: src/history.ts
+msgid "Applied changes"
+msgstr "Applied changes"
+
+#: src/history.ts
+msgid "Updated"
+msgstr "Updated"
+
+#: src/history.ts
+msgid "Rolled back"
+msgstr "Rolled back"
+
+#: src/history.ts
+msgid "Saved restore point"
+msgstr "Saved restore point"
+
+#: src/history.ts
+msgid "Deleted"
+msgstr "Deleted"
+
+#: src/history.ts
+msgid "Opened shell"
+msgstr "Opened shell"
+
+#: src/history.ts
+msgid "Enabled host GPU"
+msgstr "Enabled host GPU"
+
+#: src/history.ts
+msgid "Disabled host GPU"
+msgstr "Disabled host GPU"
+
+#: src/history.ts
+msgid "Adopt failed"
+msgstr "Adopt failed"
+
+#: src/history.ts
+msgid "Applying changes failed"
+msgstr "Applying changes failed"
+
+#: src/history.ts
+msgid "Roll back failed"
+msgstr "Roll back failed"
+
+#: src/history.ts
+msgid "Saving restore point failed"
+msgstr "Saving restore point failed"
+
+#: src/history.ts
+msgid "Delete failed"
+msgstr "Delete failed"
+
+#: src/history.ts
+msgid "Shell failed"
+msgstr "Shell failed"
+
+#: src/history.ts
+msgid "Enabling host GPU failed"
+msgstr "Enabling host GPU failed"
+
+#: src/history.ts
+msgid "Disabling host GPU failed"
+msgstr "Disabling host GPU failed"
+
+#. 0: what
+#: src/history.ts
+msgid "{0} from the command line"
+msgstr "{0} from the command line"
+
+#. 0: what
+#: src/history.ts
+msgid "{0} when the host started"
+msgstr "{0} when the host started"
+
+#. 0: what
+#: src/history.ts
+msgid "{0} by health recovery"
+msgstr "{0} by health recovery"
+
+#. 0: what
+#: src/history.ts
+msgid "{0} automatically"
+msgstr "{0} automatically"
+
+#: src/panelDock.ts
+msgid "Dock Left"
+msgstr "Dock Left"
+
+#: src/panelDock.ts
+msgid "Dock Right"
+msgstr "Dock Right"
+
+#: src/panelDock.ts
+msgid "Full Pane"
+msgstr "Full Pane"
+
+#: src/panelDock.ts
+msgid "Dock Bottom"
+msgstr "Dock Bottom"
+
+#: src/setupPlan.ts
+msgid "Confirm your password to run this host setup step."
+msgstr "Confirm your password to run this host setup step."

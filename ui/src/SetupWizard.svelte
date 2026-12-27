@@ -671,7 +671,7 @@
                     appData = suggestedLocation;
                     createZfsDataset = !suggestedExists;
                   }}
-                  class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors"
+                  class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent/15 px-3 py-1.5 text-xs font-medium text-fjord-accent hover:bg-fjord-accent hover:text-white transition-colors"
                 >Use {suggestedLocation} (ZFS dataset)</button>
               {/if}
             </div>
@@ -784,7 +784,7 @@
                   <div class="text-xs text-fjord-fg-dim font-mono truncate {isOff ? 'opacity-45' : ''}">{c.url}</div>
                   {#if blockedByLinux}
                     <div class="text-xs text-fjord-fg-muted mt-0.5">
-                      Disabled while Linux containers are off (<button type="button" on:click={() => (step = 0)} class="text-fjord-accent hover:underline font-medium">Welcome</button>).
+                      Disabled while Linux containers are off (<button type="button" on:click={() => (step = 1)} class="text-fjord-accent hover:underline font-medium">Host setup</button>).
                     </div>
                   {/if}
                 </div>
@@ -842,7 +842,7 @@
                     on:click={() => addCatalog(d.url, d.name)}
                     disabled={addingCatalog}
                     class="shrink-0 flex items-center gap-1.5 text-xs font-medium text-fjord-fg-secondary hover:text-fjord-fg py-1.5 px-3 rounded-lg border border-fjord-border hover:bg-fjord-border/40 transition-colors disabled:opacity-40"
-                  >{#if addingCatalog && addingCatalogURL === normCatalogURL(d.url)}<Spinner size={12} /> Adding...{:else}Add{/if}</button>
+                  >{#if addingCatalog && addingCatalogURL === normCatalogURL(d.url)}<Spinner size={12} /> Adding…{:else}Add{/if}</button>
                 </div>
               {/each}
             </div>
@@ -864,7 +864,7 @@
                 on:click={() => addCatalog()}
                 disabled={addingCatalog || !catalogURL.trim()}
                 class="flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-50"
-              >{#if addingCatalog && addingCatalogURL === normCatalogURL(catalogURL)}<Spinner size={13} /> Fetching...{:else}Add{/if}</button>
+              >{#if addingCatalog && addingCatalogURL === normCatalogURL(catalogURL)}<Spinner size={13} /> Fetching…{:else}Add{/if}</button>
               <button
                 type="button"
                 on:click={() => { showCustomCatalog = false; catalogURL = ''; }}

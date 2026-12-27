@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/daemonless/fjord/pkg/manifest"
 )
 
 type elevatedSpec struct {
@@ -49,6 +51,106 @@ var stackControlNames = map[string]bool{
 	"appjail-director.yml": true,
 	"makejail":             true,
 	"template.conf":        true,
+}
+
+func normalizePosixPath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	isAbs := strings.HasPrefix(trimmed, "/")
+	parts := strings.Split(trimmed, "/")
+	stack := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			if len(stack) > 0 && stack[len(stack)-1] != ".." {
+				stack = stack[:len(stack)-1]
+			} else if !isAbs {
+				stack = append(stack, "..")
+			}
+		} else {
+			stack = append(stack, part)
+		}
+	}
+	if isAbs {
+		return "/" + strings.Join(stack, "/")
+	}
+	if len(stack) == 0 {
+		return "."
+	}
+	return strings.Join(stack, "/")
+}
+
+func hasDotDotSegment(p string) bool {
+	for _, part := range strings.Split(strings.TrimSpace(p), "/") {
+		if part == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func stripOuterQuotes(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 {
+		if (s[0] == '\'' && s[len(s)-1] == '\'') || (s[0] == '"' && s[len(s)-1] == '"') {
+			s = s[1 : len(s)-1]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func isTruthyYamlBool(val any) bool {
+	switch v := val.(type) {
+	case bool:
+		return v
+	case int:
+		return v == 1
+	case int64:
+		return v == 1
+	case uint64:
+		return v == 1
+	case float64:
+		return v == 1
+	case string:
+		norm := strings.ToLower(stripOuterQuotes(v))
+		return norm == "true" || norm == "yes" || norm == "on" || norm == "1"
+	default:
+		return false
+	}
+}
+
+func hasRemotePrefix(s string) bool {
+	return len(s) >= 6 && (strings.EqualFold(s[:6], "nfs://") || strings.EqualFold(s[:6], "smb://"))
+}
+
+func isWithinAllowedPath(hostPath string, allowedRoots []string) bool {
+	if hasDotDotSegment(hostPath) {
+		return false
+	}
+	norm := normalizePosixPath(hostPath)
+	if norm == "" {
+		return true
+	}
+	if norm == "/etc/localtime" {
+		return true
+	}
+	for _, rawRoot := range allowedRoots {
+		if hasDotDotSegment(rawRoot) {
+			continue
+		}
+		root := normalizePosixPath(rawRoot)
+		if root == "" || root == "/" {
+			continue
+		}
+		if norm == root || strings.HasPrefix(norm, root+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // parseCapabilityEnv reads KEY=VALUE lines from .env text, stripping optional
@@ -275,6 +377,18 @@ func evalBraceExpr(expr string, env map[string]string) string {
 	}
 }
 
+type namedYamlNode struct {
+	name string
+	node *yaml.Node
+}
+
+func yamlDeref(n *yaml.Node) *yaml.Node {
+	if n != nil && n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+	return n
+}
+
 func yamlMappingEntriesMerged(m *yaml.Node) []namedYamlNode {
 	return yamlMappingEntriesMergedSeen(m, map[*yaml.Node]bool{})
 }
@@ -339,53 +453,149 @@ func yamlMapChildMerged(m *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-type elevatedScanResult struct {
-	tokens    []string
-	scoped    []string
+func collectComposeDoc(composeText string, choices []manifest.Choice, picks map[string]string) (*yaml.Node, []namedYamlNode, []namedYamlNode) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(composeText), &doc); err != nil || len(doc.Content) == 0 {
+		return nil, nil, nil
+	}
+	root := yamlDeref(doc.Content[0])
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil, nil, nil
+	}
+	svcs := yamlMappingEntriesMerged(yamlMapChildMerged(root, "services"))
+	vols := yamlMappingEntriesMerged(yamlMapChildMerged(root, "volumes"))
+
+	dropped := map[string]bool{}
+	for _, c := range choices {
+		pickID := picks[c.ID]
+		if pickID == "" {
+			pickID = c.Default
+		}
+		opt := c.Option(pickID)
+		if opt == nil {
+			continue
+		}
+		for _, d := range opt.Drop {
+			dropped[d] = true
+		}
+	}
+	if len(dropped) > 0 {
+		kept := make([]namedYamlNode, 0, len(svcs))
+		for _, s := range svcs {
+			if !dropped[s.name] {
+				kept = append(kept, s)
+			}
+		}
+		svcs = kept
+	}
+
+	svcIdx := make(map[string]int, len(svcs))
+	for i, s := range svcs {
+		svcIdx[s.name] = i
+	}
+	for _, c := range choices {
+		pickID := picks[c.ID]
+		if pickID == "" {
+			pickID = c.Default
+		}
+		opt := c.Option(pickID)
+		if opt == nil || strings.TrimSpace(opt.Services) == "" {
+			continue
+		}
+		var sDoc yaml.Node
+		if err := yaml.Unmarshal([]byte(opt.Services), &sDoc); err != nil || len(sDoc.Content) == 0 {
+			continue
+		}
+		for _, entry := range yamlMappingEntriesMerged(sDoc.Content[0]) {
+			if idx, ok := svcIdx[entry.name]; ok {
+				svcs[idx].node = entry.node
+			} else {
+				svcIdx[entry.name] = len(svcs)
+				svcs = append(svcs, entry)
+			}
+		}
+	}
+	return root, svcs, vols
+}
+
+type capKind int
+
+const (
+	capPrivileged capKind = iota
+	capCapAdd
+	capDevice
+	capHostNamespace
+	capSecurityOpt
+	capJailAnnotation
+	capBindMount
+	capDirectorOption
+	capDirectorMakejail
+	capMakejail
+)
+
+type capFinding struct {
+	kind       capKind
+	scope      string
+	token      string
+	scopedKey  string
+	labelValue string
+	cliExempt  bool
+}
+
+type capScanRequest struct {
+	compose      string
+	choices      []manifest.Choice
+	picks        map[string]string
+	env          map[string]string
+	director     string
+	makejail     string
+	stackDir     string
+	allowedRoots []string
+	offHost      []string
+	resolveMount func(rawSource string) (candidates []string, exempt bool)
+}
+
+type capScanResult struct {
+	findings  []capFinding
 	svcExec   map[string]string
 	svcHasCap map[string]bool
 }
 
-// elevatedCapabilities inspects a stack's compose, director, and Makejail specs
-// against its resolved env for host-level access or unmanaged host bind-mounts
-// outside configured AppData locations, FolderSets, /etc/localtime, and clean
-// relative subpaths inside StackDir.
-func elevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) []string {
-	return scanElevatedCapabilities(spec, cfg).tokens
-}
-
-func scanElevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) elevatedScanResult {
-	allowedRoots := cfg.allowedRoots()
-	seen := map[string]bool{}
-	seenScoped := map[string]bool{}
-	var found []string
-	var scoped []string
+// scanCapabilities is the single shared merged-YAML scanner used by both
+// server step-up enforcement (elevatedCapabilities / newElevatedCapabilities)
+// and CLI/wizard capability previews (detectHostCapabilities).
+func scanCapabilities(req capScanRequest) capScanResult {
+	var findings []capFinding
 	svcExec := map[string]string{}
 	svcHasCap := map[string]bool{}
 
-	add := func(tok string) {
-		if tok != "" && !seen[tok] {
-			seen[tok] = true
-			found = append(found, tok)
-		}
-	}
-	addScoped := func(scope, tok string) {
-		add(tok)
-		if tok == "" {
+	emit := func(f capFinding) {
+		if f.token == "" {
 			return
 		}
-		if scope != "" {
-			svcHasCap[scope] = true
+		if f.scopedKey == "" {
+			f.scopedKey = f.scope + "|" + f.token
 		}
-		key := scope + "|" + tok
-		if !seenScoped[key] {
-			seenScoped[key] = true
-			scoped = append(scoped, key)
+		if f.scope != "" {
+			svcHasCap[f.scope] = true
 		}
+		findings = append(findings, f)
+	}
+	emitSimple := func(kind capKind, scope, tok, label string) {
+		emit(capFinding{kind: kind, scope: scope, token: tok, labelValue: label})
+	}
+
+	emitBind := func(scope, target string, readOnly bool) {
+		modeSuffix := ":rw"
+		if readOnly {
+			modeSuffix = ":ro"
+		}
+		tok := "bind:" + target
+		emit(capFinding{kind: capBindMount, scope: scope, token: tok, scopedKey: scope + "|" + tok + modeSuffix, labelValue: target})
 	}
 
 	expandStr := func(s string) string {
-		return strings.TrimSpace(expandComposeEnv(s, spec.Env))
+		return strings.TrimSpace(expandComposeEnv(s, req.env))
 	}
 	expandMode := func(n *yaml.Node) string {
 		if n == nil || n.Tag == "!!null" {
@@ -394,43 +604,15 @@ func scanElevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) elevatedSca
 		return strings.ToLower(stripOuterQuotes(expandStr(n.Value)))
 	}
 
-	checkMountScoped := func(scope, rawSource string, forceBind, readOnly bool) {
-		modeSuffix := ":rw"
-		if readOnly {
-			modeSuffix = ":ro"
-		}
-		recordBind := func(target string) {
-			tok := "bind:" + target
-			add(tok)
-			if scope != "" {
-				svcHasCap[scope] = true
-			}
-			key := scope + "|" + tok + modeSuffix
-			if !seenScoped[key] {
-				seenScoped[key] = true
-				scoped = append(scoped, key)
-			}
-		}
-
-		rawSource = strings.TrimSpace(rawSource)
-		if rawSource == "" {
-			if forceBind {
-				recordBind("")
-			}
-			return
-		}
-		if hasRemotePrefix(rawSource) {
-			return
-		}
-		expanded := expandStr(rawSource)
+	checkExpandedMount := func(scope, rawSource, emptyTarget, expanded string, forceBind, readOnly bool) {
 		if expanded == "" {
 			if forceBind {
-				recordBind(rawSource)
+				emitBind(scope, emptyTarget, readOnly)
 			}
 			return
 		}
 		if strings.ContainsRune(expanded, '$') {
-			recordBind(rawSource)
+			emitBind(scope, rawSource, readOnly)
 			return
 		}
 		if hasRemotePrefix(expanded) {
@@ -454,43 +636,76 @@ func scanElevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) elevatedSca
 			norm = rawSource
 		}
 		if strings.HasPrefix(expanded, "/") {
-			if hasDotDotSegment(rawSource) || hasDotDotSegment(expanded) || !isAllowedHostPath(expanded, allowedRoots) {
-				recordBind(norm)
+			if hasDotDotSegment(rawSource) || hasDotDotSegment(expanded) || !isAllowedHostPath(expanded, req.allowedRoots) {
+				emitBind(scope, norm, readOnly)
 			}
 			return
 		}
 		if expanded == "~" || strings.HasPrefix(expanded, "~/") {
-			recordBind(norm)
+			emitBind(scope, norm, readOnly)
 			return
 		}
 		if !hasDotDotSegment(rawSource) && !hasDotDotSegment(expanded) &&
-			spec.StackDir != "" && isSafeRelativeStackPath(norm, spec.StackDir, allowedRoots) {
+			req.stackDir != "" && isSafeRelativeStackPath(norm, req.stackDir, req.allowedRoots) {
 			return
 		}
-		recordBind(norm)
+		emitBind(scope, norm, readOnly)
+	}
+
+	checkMountWithFallback := func(scope, rawSource, emptyTarget string, forceBind, readOnly bool) {
+		rawSource = strings.TrimSpace(rawSource)
+		if rawSource == "" {
+			if forceBind {
+				emitBind(scope, emptyTarget, readOnly)
+			}
+			return
+		}
+		if hasRemotePrefix(rawSource) {
+			return
+		}
+		if req.resolveMount != nil {
+			cands, exempt := req.resolveMount(rawSource)
+			if exempt {
+				return
+			}
+			if len(cands) == 0 {
+				if forceBind {
+					emitBind(scope, emptyTarget, readOnly)
+				}
+				return
+			}
+			for _, cand := range cands {
+				checkExpandedMount(scope, rawSource, emptyTarget, cand, forceBind, readOnly)
+			}
+			return
+		}
+		checkExpandedMount(scope, rawSource, emptyTarget, expandStr(rawSource), forceBind, readOnly)
+	}
+	checkMountScoped := func(scope, rawSource string, forceBind, readOnly bool) {
+		checkMountWithFallback(scope, rawSource, strings.TrimSpace(rawSource), forceBind, readOnly)
 	}
 	checkMount := func(rawSource string, forceBind bool) {
 		checkMountScoped("", rawSource, forceBind, false)
 	}
 
-	if strings.TrimSpace(spec.Compose) != "" {
-		svcs, vols := collectComposeNodes(spec.Compose, nil, nil)
+	if strings.TrimSpace(req.compose) != "" {
+		root, svcs, vols := collectComposeDoc(req.compose, req.choices, req.picks)
 		for _, svc := range svcs {
 			if svc.node == nil || svc.node.Kind != yaml.MappingNode {
 				continue
 			}
 			scope := "svc:" + svc.name
-			svcExec[scope] = composeServiceExecSignature(svc.node, spec.Env)
+			svcExec[scope] = composeServiceExecSignature(svc.node, req.env)
 
 			if privNode := yamlMapChildMerged(svc.node, "privileged"); privNode != nil && privNode.Tag != "!!null" {
 				if privNode.Kind == yaml.ScalarNode {
 					if isTruthyYamlBool(expandStr(privNode.Value)) {
-						addScoped(scope, "privileged")
+						emitSimple(capPrivileged, scope, "privileged", "")
 					}
 				} else {
 					var privVal any
 					if privNode.Decode(&privVal) == nil && isTruthyYamlBool(privVal) {
-						addScoped(scope, "privileged")
+						emitSimple(capPrivileged, scope, "privileged", "")
 					}
 				}
 			}
@@ -500,8 +715,8 @@ func scanElevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) elevatedSca
 					if item == nil {
 						continue
 					}
-					if c := strings.ToUpper(expandStr(item.Value)); c != "" {
-						addScoped(scope, "cap_add:"+c)
+					if raw := expandStr(item.Value); raw != "" {
+						emitSimple(capCapAdd, scope, "cap_add:"+strings.ToUpper(raw), raw)
 					}
 				}
 			}
@@ -532,34 +747,38 @@ func scanElevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) elevatedSca
 					if src == "" {
 						src = s
 					}
-					addScoped(scope, "device:"+src)
+					emitSimple(capDevice, scope, "device:"+src, src)
 				}
 			}
 			for _, group := range []struct {
-				tok  string
-				keys []string
+				tok   string
+				label string
+				keys  []string
 			}{
-				{tok: "pid:host", keys: []string{"pid", "pid_mode"}},
-				{tok: "ipc:host", keys: []string{"ipc", "ipc_mode"}},
-				{tok: "userns_mode:host", keys: []string{"userns_mode", "userns"}},
-				{tok: "network_mode:host", keys: []string{"network_mode"}},
-				{tok: "cgroup:host", keys: []string{"cgroup", "cgroup_mode", "cgroupns", "cgroupns_mode"}},
-				{tok: "uts:host", keys: []string{"uts", "uts_mode"}},
+				{tok: "pid:host", label: "pid: host", keys: []string{"pid", "pid_mode"}},
+				{tok: "ipc:host", label: "ipc: host", keys: []string{"ipc", "ipc_mode"}},
+				{tok: "userns_mode:host", label: "userns_mode: host", keys: []string{"userns_mode", "userns"}},
+				{tok: "network_mode:host", label: "network_mode: host", keys: []string{"network_mode"}},
+				{tok: "cgroup:host", label: "cgroup: host", keys: []string{"cgroup", "cgroup_mode", "cgroupns", "cgroupns_mode"}},
+				{tok: "uts:host", label: "uts: host", keys: []string{"uts", "uts_mode"}},
 			} {
+				if group.tok == "network_mode:host" && slices.Contains(req.offHost, svc.name) {
+					continue
+				}
 				for _, key := range group.keys {
 					if expandMode(yamlMapChildMerged(svc.node, key)) == "host" {
-						addScoped(scope, group.tok)
+						emitSimple(capHostNamespace, scope, group.tok, group.label)
 						break
 					}
 				}
 			}
-			for _, opt := range extractElevatedSecurityOpts(yamlMapChildMerged(svc.node, "security_opt"), spec.Env) {
-				addScoped(scope, "security_opt:"+opt)
+			for _, opt := range extractElevatedSecurityOpts(yamlMapChildMerged(svc.node, "security_opt"), req.env) {
+				emitSimple(capSecurityOpt, scope, "security_opt:"+opt, opt)
 			}
-			for _, tok := range extractElevatedJailAnnotations(yamlMapChildMerged(svc.node, "annotations"), spec.Env) {
-				addScoped(scope, tok)
+			for _, f := range extractElevatedJailAnnotations(scope, yamlMapChildMerged(svc.node, "annotations"), req.env) {
+				emit(f)
 			}
-			for _, m := range extractServiceVolumeSources(yamlMapChildMerged(svc.node, "volumes"), spec.Env) {
+			for _, m := range extractServiceVolumeSources(yamlMapChildMerged(svc.node, "volumes"), req.env) {
 				checkMountScoped(scope, m.source, m.forceBind, m.readOnly)
 			}
 			for _, ef := range extractServiceEnvFiles(yamlMapChildMerged(svc.node, "env_file")) {
@@ -599,57 +818,89 @@ func scanElevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) elevatedSca
 					}
 				}
 			}
-			if rawDevice != "" {
-				if !hasBindOpt && (optType == "nfs" ||
-					optType == "cifs" ||
-					hasRemotePrefix(expandedDevice) ||
-					strings.HasPrefix(expandedDevice, ":/") ||
-					strings.HasPrefix(expandedDevice, "//")) {
-					continue
-				}
-				if expandedDevice == "" && hasBindOpt {
-					addScoped("vol:"+vol.name, "bind:"+vol.name)
-					continue
-				}
-				checkMountScoped("vol:"+vol.name, rawDevice, hasBindOpt, false)
-			} else if hasBindOpt {
-				addScoped("vol:"+vol.name, "bind:"+vol.name)
+			if rawDevice != "" && !hasBindOpt && (optType == "nfs" ||
+				optType == "cifs" ||
+				hasRemotePrefix(expandedDevice) ||
+				strings.HasPrefix(expandedDevice, ":/") ||
+				strings.HasPrefix(expandedDevice, "//")) {
+				continue
 			}
+			checkMountWithFallback("vol:"+vol.name, rawDevice, vol.name, hasBindOpt, false)
 		}
 
-		var doc yaml.Node
-		if err := yaml.Unmarshal([]byte(spec.Compose), &doc); err == nil && len(doc.Content) > 0 {
-			root := yamlDeref(doc.Content[0])
-			if root != nil && root.Kind == yaml.MappingNode {
-				for _, section := range []string{"secrets", "configs"} {
-					for _, entry := range yamlMappingEntriesMerged(yamlMapChildMerged(root, section)) {
-						if entry.node == nil || entry.node.Kind != yaml.MappingNode {
-							continue
-						}
-						fileNode := yamlMapChildMerged(entry.node, "file")
-						if fileNode != nil && fileNode.Tag != "!!null" && strings.TrimSpace(fileNode.Value) != "" {
-							checkMountScoped(section+":"+entry.name, fileNode.Value, true, true)
-						}
+		if root != nil && root.Kind == yaml.MappingNode {
+			for _, section := range []string{"secrets", "configs"} {
+				for _, entry := range yamlMappingEntriesMerged(yamlMapChildMerged(root, section)) {
+					if entry.node == nil || entry.node.Kind != yaml.MappingNode {
+						continue
+					}
+					fileNode := yamlMapChildMerged(entry.node, "file")
+					if fileNode != nil && fileNode.Tag != "!!null" && strings.TrimSpace(fileNode.Value) != "" {
+						checkMountScoped(section+":"+entry.name, fileNode.Value, true, true)
 					}
 				}
 			}
 		}
 	}
 
-	if strings.TrimSpace(spec.Director) != "" {
-		inspectDirectorElevated(spec.Director, spec.Env, checkMount, addScoped)
+	if strings.TrimSpace(req.director) != "" {
+		inspectDirectorElevated(req.director, req.env, checkMount, emit)
 	}
-	if strings.TrimSpace(spec.Makejail) != "" {
-		addScoped("makejail", "makejail")
+	if strings.TrimSpace(req.makejail) != "" {
+		emitSimple(capMakejail, "makejail", "makejail", "Makejail")
 	}
 
-	sort.Strings(found)
-	sort.Strings(scoped)
-	return elevatedScanResult{
-		tokens:    found,
-		scoped:    scoped,
+	return capScanResult{
+		findings:  findings,
 		svcExec:   svcExec,
 		svcHasCap: svcHasCap,
+	}
+}
+
+type elevatedScanResult struct {
+	tokens    []string
+	scoped    []string
+	svcExec   map[string]string
+	svcHasCap map[string]bool
+}
+
+// elevatedCapabilities inspects a stack's compose, director, and Makejail specs
+// against its resolved env for host-level access or unmanaged host bind-mounts
+// outside configured AppData locations, FolderSets, /etc/localtime, and clean
+// relative subpaths inside StackDir.
+func elevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) []string {
+	return scanElevatedCapabilities(spec, cfg).tokens
+}
+
+func scanElevatedCapabilities(spec elevatedSpec, cfg elevatedConfig) elevatedScanResult {
+	res := scanCapabilities(capScanRequest{
+		compose:      spec.Compose,
+		env:          spec.Env,
+		director:     spec.Director,
+		makejail:     spec.Makejail,
+		stackDir:     spec.StackDir,
+		allowedRoots: cfg.allowedRoots(),
+	})
+	seen := make(map[string]bool, len(res.findings))
+	seenScoped := make(map[string]bool, len(res.findings))
+	var tokens, scoped []string
+	for _, f := range res.findings {
+		if f.token != "" && !seen[f.token] {
+			seen[f.token] = true
+			tokens = append(tokens, f.token)
+		}
+		if f.scopedKey != "" && !seenScoped[f.scopedKey] {
+			seenScoped[f.scopedKey] = true
+			scoped = append(scoped, f.scopedKey)
+		}
+	}
+	sort.Strings(tokens)
+	sort.Strings(scoped)
+	return elevatedScanResult{
+		tokens:    tokens,
+		scoped:    scoped,
+		svcExec:   res.svcExec,
+		svcHasCap: res.svcHasCap,
 	}
 }
 
@@ -1050,12 +1301,12 @@ func evalNearestSymlinks(p string) (string, bool) {
 	}
 }
 
-func extractElevatedJailAnnotations(annNode *yaml.Node, env map[string]string) []string {
+func extractElevatedJailAnnotations(scope string, annNode *yaml.Node, env map[string]string) []capFinding {
 	annNode = yamlDeref(annNode)
 	if annNode == nil {
 		return nil
 	}
-	var out []string
+	var out []capFinding
 	checkEntry := func(rawKey, rawVal string) {
 		k := stripOuterQuotes(expandComposeEnv(rawKey, env))
 		v := strings.ToLower(stripOuterQuotes(expandComposeEnv(rawVal, env)))
@@ -1068,21 +1319,21 @@ func extractElevatedJailAnnotations(annNode *yaml.Node, env map[string]string) [
 			switch v {
 			case "", "new", "true", "1", "yes", "on":
 			case "inherit", "false", "0", "no", "off":
-				out = append(out, "network_mode:host")
+				out = append(out, capFinding{kind: capHostNamespace, scope: scope, token: "network_mode:host", labelValue: "network_mode: host"})
 			default:
-				out = append(out, "jail_option:vnet="+v)
+				out = append(out, capFinding{kind: capJailAnnotation, scope: scope, token: "jail_option:vnet=" + v, labelValue: k + "=" + v})
 			}
 		case "enforce_statfs":
 			if v != "2" {
-				out = append(out, "jail_option:enforce_statfs="+v)
+				out = append(out, capFinding{kind: capJailAnnotation, scope: scope, token: "jail_option:enforce_statfs=" + v, labelValue: k + "=" + v})
 			}
 		case "devfs_ruleset":
 			if v != "" {
-				out = append(out, "jail_option:devfs_ruleset="+v)
+				out = append(out, capFinding{kind: capJailAnnotation, scope: scope, token: "jail_option:devfs_ruleset=" + v, labelValue: k + "=" + v})
 			}
 		default:
 			if v != "false" && v != "0" && v != "no" && v != "off" {
-				out = append(out, "jail_option:"+short)
+				out = append(out, capFinding{kind: capJailAnnotation, scope: scope, token: "jail_option:" + short, labelValue: k, cliExempt: short == "allow.mlock"})
 			}
 		}
 	}
@@ -1125,15 +1376,7 @@ var elevatedDirectorHostOptions = map[string]bool{
 	"zfs":      true,
 }
 
-func inspectDirectorOptions(directorYML string, env map[string]string, addScoped func(scope, tok string)) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(directorYML), &doc); err != nil || len(doc.Content) == 0 {
-		return
-	}
-	root := yamlDeref(doc.Content[0])
-	if root == nil || root.Kind != yaml.MappingNode {
-		return
-	}
+func inspectDirectorOptions(root *yaml.Node, env map[string]string, emit func(capFinding)) {
 	checkOptions := func(scope string, opts *yaml.Node) {
 		opts = yamlDeref(opts)
 		if opts == nil || opts.Kind != yaml.SequenceNode {
@@ -1169,27 +1412,26 @@ func inspectDirectorOptions(directorYML string, env map[string]string, addScoped
 			switch {
 			case lowKey == "ip4_inherit" || lowKey == "ip6_inherit":
 				if lowVal != "false" && lowVal != "0" && lowVal != "no" && lowVal != "off" {
-					addScoped(scope, "network_mode:host")
+					emit(capFinding{kind: capHostNamespace, scope: scope, token: "network_mode:host", labelValue: "network_mode: host"})
 				}
 			case lowKey == "enforce_statfs":
 				if lowVal != "2" {
-					addScoped(scope, "jail_option:enforce_statfs="+lowVal)
+					emit(capFinding{kind: capJailAnnotation, scope: scope, token: "jail_option:enforce_statfs=" + lowVal, labelValue: "enforce_statfs=" + lowVal})
 				}
 			case lowKey == "devfs_ruleset":
 				if lowVal != "" {
-					addScoped(scope, "jail_option:devfs_ruleset="+lowVal)
+					emit(capFinding{kind: capJailAnnotation, scope: scope, token: "jail_option:devfs_ruleset=" + lowVal, labelValue: "devfs_ruleset=" + lowVal})
 				}
 			case strings.HasPrefix(lowKey, "allow."):
 				if lowVal != "false" && lowVal != "0" && lowVal != "no" && lowVal != "off" {
-					addScoped(scope, "jail_option:"+lowKey)
+					emit(capFinding{kind: capJailAnnotation, scope: scope, token: "jail_option:" + lowKey, labelValue: lowKey, cliExempt: lowKey == "allow.mlock"})
 				}
 			case elevatedDirectorHostOptions[lowKey]:
-				tok := "director_option:" + lowKey
+				optScope := scope
 				if val != "" {
-					addScoped(scope+":"+val, tok)
-				} else {
-					addScoped(scope, tok)
+					optScope = scope + ":" + val
 				}
+				emit(capFinding{kind: capDirectorOption, scope: optScope, token: "director_option:" + lowKey, labelValue: lowKey})
 			}
 		}
 	}
@@ -1201,15 +1443,14 @@ func inspectDirectorOptions(directorYML string, env map[string]string, addScoped
 			checkOptions(svcScope, yamlMapChildMerged(svc.node, "options"))
 			if mj := yamlMapChildMerged(svc.node, "makejail"); mj != nil && mj.Tag != "!!null" {
 				if mjVal := strings.TrimSpace(expandComposeEnv(mj.Value, env)); mjVal != "" {
-					addScoped(svcScope+":"+mjVal, "director_makejail:"+svc.name)
+					emit(capFinding{kind: capDirectorMakejail, scope: svcScope + ":" + mjVal, token: "director_makejail:" + svc.name, labelValue: svc.name})
 				}
 			}
 		}
 	}
 }
 
-func inspectDirectorElevated(directorYML string, env map[string]string, checkMount func(string, bool), addScoped func(scope, tok string)) {
-	inspectDirectorOptions(directorYML, env, addScoped)
+func inspectDirectorElevated(directorYML string, env map[string]string, checkMount func(string, bool), emit func(capFinding)) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(directorYML), &doc); err != nil || len(doc.Content) == 0 {
 		return
@@ -1218,6 +1459,7 @@ func inspectDirectorElevated(directorYML string, env map[string]string, checkMou
 	if root == nil || root.Kind != yaml.MappingNode {
 		return
 	}
+	inspectDirectorOptions(root, env, emit)
 	for _, vol := range yamlMappingEntriesMerged(yamlMapChildMerged(root, "volumes")) {
 		if vol.node == nil || vol.node.Kind != yaml.MappingNode {
 			continue

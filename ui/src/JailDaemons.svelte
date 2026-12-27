@@ -23,6 +23,7 @@
   let busyAction: ServiceAction | '' = '';
   let filter = '';
   let loadSeq = 0;
+  let controlSeq = 0;
 
   let output = '';
   let outputTitle = '';
@@ -41,6 +42,8 @@
     outputTitle = '';
     outputError = false;
     outputOpen = false;
+    busyService = '';
+    busyAction = '';
   }
 
   $: if (!running) {
@@ -121,8 +124,18 @@
     }
   }
 
-  async function control(service: string, action: ServiceAction) {
-    if (busy || stackBusy) return;
+  async function control(
+    service: string,
+    action: ServiceAction,
+    checkbox: HTMLInputElement | null = null,
+    prevEnabled?: boolean,
+  ) {
+    if (busy || stackBusy) {
+      if (checkbox && prevEnabled !== undefined) checkbox.checked = prevEnabled;
+      return;
+    }
+    const target = stackName;
+    const seq = ++controlSeq;
     busyService = service;
     busyAction = action;
     const streamsOutput = action === 'start' || action === 'stop' || action === 'restart';
@@ -134,7 +147,7 @@
     }
     try {
       const res = await fetchWithStepUp(
-        `/api/stacks/${encodeURIComponent(stackName)}/services`,
+        `/api/stacks/${encodeURIComponent(target)}/services`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -144,18 +157,19 @@
       );
       if (!res.ok) {
         const msg = (await res.text()).trim();
+        if (checkbox && prevEnabled !== undefined) checkbox.checked = prevEnabled;
         if (isStepUpCancelled(res.status, msg)) {
-          if (streamsOutput) outputOpen = false;
+          if (streamsOutput && stackName === target && seq === controlSeq) outputOpen = false;
           return;
         }
         const errText = msg || `HTTP ${res.status}`;
-        if (streamsOutput) {
+        if (streamsOutput && stackName === target && seq === controlSeq) {
           output = errText;
           outputError = true;
           outputOpen = true;
         }
         toast(`${service} ${action} failed: ${errText}`, { kind: 'error' });
-        await loadServices();
+        if (stackName === target) await loadServices();
         return;
       }
       let text = '';
@@ -167,31 +181,49 @@
           if (done) break;
           const chunk = dec.decode(value, { stream: true });
           text += chunk;
-          output = text;
-          scrollOutput();
+          if (stackName === target && seq === controlSeq) {
+            output = text;
+            scrollOutput();
+          }
         }
         const tail = dec.decode();
         text += tail;
-        output = text;
-        scrollOutput();
+        if (stackName === target && seq === controlSeq) {
+          output = text;
+          scrollOutput();
+        }
       }
-      await loadServices();
+      if (stackName === target) await loadServices();
       const errMatch = text.match(/(?:^|\n)\[error\]\s*(.+)/);
       if (errMatch) {
-        outputError = true;
-        outputOpen = true;
+        if (checkbox && prevEnabled !== undefined) checkbox.checked = prevEnabled;
+        if (stackName === target && seq === controlSeq) {
+          outputError = true;
+          outputOpen = true;
+        }
         toast(`${service} ${action} failed: ${errMatch[1].trim()}`, { kind: 'error' });
       } else {
-        if (streamsOutput) {
+        if (streamsOutput && stackName === target && seq === controlSeq) {
           outputError = false;
           // Collapse routine clean output automatically while keeping it one click away if non-empty.
           outputOpen = false;
         }
         toast(`${doneVerb(action)} ${service}`, { kind: 'success' });
       }
+    } catch (e) {
+      if (checkbox && prevEnabled !== undefined) checkbox.checked = prevEnabled;
+      const errText = e instanceof Error ? e.message : 'Request failed';
+      if (streamsOutput && stackName === target && seq === controlSeq) {
+        output = errText;
+        outputError = true;
+        outputOpen = true;
+      }
+      toast(`${service} ${action} failed: ${errText}`, { kind: 'error' });
     } finally {
-      busyService = '';
-      busyAction = '';
+      if (seq === controlSeq && stackName === target) {
+        busyService = '';
+        busyAction = '';
+      }
     }
   }
 </script>
@@ -204,15 +236,15 @@
   {:else}
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <div class="flex items-center gap-3 flex-wrap">
-        <span class="text-xs text-fjord-fg-dim">
-          {#if services.length === 0}
-            Services detected inside this {noun} (rcd, rc.d, systemd, OpenRC, or runit).
-          {:else if filter.trim()}
-            {filteredServices.length} of {services.length} services
-          {:else}
-            {runningCount} running of {services.length} service{services.length === 1 ? '' : 's'}
-          {/if}
-        </span>
+        {#if services.length > 0}
+          <span class="text-xs text-fjord-fg-dim">
+            {#if filter.trim()}
+              {filteredServices.length} of {services.length} services
+            {:else}
+              {runningCount} running of {services.length} service{services.length === 1 ? '' : 's'}
+            {/if}
+          </span>
+        {/if}
       </div>
       <div class="flex items-center gap-2 flex-wrap">
         {#if services.length > 4 || filter.trim()}
@@ -331,7 +363,7 @@
                       checked={s.enabled}
                       disabled={busy || stackBusy}
                       class="accent-fjord-accent"
-                      on:change={(e) => control(s.name, e.currentTarget.checked ? 'enable' : 'disable')}
+                      on:change={(e) => control(s.name, e.currentTarget.checked ? 'enable' : 'disable', e.currentTarget, s.enabled)}
                     />
                     {#if rowBusy && (busyAction === 'enable' || busyAction === 'disable')}
                       <span class="inline-flex items-center gap-1 text-fjord-fg">

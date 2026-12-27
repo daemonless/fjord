@@ -30,7 +30,7 @@ async function saveAndUp(page, name, port, vol) {
   throw new Error(`${name} did not reach running`);
 }
 
-async function waitJobsIdle(page, kind) {
+async function waitJobsIdle(page, kind, checkDone) {
   let sawRunning = false;
   for (let i = 0; i < 90; i++) {
     const j = (await (await page.request.get(`${BASE}/api/jobs`)).json()).jobs || [];
@@ -39,6 +39,9 @@ async function waitJobsIdle(page, kind) {
     if (hit) sawRunning = true;
     // Clean done jobs are auto-dismissed from /api/jobs by GlobalBanner.
     if (!hit && sawRunning) return { kind, status: 'done', summary: 'completed (auto-dismissed)' };
+    if (!hit && checkDone && (await checkDone())) {
+      return { kind, status: 'done', summary: 'completed before first /api/jobs poll' };
+    }
     await sleep(1500);
   }
   return null;
@@ -99,7 +102,10 @@ async function waitJobsIdle(page, kind) {
     note('Use dataset modal has no backup checkbox', modalExistText.includes('Use existing dataset for t-mig-exist?') && existCheckboxes === 0, `checkboxes=${existCheckboxes}`);
     await modalExist.getByRole('button', { name: 'Use dataset', exact: true }).click();
 
-    const jobExist = await waitJobsIdle(page, 'migrate-dataset');
+    const jobExist = await waitJobsIdle(page, 'migrate-dataset', async () => {
+      const d = await (await page.request.get(`${BASE}/api/stacks/t-mig-exist`)).json();
+      return d.state?.dataset === 'zroot/t-migapps/t-mig-exist';
+    });
     note('existing dataset adopt job succeeded', jobExist?.status === 'done', jobExist ? `${jobExist.status}: ${jobExist.summary}` : 'timeout');
     const detExist = await (await page.request.get(`${BASE}/api/stacks/t-mig-exist`)).json();
     const existCidAfter = detExist.status?.containers?.[0]?.id || '';
@@ -120,7 +126,10 @@ async function waitJobsIdle(page, kind) {
     note('single-app modal defaults keep-backup checked', await keepBoxA.isChecked(), 'checked=' + (await keepBoxA.isChecked()));
     await modalA.getByRole('button', { name: 'Move to dataset', exact: true }).click();
 
-    const jobA = await waitJobsIdle(page, 'migrate-dataset');
+    const jobA = await waitJobsIdle(page, 'migrate-dataset', async () => {
+      const d = await (await page.request.get(`${BASE}/api/stacks/t-mig-a`)).json();
+      return d.state?.dataset === 'zroot/t-migapps/t-mig-a';
+    });
     note('single-app migration job succeeded', jobA?.status === 'done', jobA ? `${jobA.status}: ${jobA.summary}` : 'timeout');
     const detA = await (await page.request.get(`${BASE}/api/stacks/t-mig-a`)).json();
     note('t-mig-a running on own dataset zroot/t-migapps/t-mig-a', detA.status?.state === 'running' && detA.state?.dataset === 'zroot/t-migapps/t-mig-a', `state=${detA.status?.state} dataset=${detA.state?.dataset}`);
@@ -140,7 +149,16 @@ async function waitJobsIdle(page, kind) {
     await modalAll.locator('input[type="checkbox"]').uncheck();
     await modalAll.getByRole('button', { name: /^Move all \(2\)$/ }).click();
 
-    const jobAll = await waitJobsIdle(page, 'migrate-all');
+    const jobAll = await waitJobsIdle(page, 'migrate-all', async () => {
+      const [db, dc] = await Promise.all([
+        page.request.get(`${BASE}/api/stacks/t-mig-b`).then((r) => r.json()),
+        page.request.get(`${BASE}/api/stacks/t-mig-c`).then((r) => r.json()),
+      ]);
+      return (
+        db.state?.dataset === 'zroot/t-migapps/t-mig-b' &&
+        dc.state?.dataset === 'zroot/t-migapps/t-mig-c'
+      );
+    });
     note('bulk Move all job succeeded', jobAll?.status === 'done', jobAll ? `${jobAll.status}: ${jobAll.summary}` : 'timeout');
     await sleep(1500);
 

@@ -5,7 +5,7 @@
   import { insidePort, ownAddress } from './ownPort';
   import { directHostStore } from './appUrl';
   import { publicUrlProblem, suggestedPublicUrl } from './publicUrl';
-  import { onMount, createEventDispatcher, tick } from 'svelte';
+  import { onDestroy, onMount, createEventDispatcher, tick } from 'svelte';
   import { variantChoices, flatChoices } from './variants';
   import * as yaml from 'js-yaml';
   import Icon from './Icon.svelte';
@@ -213,7 +213,11 @@
   // picked before the answer (which then overwrote it), installed on the
   // wrong one. Asked at once, the pick kept, Install held until it is known.
   let enginesKnown = false;
+  let prevFocus: HTMLElement | null = null;
   onMount(() => {
+    if (typeof document !== 'undefined') {
+      prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     fetch('/api/settings/restart')
       .then((res) => (res.ok ? res.json() : null))
       .then((d) => {
@@ -1276,16 +1280,29 @@
     });
   }
 
+  onDestroy(() => {
+    clearTimeout(sizeTimer);
+    if (prevFocus?.isConnected) prevFocus.focus();
+  });
+
+  function onWizardKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || busy || picking || showIconPicker) return;
+    e.preventDefault();
+    close();
+  }
+
   function close() {
     dispatch('close');
   }
 </script>
 
+<svelte:window on:keydown={onWizardKeydown} />
+
 <div
   class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-50 p-4"
   role="dialog"
   aria-modal="true"
-  aria-label="Install {appName}"
+  aria-labelledby="install-wizard-title"
   tabindex="-1"
 >
   <div class="bg-fjord-bg border border-fjord-border rounded-xl shadow-2xl w-full {notesOpen ? 'max-w-5xl' : 'max-w-2xl'} flex flex-col overflow-hidden max-h-full transition-[max-width] duration-200">
@@ -1306,7 +1323,7 @@
             <span class="w-full h-full flex items-center justify-center text-sm font-bold tracking-tight text-white" style="background:{tile(appName)}">{initial(appName)}</span>
           {/if}
         </button>
-        <h3 class="text-2xl font-bold text-fjord-fg truncate">Install {appName}</h3>
+        <h3 id="install-wizard-title" class="text-2xl font-bold text-fjord-fg truncate">Install {appName}</h3>
         {#if linuxCompatNeeded}
           <LinuxulatorBadge />
         {/if}
@@ -1756,6 +1773,9 @@
                     on:change={(e) => pick(c, e.detail ? 'on' : 'off')}
                   />
                 </div>
+                {#if picks[c.id] !== 'on' && !!onOpt && noAppjail(onOpt)}
+                  <p class="text-xs text-fjord-fg-dim">Not available on AppJail with this catalog. Switch to podman or refresh the catalog.</p>
+                {/if}
               {:else}
               <div class="flex flex-wrap items-baseline gap-x-2">
                 <span class="text-sm font-medium text-fjord-fg">{c.label}</span>
@@ -1776,6 +1796,9 @@
                   >
                 {/each}
               </div>
+              {#if c.options.some((o) => noAppjail(o))}
+                <p class="text-xs text-fjord-fg-dim">Unavailable options have no AppJail form in this catalog. Switch to podman or refresh the catalog.</p>
+              {/if}
               {/if}
               {#if chosen?.doc}
                 <p class="text-xs text-fjord-fg-muted">{chosen.doc}</p>
@@ -1958,6 +1981,7 @@
                   type="button"
                   on:click={() => (netMAC = randomMAC())}
                   disabled={!!netMAC.trim()}
+                  aria-describedby={netMAC.trim() ? 'mac-gen-why' : undefined}
                   title={netMAC.trim()
                     ? 'Clear the field first: changing a MAC breaks a DHCP reservation keyed on it'
                     : 'Generate a locally-administered address'}
@@ -1965,6 +1989,9 @@
                   >Generate</button
                 >
               </div>
+              {#if netMAC.trim()}
+                <p id="mac-gen-why" class="text-xs text-fjord-fg-dim mt-1">Clear the MAC field first to generate a new address.</p>
+              {/if}
             {/snippet}
             <div class="pt-4 border-t border-fjord-border">
               {#if perService}

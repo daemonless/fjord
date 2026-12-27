@@ -13,6 +13,7 @@
     notCoveredParts,
     zfsHintMountpoint,
   } from './restorePoints';
+  import { copyText } from './clipboard';
   import { toast } from './toast';
   import { changeLines, hasLogExcerpt, historyTitle, whenLabel, type HistoryEntry } from './history';
 
@@ -543,11 +544,33 @@
     }
   }
 
-  function copyPath(p: string) {
-    if (navigator.clipboard) navigator.clipboard.writeText(p).catch(() => {});
-    statusNote = 'Path copied.';
+  $: anyModalOpen = Boolean(
+    (migrateModalOpen && migratePlan) ||
+    (resumeModalOpen && latestKept) ||
+    saveModalOpen ||
+    deleteSnapTarget ||
+    (restoreSnap && rp) ||
+    restoreCopyTarget ||
+    deleteCopyTarget
+  );
+
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && anyModalOpen) {
+      e.preventDefault();
+      closeModals();
+    }
+  }
+
+  async function copyPath(p: string) {
+    if (await copyText(p)) {
+      statusNote = 'Path copied.';
+    } else {
+      toast('Could not copy to clipboard. Copy the path manually.', { kind: 'error' });
+    }
   }
 </script>
+
+<svelte:window on:keydown={onWindowKeydown} />
 
 {#if loading}
   <div class="flex items-center gap-2 py-4 text-sm text-fjord-fg-muted">
@@ -880,7 +903,7 @@
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                 <span class={e.result === 'failed' ? 'text-fjord-danger font-medium' : 'text-fjord-fg font-medium'}>
-                  {#if !stack}<span class="font-semibold">{e.stack}</span>{': '}{/if}{#if e.action === 'exec'}{#if e.result === 'failed'}{e.trigger === 'cli' ? 'Shell failed from the command line' : 'Shell failed'}{:else}{e.trigger === 'cli' ? 'Opened shell from the command line' : 'Opened shell'}{/if}{:else}{historyTitle(e)}{/if}
+                  {#if !stack}<span class="font-semibold">{e.stack}</span>{': '}{/if}{historyTitle(e)}
                 </span>
                 {#if changes.length === 1}
                   <span class="text-xs text-fjord-fg-muted font-mono">{changes[0]}</span>
@@ -967,10 +990,10 @@
 {/if}
 
 {#if migrateModalOpen && migratePlan}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="history-migrate-title">
     <div class="w-full max-w-lg rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
       {#if migratePlan.existingDataset}
-        <h2 class="text-base font-semibold text-fjord-fg">Use existing dataset for {stack}?</h2>
+        <h2 id="history-migrate-title" class="text-base font-semibold text-fjord-fg">Use existing dataset for {stack}?</h2>
         <div class="rounded-lg border border-fjord-border bg-fjord-bg px-3 py-2.5 text-xs space-y-1.5">
           <div class="flex items-baseline justify-between gap-2">
             <span class="text-[10px] uppercase tracking-wide text-fjord-fg-muted shrink-0">Dataset</span>
@@ -985,7 +1008,7 @@
           Uses <code class="font-mono text-fjord-fg">{migratePlan.targetDataset}</code> for <strong>{stack}</strong> and saves an initial restore point. No data is copied and <strong>{stack}</strong> stays running.
         </p>
       {:else}
-        <h2 class="text-base font-semibold text-fjord-fg">Move {stack} to its own dataset?</h2>
+        <h2 id="history-migrate-title" class="text-base font-semibold text-fjord-fg">Move {stack} to its own dataset?</h2>
         <div class="rounded-lg border border-fjord-border bg-fjord-bg px-3 py-2.5 text-xs space-y-1.5">
           <div class="flex items-baseline justify-between gap-2">
             <span class="text-[10px] uppercase tracking-wide text-fjord-fg-muted shrink-0">From</span>
@@ -1043,9 +1066,9 @@
 {/if}
 
 {#if resumeModalOpen && latestKept}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="history-resume-title">
     <div class="w-full max-w-md rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
-      <h2 class="text-base font-semibold text-fjord-fg">Resume automatic updates?</h2>
+      <h2 id="history-resume-title" class="text-base font-semibold text-fjord-fg">Resume automatic updates?</h2>
       <p class="text-xs text-fjord-fg-muted">
         You rolled back from {latestKept.version || 'the newer version'}. Resuming all updates will pull it back in on the next update window.
       </p>
@@ -1069,9 +1092,9 @@
 {/if}
 
 {#if saveModalOpen}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="history-save-title">
     <div class="w-full max-w-md rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
-      <h2 class="text-base font-semibold text-fjord-fg">Save restore point</h2>
+      <h2 id="history-save-title" class="text-base font-semibold text-fjord-fg">Save restore point</h2>
       <p class="text-xs text-fjord-fg-muted">
         Saves a snapshot of {stack}'s data right now. The app keeps running with no interruption.
       </p>
@@ -1120,16 +1143,16 @@
           class="rounded-lg bg-fjord-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           disabled={busy}
           on:click={confirmSavePoint}
-        >{busy ? 'Saving...' : 'Save restore point'}</button>
+        >{busy ? 'Saving…' : 'Save restore point'}</button>
       </div>
     </div>
   </div>
 {/if}
 
 {#if deleteSnapTarget}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="history-delete-snap-title">
     <div class="w-full max-w-md rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
-      <h2 class="text-base font-semibold text-fjord-fg">Delete restore point?</h2>
+      <h2 id="history-delete-snap-title" class="text-base font-semibold text-fjord-fg">Delete restore point?</h2>
       <p class="text-xs text-fjord-fg-muted">
         Permanently removes this restore point from {whenLabel(deleteSnapTarget.createdAt)} ({fmtBytes(deleteSnapTarget.usedBytes)}). Running data is not affected.
       </p>
@@ -1142,16 +1165,16 @@
           class="rounded-lg bg-fjord-danger px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           disabled={busy}
           on:click={confirmDeleteSnap}
-        >{busy ? 'Deleting...' : `Delete ${fmtBytes(deleteSnapTarget.usedBytes)}`}</button>
+        >{busy ? 'Deleting…' : `Delete ${fmtBytes(deleteSnapTarget.usedBytes)}`}</button>
       </div>
     </div>
   </div>
 {/if}
 
 {#if restoreSnap && rp}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="history-restore-snap-title">
     <div class="w-full max-w-lg rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
-      <h2 class="text-base font-semibold text-fjord-fg">Restore {stack} to {whenLabel(restoreSnap.createdAt)}?</h2>
+      <h2 id="history-restore-snap-title" class="text-base font-semibold text-fjord-fg">Restore {stack} to {whenLabel(restoreSnap.createdAt)}?</h2>
 
       <div class="rounded-lg border border-fjord-warning/40 bg-fjord-warning/10 px-3 py-2 text-xs text-fjord-fg-body">
         {#if rp.inPlaceOnly}
@@ -1220,7 +1243,7 @@
           on:click={confirmRestoreSnapshot}
         >
           {#if busy}
-            Restoring...
+            Restoring…
           {:else if !restoreMode}
             Choose an option
           {:else if restoreMode === 'app'}
@@ -1239,9 +1262,9 @@
 {/if}
 
 {#if restoreCopyTarget}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="history-restore-copy-title">
     <div class="w-full max-w-md rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
-      <h2 class="text-base font-semibold text-fjord-fg">Restore {stack} to {whenLabel(restoreCopyTarget.createdAt)}?</h2>
+      <h2 id="history-restore-copy-title" class="text-base font-semibold text-fjord-fg">Restore {stack} to {whenLabel(restoreCopyTarget.createdAt)}?</h2>
       <p class="text-xs text-fjord-fg-muted">
         Restores {stack}{restoreCopyTarget.version ? ` to ${restoreCopyTarget.version}` : ''} along with the data saved before your rollback.
       </p>
@@ -1266,16 +1289,16 @@
           class="rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 {restoreCopyKeepCurrent ? 'bg-fjord-accent' : 'bg-fjord-danger'}"
           disabled={busy}
           on:click={confirmRestoreKeptCopy}
-        >{busy ? 'Restoring...' : restoreCopyKeepCurrent ? 'Restore and save current data' : 'Restore and delete current data'}</button>
+        >{busy ? 'Restoring…' : restoreCopyKeepCurrent ? 'Restore and save current data' : 'Restore and delete current data'}</button>
       </div>
     </div>
   </div>
 {/if}
 
 {#if deleteCopyTarget}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="history-delete-copy-title">
     <div class="w-full max-w-md rounded-xl border border-fjord-border bg-fjord-card p-5 shadow-xl flex flex-col gap-3.5 text-sm">
-      <h2 class="text-base font-semibold text-fjord-fg">Delete restore point?</h2>
+      <h2 id="history-delete-copy-title" class="text-base font-semibold text-fjord-fg">Delete restore point?</h2>
       <p class="text-xs text-fjord-fg-muted">
         {#if isFreshInstallCopy(deleteCopyTarget)}
           Permanently removes the data set aside on fresh install on {whenLabel(deleteCopyTarget.createdAt)} ({fmtBytes(deleteCopyTarget.usedBytes)}). Running data is not affected.
@@ -1292,7 +1315,7 @@
           class="rounded-lg bg-fjord-danger px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           disabled={busy}
           on:click={confirmDeleteCopy}
-        >{busy ? 'Deleting...' : `Delete ${fmtBytes(deleteCopyTarget.usedBytes)}`}</button>
+        >{busy ? 'Deleting…' : `Delete ${fmtBytes(deleteCopyTarget.usedBytes)}`}</button>
       </div>
     </div>
   </div>

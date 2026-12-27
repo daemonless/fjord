@@ -25,47 +25,54 @@ export interface HistoryEntry {
   changes?: HistoryChange[];
 }
 
-const done: Record<string, string> = {
-  install: 'Installed',
-  adopt: 'Adopted',
-  start: 'Started',
-  stop: 'Stopped',
-  restart: 'Restarted',
-  apply: 'Applied changes',
-  update: 'Updated',
-  rollback: 'Rolled back',
-  snapshot: 'Saved restore point',
-  delete: 'Deleted',
-  exec: 'Opened shell',
-};
+function doneLabel(action: string): string {
+  switch (action) {
+    case 'install': return 'Installed';
+    case 'adopt': return 'Adopted';
+    case 'start': return 'Started';
+    case 'stop': return 'Stopped';
+    case 'restart': return 'Restarted';
+    case 'apply': return 'Applied changes';
+    case 'update': return 'Updated';
+    case 'rollback': return 'Rolled back';
+    case 'snapshot': return 'Saved restore point';
+    case 'delete': return 'Deleted';
+    case 'exec': return 'Opened shell';
+    case 'gpu_enable': return 'Enabled host GPU';
+    case 'gpu_disable': return 'Disabled host GPU';
+    default: return action;
+  }
+}
 
-const failed: Record<string, string> = {
-  install: 'Install failed',
-  adopt: 'Adopt failed',
-  start: 'Start failed',
-  stop: 'Stop failed',
-  restart: 'Restart failed',
-  apply: 'Applying changes failed',
-  update: 'Update failed',
-  rollback: 'Roll back failed',
-  snapshot: 'Saving restore point failed',
-  delete: 'Delete failed',
-  exec: 'Shell failed',
-};
-
-const by: Record<string, string> = {
-  you: '',
-  cli: 'from the command line',
-  boot: 'when the host started',
-  recovery: 'by health recovery',
-  automatic: 'automatically',
-};
+function failedLabel(action: string): string {
+  switch (action) {
+    case 'install': return 'Install failed';
+    case 'adopt': return 'Adopt failed';
+    case 'start': return 'Start failed';
+    case 'stop': return 'Stop failed';
+    case 'restart': return 'Restart failed';
+    case 'apply': return 'Applying changes failed';
+    case 'update': return 'Update failed';
+    case 'rollback': return 'Roll back failed';
+    case 'snapshot': return 'Saving restore point failed';
+    case 'delete': return 'Delete failed';
+    case 'exec': return 'Shell failed';
+    case 'gpu_enable': return 'Enabling host GPU failed';
+    case 'gpu_disable': return 'Disabling host GPU failed';
+    default: return action;
+  }
+}
 
 /** The line's headline: "Updated", "Restart failed", plus who did it when it was not you. */
 export function historyTitle(e: HistoryEntry): string {
-  const what = (e.result === 'failed' ? failed[e.action] : done[e.action]) ?? e.action;
-  const who = by[e.trigger] ?? '';
-  return who ? `${what} ${who}` : what;
+  const what = e.result === 'failed' ? failedLabel(e.action) : doneLabel(e.action);
+  switch (e.trigger) {
+    case 'cli': return `${what} from the command line`;
+    case 'boot': return `${what} when the host started`;
+    case 'recovery': return `${what} by health recovery`;
+    case 'automatic': return `${what} automatically`;
+    default: return what;
+  }
 }
 
 /** A tag or short digest for one image: "1.133.0", or "sha256:4f1c2a3b" when the ref has no tag. */

@@ -547,12 +547,11 @@
                         >+{(info[s.name].more?.length ?? 1) - 1} more apps</span
                       >
                     {/if}
-                  {:else if s.state?.persistent_jail}
+                  {:else if s.state?.persistent_jail && running(s.status)}
                     <button
                       type="button"
-                      disabled={!running(s.status)}
                       on:click|stopPropagation={() => dispatch('open-shell', s.name)}
-                      class="text-xs font-medium text-fjord-accent hover:underline flex items-center gap-1 disabled:opacity-40 disabled:no-underline"
+                      class="text-xs font-medium text-fjord-accent hover:underline flex items-center gap-1"
                     ><Icon name="terminal" size={12} /> Open Shell</button>
                   {/if}
                 </div>
@@ -785,12 +784,11 @@
                     >+{(info[s.name].more?.length ?? 1) - 1} more apps</span
                   >
                 {/if}
-              {:else if s.state?.persistent_jail}
+              {:else if s.state?.persistent_jail && running(s.status)}
                 <button
                   type="button"
-                  disabled={!running(s.status)}
                   on:click|stopPropagation={() => dispatch('open-shell', s.name)}
-                  class="text-xs font-medium text-fjord-accent hover:underline flex items-center gap-1 disabled:opacity-40 disabled:no-underline"
+                  class="text-xs font-medium text-fjord-accent hover:underline flex items-center gap-1"
                 ><Icon name="terminal" size={12} /> Open Shell</button>
               {/if}
             </div>

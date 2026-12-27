@@ -252,7 +252,7 @@ describe('resolveDefault and other stacks\' private segments', () => {
 describe('bridge is an interface, not a mode', () => {
   // host and none clear the other interfaces because podman-compose refuses
   // both keys on one service. bridge is compose's default network and sits
-  // next to a LAN fine -- netlab ran bridge + epair with both answering.
+  // next to a LAN fine -- a host can run bridge + epair with both answering.
   it('picking bridge on one row keeps the others', () => {
     const { rows, replaced } = setInterface([{ network: 'lan' }, { network: 'private' }], 0, 'network', 'bridge');
     expect(rows.map((r) => r.network)).toEqual(['bridge', 'private']);
@@ -287,7 +287,7 @@ describe('serviceType / switchType', () => {
     expect(serviceType(three)).toBe('networks');
   });
 
-  // tautulli on army: three networks, switched to host and back, came back
+  // multi-network app: three networks, switched to host and back, came back
   // empty until a refresh.
   it('host and back gives every interface back unchanged', () => {
     const toHost = switchType(three, 'host', undefined, [{ network: 'bridge' }]);

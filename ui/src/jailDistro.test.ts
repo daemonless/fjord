@@ -48,6 +48,29 @@ describe('detectJailDistro', () => {
       id: 'void',
       subtitle: 'Void · latest',
     });
+    expect(detectJailDistro('ghcr.io/void-linux/base:latest')).toMatchObject({
+      id: 'void',
+      subtitle: 'Void · latest',
+    });
+    expect(detectJailDistro('mcr.microsoft.com/devcontainers/base:ubuntu')).toMatchObject({
+      id: 'ubuntu',
+      subtitle: 'Ubuntu · ubuntu',
+    });
+  });
+
+  it('only classifies generic leaf "base" as FreeBSD when not Linux/linuxCompat', () => {
+    expect(detectJailDistro('ghcr.io/daemonless/base:15')).toMatchObject({
+      id: 'freebsd',
+      subtitle: 'FreeBSD · 15',
+    });
+    expect(detectJailDistro('custom.local/base:latest', { linuxCompat: true })).toMatchObject({
+      id: 'linux',
+      subtitle: 'Linux · latest',
+    });
+    expect(detectJailDistro('custom.local/base:latest', { hostOS: 'linux' })).toMatchObject({
+      id: 'linux',
+      subtitle: 'Linux · latest',
+    });
   });
 
   it('expands compose env vars and falls back by hostOS / linuxCompat', () => {

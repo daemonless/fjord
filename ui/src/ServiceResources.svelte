@@ -832,7 +832,7 @@
                         <td colspan="4" class="pb-1.5">
                           <div class="flex items-center gap-2 px-2 py-1 rounded bg-fjord-warning/10 border border-fjord-warning/30 text-fjord-fg-body">
                             <Icon name="alert" size={12} class="text-fjord-warning shrink-0" />
-                            <span class="flex-1">SELinux will refuse this folder to the container (it is labelled <span class="font-mono">{v.selinux}</span>).</span>
+                            <span class="flex-1">SELinux will refuse this folder to the container (it is labeled <span class="font-mono">{v.selinux}</span>).</span>
                             <button
                               on:click={() => saveOpts(s.name, v.dest ?? '', withOption(v.options ?? [], 'z'))}
                               title="Relabel the folder at start so containers may use it (podman's :z)"

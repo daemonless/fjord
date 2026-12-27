@@ -22,6 +22,7 @@
   import FixSnippet from './FixSnippet.svelte';
   import LinuxulatorBadge from './LinuxulatorBadge.svelte';
   import { invalidateJailBases } from './jailBases';
+  import { invalidateAppIcons } from './appIcons';
   import { browserZone } from './setupPlan';
   import { copyText } from './clipboard';
   import { toast } from './toast';
@@ -78,6 +79,7 @@
   let confirmTimer: ReturnType<typeof setInterval> | undefined;
   let confirmRevertPoll: ReturnType<typeof setTimeout> | undefined;
   let selfHttpsLoadedKey = '';
+  let selfHttpsSeq = 0;
 
   function clearConfirmTick() {
     clearInterval(confirmTimer);
@@ -138,8 +140,10 @@
   }
 
   async function loadSelfHttpsState(fromRevertPoll = false): Promise<SelfHTTPSState | null> {
+    const seq = ++selfHttpsSeq;
     try {
       const st = await loadSelfHTTPS();
+      if (seq !== selfHttpsSeq) return null;
       selfHttps = st;
       if (st.name) selfHttpsName = st.name;
       if (!fromRevertPoll || !st.pendingConfirm) {
@@ -170,6 +174,7 @@
     selfHttpsError = '';
     try {
       const st = await publishSelfHTTPS(selfHttpsName.trim() || 'fjord');
+      selfHttpsSeq++;
       selfHttps = st;
       if (st.name) selfHttpsName = st.name;
       lastPingHostname = st.hostname || '';
@@ -188,6 +193,7 @@
     selfHttpsError = '';
     try {
       const st = await unpublishSelfHTTPS();
+      selfHttpsSeq++;
       selfHttps = st;
       lastPingHostname = '';
       selfPingState = 'idle';
@@ -205,6 +211,7 @@
     selfHttpsBusy = true;
     try {
       const st = await setRequireHTTPS(next);
+      selfHttpsSeq++;
       selfHttps = st;
       syncConfirmCountdown(st);
       if (!next) {
@@ -222,6 +229,7 @@
     selfHttpsBusy = true;
     try {
       const st = await confirmRequireHTTPS();
+      selfHttpsSeq++;
       selfHttps = st;
       syncConfirmCountdown(st);
       toast('HTTPS required on LAN', { kind: 'success' });
@@ -373,9 +381,13 @@
   // A linked proxy has no page here: the apps it has not named yet are
   // offered on this tab instead.
   let nameStacks: any[] = [];
-  $: if (tab === 'names' && $names.provider && $names.ready && !nameStacks.length)
+  $: if (activeTab === 'names' && $names.provider && $names.ready && !nameStacks.length)
     fetch('/api/stacks').then((r) => (r.ok ? r.json() : [])).then((s) => (nameStacks = s || [])).catch(() => {});
-  $: if (activeTab === 'names') refreshSelfHttpsTab($names.provider, $names.ready);
+  $: if (activeTab === 'names') {
+    refreshSelfHttpsTab($names.provider, $names.ready);
+  } else {
+    selfHttpsLoadedKey = '';
+  }
   const dispatch = createEventDispatcher();
   const locale = currentLocale();
   // Every ISO 8601 date format there is, then a few that are not.
@@ -674,6 +686,9 @@
   // wizard offers a pick. No separate "default" concept in the UI: the daemon
   // falls back to <fjord files>/containers when the list is empty.
   let appData: string[] = [];
+  let savedAppData: string[] = [];
+  $: appDataDirty =
+    JSON.stringify(appData.map((l) => l.trim())) !== JSON.stringify(savedAppData.map((l) => l.trim()));
   let pickAppData: number | null = null; // DirPicker target row
   // Long-form detail lives in help panels so the page reads as one list + one list.
   const storageHelp =
@@ -755,6 +770,48 @@
   let migrateKeepOld = true;
   let confirmMigrateAll = false;
   let migrateAllKeepOld = true;
+  let zfsDialogPrevFocus: HTMLElement | null = null;
+
+  function openMigrateStackDialog(st: StorageStackInfo) {
+    if (typeof document !== 'undefined') {
+      zfsDialogPrevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    migrateKeepOld = true;
+    confirmMigrateStack = st;
+  }
+
+  function closeMigrateStackDialog() {
+    confirmMigrateStack = null;
+    const target = zfsDialogPrevFocus;
+    zfsDialogPrevFocus = null;
+    if (target?.isConnected) target.focus();
+  }
+
+  function openMigrateAllDialog() {
+    if (typeof document !== 'undefined') {
+      zfsDialogPrevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    migrateAllKeepOld = true;
+    confirmMigrateAll = true;
+  }
+
+  function closeMigrateAllDialog() {
+    confirmMigrateAll = false;
+    const target = zfsDialogPrevFocus;
+    zfsDialogPrevFocus = null;
+    if (target?.isConnected) target.focus();
+  }
+
+  function onSettingsKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (confirmMigrateStack) {
+      e.preventDefault();
+      closeMigrateStackDialog();
+    } else if (confirmMigrateAll) {
+      e.preventDefault();
+      closeMigrateAllDialog();
+    }
+  }
   let migrateAllStarting = false;
   let lastSeenMigrateJobKey = '';
   let datasetsExpanded = false;
@@ -951,6 +1008,7 @@
       if (r.ok) {
         const d = await r.json();
         appData = d.locations || [d.base];
+        savedAppData = [...appData];
       }
     } catch {}
     await loadStorageDatasets();
@@ -1253,6 +1311,10 @@
   );
   $: availableAppCatalogs = availableCatalogs.filter((d) => d.kind !== 'bases');
   $: availableBaseCatalogs = availableCatalogs.filter((d) => d.kind === 'bases');
+  $: showSyntheticLinuxBases =
+    linuxGateOff &&
+    !baseCatalogs.some((c) => isForeignLinuxCatalog(c)) &&
+    !availableBaseCatalogs.some((c) => isForeignLinuxCatalog(c));
 
   async function addCatalogSource(name: string, rawURL: string, clearInputs: boolean) {
     const cleanName = name.trim();
@@ -1269,6 +1331,7 @@
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const added = await res.json();
       invalidateJailBases();
+      invalidateAppIcons();
       const isBasesOnly = (added.bases ?? 0) > 0 && !added.apps;
       const where = isBasesOnly ? 'Base image catalogs' : 'App catalogs';
       const countText = isBasesOnly ? `${added.bases} bases` : `${added.apps} apps`;
@@ -1297,6 +1360,7 @@
       const res = await fetch(`/api/catalogs/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       invalidateJailBases();
+      invalidateAppIcons();
       toast('Catalog refreshed', { kind: 'success' });
       await loadCatalogs();
     } catch (e: any) {
@@ -1317,6 +1381,7 @@
       });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       invalidateJailBases();
+      invalidateAppIcons();
       await loadCatalogs();
       toast(enabled ? 'Catalog enabled' : 'Catalog disabled', { kind: 'success' });
     } catch (e: any) {
@@ -1409,6 +1474,8 @@
     try {
       const res = await fetch(`/api/catalogs/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+      invalidateJailBases();
+      invalidateAppIcons();
       toast('Catalog removed', { kind: 'success' });
       await loadCatalogs();
     } catch (e: any) {
@@ -1426,6 +1493,8 @@
       ]
     : [];
 </script>
+
+<svelte:window on:keydown={onSettingsKeydown} />
 
 <div class="flex flex-col h-full">
   <div class="mb-4 shrink-0">
@@ -1616,7 +1685,7 @@
         </div>
 
         <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Install wizard detail</h3>
-        <p class="text-xs text-fjord-fg-dim mb-3">
+        <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
           How much the install wizard shows before you click anything. The defaults are chosen so an app works
           without touching them; every field is still one click away at the lowest level. Raise this only if
           you change the same fields on every install and know what they do.
@@ -1651,7 +1720,7 @@
 
         {#if restartEngines.length}
           <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Restart for new installs</h3>
-          <p class="text-xs text-fjord-fg-dim mb-3">
+          <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
             What a newly installed app does when it stops, and at boot, per engine: each offers what it can do. The
             install wizard starts from this under Options, and each stack's own setting is in its page's header.
           </p>
@@ -1676,7 +1745,7 @@
         {/if}
 
         <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">First-run setup</h3>
-        <p class="text-xs text-fjord-fg-dim mb-3">Storage, Homelab folder presets, catalog and the quick guide, as shown on first launch. Nothing is reset; it only walks through the same settings again.</p>
+        <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">Storage, Homelab folder presets, catalog and the quick guide, as shown on first launch. Nothing is reset; it only walks through the same settings again.</p>
         <button
           on:click={async () => {
             try {
@@ -1723,7 +1792,7 @@
                 <span class="shrink-0 text-[10px] font-medium rounded px-1.5 py-0.5 border {locInfo.isDataset ? 'border-fjord-success/40 bg-fjord-success/10 text-fjord-success' : 'border-fjord-border text-fjord-fg-dim'}">
                   {locInfo.isDataset ? 'ZFS dataset' : 'Plain folder'}
                 </span>
-                {#if storageDatasets.canCreateDataset && !locInfo.isDataset && locInfo.creatable && locInfo.targetDataset}
+                {#if i > 0 && storageDatasets.canCreateDataset && !locInfo.isDataset && locInfo.creatable && locInfo.targetDataset}
                   <button
                     type="button"
                     disabled={!!creatingStorageDataset}
@@ -1744,12 +1813,14 @@
         </div>
         <div class="flex items-center gap-2 mt-2">
           <button on:click={() => (appData = [...appData, ''])} class="text-xs text-fjord-fg-muted hover:text-fjord-fg flex items-center gap-1"><Icon name="plus" size={12} /> Add location</button>
-          <button
-            on:click={saveStorage}
-            disabled={savingStorage}
-            class="ml-auto shrink-0 bg-fjord-accent hover:bg-fjord-accent-hover text-white text-sm font-medium py-1.5 px-4 rounded-lg disabled:opacity-50"
-            >{savingStorage ? 'Saving…' : 'Save'}</button
-          >
+          {#if appDataDirty || savingStorage}
+            <button
+              on:click={saveStorage}
+              disabled={savingStorage}
+              class="ml-auto shrink-0 bg-fjord-accent hover:bg-fjord-accent-hover text-white text-sm font-medium py-1.5 px-4 rounded-lg disabled:opacity-50"
+              >{savingStorage ? 'Saving…' : 'Save'}</button
+            >
+          {/if}
         </div>
         {#if storageDatasets?.hasZfs && defaultLocInfo && !defaultLocInfo.isDataset}
           <div class="mt-2.5 rounded-lg border border-fjord-warning/35 bg-fjord-warning/10 px-3.5 py-2.5 space-y-2.5">
@@ -1763,7 +1834,7 @@
                   type="button"
                   disabled={!!creatingStorageDataset}
                   on:click={() => createStorageDataset(defaultLocInfo.path, true)}
-                  class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
+                  class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent/15 px-3 py-1.5 text-xs font-medium text-fjord-accent hover:bg-fjord-accent hover:text-white transition-colors disabled:opacity-50"
                 >{creatingStorageDataset === defaultLocInfo.path ? 'Creating…' : 'Create ZFS dataset'}</button>
               </div>
             {:else}
@@ -1785,7 +1856,7 @@
                       type="button"
                       disabled={!!creatingStorageDataset}
                       on:click={() => createStorageDataset(storageDatasets?.suggestedLocation || '/containers', true)}
-                      class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-fjord-accent-hover transition-colors disabled:opacity-50"
+                      class="shrink-0 rounded-lg border border-fjord-accent/40 bg-fjord-accent/15 px-3 py-1.5 text-xs font-medium text-fjord-accent hover:bg-fjord-accent hover:text-white transition-colors disabled:opacity-50"
                     >{creatingStorageDataset ? 'Creating…' : `Use ${storageDatasets.suggestedLocation} dataset`}</button>
                   {/if}
                 </div>
@@ -1803,7 +1874,7 @@
             {/if}
           </div>
         {/if}
-        <p class="text-xs text-fjord-fg-dim mt-1.5">
+        <p class="text-xs text-fjord-fg-dim max-w-prose mt-1.5">
           Each app gets its own folder in the location chosen at install, like
           <span class="font-mono text-fjord-fg-muted">{(appData[0] || '').trim().replace(/\/+$/, '') || '…'}/radarr</span>.
         </p>
@@ -1828,7 +1899,7 @@
           {#if helpOpen === 'sets'}
             <div class="text-xs text-fjord-fg-muted bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 mb-2 whitespace-pre-line leading-relaxed">{folderSetHelp}</div>
           {/if}
-          <p class="text-xs text-fjord-fg-dim mb-3">Reusable host folders, offered on any path field at install.</p>
+          <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">Reusable host folders, offered on any path field at install.</p>
 
           {#each folderSets as lib, i (i)}
             <div class="border border-fjord-border rounded-xl p-3 mb-3">
@@ -1872,7 +1943,7 @@
       {#if activeTab === 'extensions'}
         <div class="max-w-2xl">
           <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Engines</h3>
-          <p class="text-xs text-fjord-fg-dim mb-3">
+          <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
             Container runtimes stacks can run on. <b>Enable</b> the ones this host should use; the
             <b>default</b> (checkmark) is used by new installs unless you pick another in the wizard. A stack's
             engine is fixed once installed, so an engine can't be disabled while stacks run on it.
@@ -1932,7 +2003,7 @@
         <!-- features (provider plugins) -->
         <div class="max-w-2xl mt-8">
           <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Features</h3>
-          <p class="text-xs text-fjord-fg-dim mb-3">Optional behaviors on top of the core. Homelab adds the Movies, TV, and Music presets under Storage → Folder sets and their automatic pick-up at install.</p>
+          <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">Optional behaviors on top of the core. Homelab adds the Movies, TV, and Music presets under Storage → Folder sets and their automatic pick-up at install.</p>
           <div class="border border-fjord-border rounded-xl divide-y divide-fjord-border">
               {#each plugins as p (p.name)}
                 <div class="flex items-center gap-3 px-4 py-3">
@@ -2254,7 +2325,7 @@
             {/if}
           </p>
 
-          {#if baseCatalogs.length > 0 || linuxGateOff}
+          {#if baseCatalogs.length > 0 || showSyntheticLinuxBases}
             <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border mb-3">
               {#each baseCatalogs as c (c.id)}
                 {@const blockedByLinux = isForeignLinuxCatalog(c) && linuxGateOff}
@@ -2334,7 +2405,7 @@
                   {/if}
                 </div>
               {/each}
-              {#if linuxGateOff && !baseCatalogs.some((c) => isForeignLinuxCatalog(c))}
+              {#if showSyntheticLinuxBases}
                 <div class="flex items-center gap-3 px-4 py-3" data-catalog-blocked="linux">
                   <div class="shrink-0 w-8 h-8 rounded-md bg-fjord-bg border border-fjord-border flex items-center justify-center overflow-hidden text-fjord-fg-muted opacity-45">
                     <Icon name="terminal" size={16} />
@@ -2892,10 +2963,7 @@
                             type="button"
                             data-migrate-all
                             disabled={migratingStack !== '' || migrateAllStarting || !!activeMigrateJob}
-                            on:click={() => {
-                              migrateAllKeepOld = true;
-                              confirmMigrateAll = true;
-                            }}
+                            on:click={openMigrateAllDialog}
                             class="rounded-md border border-fjord-border bg-fjord-card px-2.5 py-1 text-xs font-medium text-fjord-fg hover:bg-fjord-border disabled:opacity-50"
                           >{#if activeMigrateJob}{allExisting ? 'Using…' : someExisting ? 'Working…' : 'Moving…'}{:else if allExisting}Use all ({eligibleStacks.length})…{:else if someExisting}Set up all ({eligibleStacks.length})…{:else}Move all ({eligibleStacks.length})…{/if}</button>
                         </div>
@@ -2929,10 +2997,7 @@
                                 <button
                                   type="button"
                                   disabled={migratingStack !== '' || !!activeMigrateJob}
-                                  on:click={() => {
-                                    migrateKeepOld = true;
-                                    confirmMigrateStack = st;
-                                  }}
+                                  on:click={() => openMigrateStackDialog(st)}
                                   class="rounded-md border border-fjord-border bg-fjord-card px-2.5 py-1 text-xs font-medium text-fjord-fg hover:bg-fjord-border disabled:opacity-50"
                                 >{#if st.existingDataset}{isMoving ? 'Using…' : 'Use dataset…'}{:else}{isMoving ? 'Moving…' : 'Move to dataset…'}{/if}</button>
                               {:else if st.existingDataset}
@@ -2962,7 +3027,7 @@
         <div>
           <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Reverse proxy</h3>
           {#if $names.provider && !$names.linked}
-            <p class="text-xs text-fjord-fg-dim mb-3">
+            <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
               <span class="font-mono">{$names.provider}</span>, installed here, gives your apps names{#if $names.domain} like <span class="font-mono">radarr.{$names.domain}</span>{/if}.
               {#if $names.error}<span class="text-fjord-warning">{$names.error}</span>{:else if $names.ready}Nothing to set up here.{:else}Not ready yet; finish its setup on its own page.{/if}
             </p>
@@ -2980,7 +3045,7 @@
               <div class="mt-3"><NamesPrompt stack={{ name: $names.provider || '' }} stacks={nameStacks} /></div>
             {/if}
           {:else}
-            <p class="text-xs text-fjord-fg-dim mb-3">
+            <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
               A reverse proxy gives your apps names and HTTPS, like <span class="font-mono">radarr.apps.lan</span>. Install one from the store and it links by itself. One on another machine: open its Settings, Connected apps, "Connect a fjord…", and paste the link here.
             </p>
             <form on:submit|preventDefault={doLink} class="flex gap-2 flex-wrap">
@@ -3121,7 +3186,7 @@
         {/if}
         <div>
           <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">This fjord</h3>
-          <p class="text-xs text-fjord-fg-dim mb-3">How a proxy lists it when more than one fjord is connected. Its id{#if $names.self}&nbsp;(<span class="font-mono">{$names.self.id}</span>){/if} never changes.</p>
+          <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">How a proxy lists it when more than one fjord is connected. Its id{#if $names.self}&nbsp;(<span class="font-mono">{$names.self.id}</span>){/if} never changes.</p>
           <form on:submit|preventDefault={saveSelf} class="flex gap-2 flex-wrap items-center">
             <span class="text-sm text-fjord-fg-secondary">fjord on</span>
             <input bind:value={selfName} on:input={() => (selfEdited = true)} spellcheck="false" autocomplete="off" maxlength="40"
@@ -3162,19 +3227,20 @@
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div
     class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-50 p-4"
-    on:click|self={() => (confirmMigrateStack = null)}
+    on:click|self={closeMigrateStackDialog}
     role="dialog"
     aria-modal="true"
+    aria-labelledby="migrate-stack-title"
     tabindex="-1"
   >
     <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-md p-6 flex flex-col gap-4">
       {#if confirmMigrateStack.existingDataset}
-        <h3 class="text-lg font-bold text-fjord-fg">Use existing dataset for {confirmMigrateStack.displayName || confirmMigrateStack.name}?</h3>
+        <h3 id="migrate-stack-title" class="text-lg font-bold text-fjord-fg">Use existing dataset for {confirmMigrateStack.displayName || confirmMigrateStack.name}?</h3>
         <p class="text-fjord-fg-muted text-sm leading-relaxed">
           <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.plainFolder}</span> is already mounted from <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDataset}</span>. fjord will use it for restore points without stopping the app or copying data.
         </p>
       {:else}
-        <h3 class="text-lg font-bold text-fjord-fg">Move {confirmMigrateStack.displayName || confirmMigrateStack.name} to its own ZFS dataset?</h3>
+        <h3 id="migrate-stack-title" class="text-lg font-bold text-fjord-fg">Move {confirmMigrateStack.displayName || confirmMigrateStack.name} to its own ZFS dataset?</h3>
         <p class="text-fjord-fg-muted text-sm leading-relaxed">
           {#if confirmMigrateStack.crossLocation}
             Stops {confirmMigrateStack.displayName || confirmMigrateStack.name}, copies <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.plainFolder}</span> to <span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDir}</span> (<span class="font-mono text-xs text-fjord-fg-body">{confirmMigrateStack.targetDataset}</span>), updates its volume paths, and restarts it automatically. Reverts untouched if anything fails.
@@ -3193,7 +3259,7 @@
       <div class="flex justify-end gap-3 pt-1">
         <button
           type="button"
-          on:click={() => (confirmMigrateStack = null)}
+          on:click={closeMigrateStackDialog}
           class="px-4 py-2 rounded-md text-sm font-medium text-fjord-fg-secondary hover:bg-fjord-border transition-colors"
         >Cancel</button>
         <button
@@ -3201,7 +3267,7 @@
           on:click={() => {
             const target = confirmMigrateStack;
             const keep = migrateKeepOld;
-            confirmMigrateStack = null;
+            closeMigrateStackDialog();
             if (target) moveStackToDataset(target.name, keep);
           }}
           class="px-4 py-2 rounded-md text-sm font-medium text-white bg-fjord-accent hover:bg-fjord-accent-hover transition-colors"
@@ -3219,24 +3285,25 @@
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div
     class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center-safe justify-center overflow-y-auto z-50 p-4"
-    on:click|self={() => (confirmMigrateAll = false)}
+    on:click|self={closeMigrateAllDialog}
     role="dialog"
     aria-modal="true"
+    aria-labelledby="migrate-all-title"
     tabindex="-1"
   >
     <div class="bg-fjord-card border border-fjord-border rounded-xl shadow-2xl w-full max-w-md p-6 flex flex-col gap-4">
       {#if moveNow.length === 0}
-        <h3 class="text-lg font-bold text-fjord-fg">Use existing datasets for all {adoptNow.length} apps?</h3>
+        <h3 id="migrate-all-title" class="text-lg font-bold text-fjord-fg">Use existing datasets for all {adoptNow.length} apps?</h3>
         <p class="text-fjord-fg-muted text-sm leading-relaxed">
           Uses all {adoptNow.length} existing ZFS datasets for restore points. No data is copied and apps stay running.
         </p>
       {:else if adoptNow.length > 0}
-        <h3 class="text-lg font-bold text-fjord-fg">Set up ZFS datasets for all {eligibleNow.length} apps?</h3>
+        <h3 id="migrate-all-title" class="text-lg font-bold text-fjord-fg">Set up ZFS datasets for all {eligibleNow.length} apps?</h3>
         <p class="text-fjord-fg-muted text-sm leading-relaxed">
           Uses {adoptNow.length} existing {adoptNow.length === 1 ? 'dataset' : 'datasets'} in place without downtime, and moves {moveNow.length} plain-folder {moveNow.length === 1 ? 'app' : 'apps'} one at a time{#if totalNow > 0} ({fmtBytes(totalNow)} total){/if}: stops each app, copies its data to its own dataset, and restarts it. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page.
         </p>
       {:else}
-        <h3 class="text-lg font-bold text-fjord-fg">Move all {eligibleNow.length} apps to ZFS datasets?</h3>
+        <h3 id="migrate-all-title" class="text-lg font-bold text-fjord-fg">Move all {eligibleNow.length} apps to ZFS datasets?</h3>
         <p class="text-fjord-fg-muted text-sm leading-relaxed">
           Moves apps one at a time{#if totalNow > 0} ({fmtBytes(totalNow)} total){/if}: stops each app, copies its data to its own dataset, and restarts it before starting the next. If one fails, it reverts untouched and continues with the rest. Keeps running if you leave this page.
         </p>
@@ -3253,13 +3320,13 @@
       <div class="flex justify-end gap-3 pt-1">
         <button
           type="button"
-          on:click={() => (confirmMigrateAll = false)}
+          on:click={closeMigrateAllDialog}
           class="px-4 py-2 rounded-md text-sm font-medium text-fjord-fg-secondary hover:bg-fjord-border transition-colors"
         >Cancel</button>
         <button
           type="button"
           on:click={() => {
-            confirmMigrateAll = false;
+            closeMigrateAllDialog();
             startMigrateAll();
           }}
           class="px-4 py-2 rounded-md text-sm font-medium text-white bg-fjord-accent hover:bg-fjord-accent-hover transition-colors"

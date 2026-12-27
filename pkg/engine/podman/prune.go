@@ -220,7 +220,7 @@ func listJSON(ctx context.Context, v any, args ...string) error {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if msg := bestErrorLine(stderr.String()); msg != "" {
+		if msg := engine.BestErrorLine(stderr.String()); msg != "" {
 			return fmt.Errorf("%s", msg)
 		}
 		return err
@@ -563,24 +563,4 @@ func firstNonEmptyLine(s string) string {
 		}
 	}
 	return s
-}
-
-func bestErrorLine(s string) string {
-	last := ""
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "error:") || strings.HasPrefix(lower, "fatal:") || strings.Contains(lower, "level=error") || strings.Contains(lower, "level=fatal") {
-			return line
-		}
-		if !strings.Contains(lower, "level=warning") && !strings.Contains(lower, "level=info") && !strings.Contains(lower, "level=debug") {
-			last = line
-		} else if last == "" {
-			last = line
-		}
-	}
-	return last
 }

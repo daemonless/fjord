@@ -15,8 +15,16 @@
   let fit: FitAddon;
   let written = 0; // how much of `logs` we've already written to the terminal
   let copied = false;
+  let copiedTimer: ReturnType<typeof setTimeout> | null = null;
   let ro: ResizeObserver;
   let unwatchTheme: () => void;
+
+  function safeFit() {
+    if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+    try {
+      fit?.fit();
+    } catch {}
+  }
 
   onMount(() => {
     term = new Terminal({
@@ -34,16 +42,17 @@
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    fit.fit();
+    safeFit();
     if (logs) {
       term.write(logs);
       written = logs.length;
     }
-    ro = new ResizeObserver(() => fit.fit());
+    ro = new ResizeObserver(safeFit);
     ro.observe(el);
   });
 
   onDestroy(() => {
+    if (copiedTimer) clearTimeout(copiedTimer);
     unwatchTheme?.();
     ro?.disconnect();
     term?.dispose();
@@ -89,7 +98,11 @@
         document.body.removeChild(ta);
       }
       copied = true;
-      setTimeout(() => (copied = false), 2000);
+      if (copiedTimer) clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => {
+        copied = false;
+        copiedTimer = null;
+      }, 2000);
     } catch {
       // clipboard blocked entirely -- leave the button state unchanged
     }

@@ -72,7 +72,7 @@ let againMs = 5000;
 
 // fjord itself did not answer (restarting, a blip): look again, backing
 // off to a minute. Returning without a timer stopped every later look, and
-// the row stayed as it was until a reload (jupiter, 2026-10-28).
+// the row stayed as it was until a reload.
 function lookAgainLater() {
   again = setTimeout(loadNames, againMs);
   againMs = Math.min(againMs * 2, 60000);

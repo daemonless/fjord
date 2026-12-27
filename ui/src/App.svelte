@@ -36,6 +36,7 @@
     BUSY_LABEL,
     listSnapshot,
     mergeStackList,
+    mergeStackRefresh,
     newStackDraft as makeStackDraft,
     randomStackName,
     reduceStackEvent,
@@ -610,7 +611,7 @@
     if (!res.ok && !stacksLoaded) stacksFailed = res.status;
     if (res.ok) {
       const fresh: Stack[] = await res.json();
-      const merged = mergeStackList(selectedStack, fresh);
+      const merged = mergeStackList(selectedStack, fresh, isDirty);
       stacks = merged.stacks;
       if (merged.selectedStack !== selectedStack) selectedStack = merged.selectedStack;
       stacksLoaded = true;
@@ -1192,7 +1193,7 @@
       const res = await fetch(`/api/stacks/${name}`);
       if (!res.ok || selectedStack?.name !== name) return;
       const fresh = await res.json();
-      const { compose, env, director, makejail, composeHash, ...live } = fresh;
+      const { compose, env, director, makejail, composeHash, services, ...live } = fresh;
       selectedStack = { ...selectedStack, ...live };
     } catch {}
   }
@@ -1319,9 +1320,18 @@
     // Unless it is busy again already: then the status is the next action's.
     const fresh = d.busy
       ? { state: d.state }
-      : { state: d.state, status: d.status, linkHost: d.linkHost, services: d.services };
+      : {
+          state: d.state,
+          status: d.status,
+          linkHost: d.linkHost,
+          services: d.services,
+          gpu: d.gpu,
+          restart: d.restart,
+          recovery: d.recovery,
+          linuxCompat: d.linuxCompat,
+        };
     stacks = stacks.map((s) => (s.name === name ? { ...s, ...fresh } : s));
-    if (selectedStack?.name === name) selectedStack = { ...selectedStack, ...fresh };
+    if (selectedStack?.name === name) selectedStack = mergeStackRefresh(selectedStack, d, isDirty);
     return d;
   }
   // "Not now" on the banner, for this session.
@@ -1529,10 +1539,10 @@
       originalEnv = '';
       originalDirector = '';
       originalMakejail = '';
-      logs[key] = `Installing ${name}...\n`;
+      logs[key] = `Installing ${name}…\n`;
       mine = newRun(key);
       execStatus[key] = 'running';
-      execMessage[key] = 'Installing...';
+      execMessage[key] = 'Installing…';
 
       if (!res.ok) {
         // Saved but not started (a folder it could not make, a network it
@@ -1610,12 +1620,16 @@
   }}
   on:keydown={(e) => {
     if (typing(e)) return;
-    const s = matchShortcut(e);
-    if (!s) return;
-    if (s.action === 'close') {
+    if (e.key === 'Escape') {
       if (showShortcuts) { showShortcuts = false; e.preventDefault(); }
       return;
     }
+    if (document.querySelector('[aria-modal="true"]')) {
+      if (showShortcuts && e.key === '?') { showShortcuts = false; e.preventDefault(); }
+      return;
+    }
+    const s = matchShortcut(e);
+    if (!s || s.action === 'close') return;
     e.preventDefault();
     if (s.action === 'help') showShortcuts = !showShortcuts;
     else if (s.action === 'search') (document.getElementById(currentView === 'store' ? 'app-search' : 'stack-search') as HTMLInputElement | null)?.focus();

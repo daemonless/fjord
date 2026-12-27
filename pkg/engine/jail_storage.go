@@ -28,6 +28,10 @@ type JailStorage struct {
 	TotalBytes    int64  `json:"totalBytes,omitempty"`
 }
 
+// JailStorageSizeBudget bounds how long directory walks spend sizing a jail's
+// writable root filesystem so status/detail polls stay responsive.
+const JailStorageSizeBudget = 300 * time.Millisecond
+
 const jailStorageCacheTTL = 5 * time.Second
 
 type cachedJailStorage struct {
@@ -154,6 +158,9 @@ func BoundedDirSize(dir string, budget time.Duration, skipTopDir string) (int64,
 	})
 	return total, more
 }
+
+// ZFSUsageFunc matches ZFSUsage so engine storage helpers can accept test doubles.
+type ZFSUsageFunc func(ctx context.Context, target string) (dataset string, used int64, refer int64, mountpoint string, ok bool)
 
 // ZFSUsage queries exact used/referenced byte counts and mountpoint for a ZFS
 // dataset name or mounted path via `zfs list -Hp`.
@@ -450,4 +457,26 @@ func ValidateJailMounts(mounts []string, forbidRoot string) ([]string, error) {
 		clean = append(clean, spec)
 	}
 	return clean, nil
+}
+
+// BestErrorLine picks the most relevant error line from command stderr,
+// skipping preceding warning/info/debug lines such as logrus `level=warning`.
+func BestErrorLine(s string) string {
+	last := ""
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "error:") || strings.HasPrefix(lower, "fatal:") || strings.Contains(lower, "level=error") || strings.Contains(lower, "level=fatal") {
+			return line
+		}
+		if !strings.Contains(lower, "level=warning") && !strings.Contains(lower, "level=info") && !strings.Contains(lower, "level=debug") {
+			last = line
+		} else if last == "" {
+			last = line
+		}
+	}
+	return last
 }

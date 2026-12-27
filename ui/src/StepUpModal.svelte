@@ -125,7 +125,7 @@
         <p class="text-sm text-fjord-danger mb-4" role="alert">{error}</p>
       {/if}
 
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <a
           href="#/settings/account"
           on:click={(e) => {
@@ -135,9 +135,9 @@
             }
             cancel();
           }}
-          class="text-xs text-fjord-fg-dim hover:text-fjord-accent transition-colors"
+          class="min-w-0 text-xs text-fjord-fg-dim hover:text-fjord-accent transition-colors"
         >Turn off in Settings → Account</a>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3 ml-auto shrink-0">
           <button
             type="button"
             on:click={cancel}

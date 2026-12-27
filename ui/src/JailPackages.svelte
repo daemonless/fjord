@@ -1,6 +1,5 @@
 <script lang="ts">
   import { createEventDispatcher, tick } from 'svelte';
-  import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import { toast } from './toast';
   import { fetchWithStepUp, isStepUpCancelled } from './auth';
@@ -43,11 +42,11 @@
   let output = '';
   let outputEl: HTMLPreElement | null = null;
   let loadSeq = 0;
+  let actionSeq = 0;
 
   // Two-step inline confirmations (matching StackDetail / Adopt / Resources).
   let confirmInstall: string[] = [];
   let confirmRemove = '';
-  let confirmUpgrade = false;
 
   $: parsedNew = newPkg.trim() ? Array.from(new Set(newPkg.trim().split(/[\s,]+/).filter(Boolean))) : [];
   $: filteredPackages = filter.trim()
@@ -65,14 +64,14 @@
     filter = '';
     confirmInstall = [];
     confirmRemove = '';
-    confirmUpgrade = false;
+    busy = false;
+    busyAction = '';
   }
 
   $: if (!running) {
     loadedFor = '';
     confirmInstall = [];
     confirmRemove = '';
-    confirmUpgrade = false;
   }
 
   $: if (stackName && running && loadedFor !== stackName && !loading) {
@@ -116,16 +115,17 @@
     if (outputEl) outputEl.scrollTop = outputEl.scrollHeight;
   }
 
-  async function runAction(body: Record<string, unknown>, label: string) {
+  async function runAction(body: Record<string, unknown>, label: string): Promise<boolean> {
+    const target = stackName;
+    const seq = ++actionSeq;
     busy = true;
     busyAction = label;
     output = '';
     confirmInstall = [];
     confirmRemove = '';
-    confirmUpgrade = false;
     try {
       const res = await fetchWithStepUp(
-        `/api/stacks/${encodeURIComponent(stackName)}/packages`,
+        `/api/stacks/${encodeURIComponent(target)}/packages`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -135,63 +135,75 @@
       );
       if (!res.ok) {
         const msg = (await res.text()).trim();
-        if (isStepUpCancelled(res.status, msg)) return;
+        if (isStepUpCancelled(res.status, msg)) return false;
         toast(`${label} failed: ${msg || `HTTP ${res.status}`}`, { kind: 'error' });
-        return;
+        return false;
       }
+      let text = '';
       if (res.body) {
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          output += dec.decode(value, { stream: true });
+          text += dec.decode(value, { stream: true });
+          if (stackName === target && seq === actionSeq) {
+            output = text;
+            scrollOutput();
+          }
+        }
+        text += dec.decode();
+        if (stackName === target && seq === actionSeq) {
+          output = text;
           scrollOutput();
         }
-        output += dec.decode();
-        scrollOutput();
       }
-      await loadPackages();
-      dispatch('changed');
-      const errMatch = output.match(/(?:^|\n)\[error\]\s*(.+)/);
+      if (stackName === target) {
+        await loadPackages();
+        dispatch('changed');
+      }
+      const errMatch = text.match(/(?:^|\n)\[error\]\s*(.+)/);
       if (errMatch) {
         toast(`${label} failed: ${errMatch[1].trim()}`, { kind: 'error' });
-      } else {
-        toast(`${label} complete`, { kind: 'success' });
+        return false;
       }
+      toast(`${label} complete`, { kind: 'success' });
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Request failed';
+      if (stackName === target && seq === actionSeq) {
+        output = output ? `${output}\n[error] ${msg}` : `[error] ${msg}`;
+        scrollOutput();
+      }
+      toast(`${label} failed: ${msg}`, { kind: 'error' });
+      return false;
     } finally {
-      busy = false;
-      busyAction = '';
+      if (seq === actionSeq && stackName === target) {
+        busy = false;
+        busyAction = '';
+      }
     }
   }
 
   function askInstall() {
     if (parsedNew.length === 0 || busy || stackBusy) return;
     confirmRemove = '';
-    confirmUpgrade = false;
     confirmInstall = parsedNew;
   }
 
   async function executeInstall() {
     const list = confirmInstall;
     if (list.length === 0) return;
-    newPkg = '';
+    const target = stackName;
     confirmInstall = [];
-    await runAction({ install: list }, `Install ${list.join(', ')}`);
+    const ok = await runAction({ install: list }, `Install ${list.join(', ')}`);
+    if (ok && stackName === target) newPkg = '';
   }
 
   function askRemove(pkgName: string) {
     if (busy || stackBusy) return;
     confirmInstall = [];
-    confirmUpgrade = false;
     confirmRemove = confirmRemove === pkgName ? '' : pkgName;
-  }
-
-  function askUpgrade() {
-    if (busy || stackBusy) return;
-    confirmInstall = [];
-    confirmRemove = '';
-    confirmUpgrade = !confirmUpgrade;
   }
 </script>
 
@@ -217,14 +229,6 @@
         disabled={busy || stackBusy || parsedNew.length === 0}
         class="px-4 py-2 rounded-lg text-sm font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-40"
       >{busy ? 'Working…' : 'Install…'}</button>
-      <button
-        type="button"
-        data-pkg-upgrade-ask
-        on:click={askUpgrade}
-        disabled={busy || stackBusy}
-        title="Upgrade installed packages inside this {noun}"
-        class="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-accent hover:text-white text-fjord-fg-secondary transition-colors disabled:opacity-40"
-      ><Icon name="update" size={14} /> Upgrade all…</button>
       <button
         type="button"
         on:click={loadPackages}
@@ -258,35 +262,6 @@
           disabled={busy || stackBusy}
           class="shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-40"
         >Install</button>
-      </div>
-    {:else if confirmUpgrade}
-      <div
-        role="alertdialog"
-        aria-live="polite"
-        data-pkg-upgrade-confirm
-        class="flex items-center gap-3 flex-wrap px-4 py-2.5 rounded-xl bg-fjord-warning/10 border border-fjord-warning/35 text-sm text-fjord-fg-body"
-      >
-        <span class="flex-1 min-w-48">
-          <b>Upgrade all packages in {stackName}?</b>
-          <span class="text-xs text-fjord-fg-secondary block sm:inline sm:ml-1">
-            Upgrades installed packages in place (never pulls a new base image) after saving a restore point when enabled.
-          </span>
-        </span>
-        <button
-          type="button"
-          on:click={() => (confirmUpgrade = false)}
-          class="shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg"
-        >Cancel</button>
-        <button
-          type="button"
-          data-pkg-upgrade-go
-          on:click={() => {
-            confirmUpgrade = false;
-            dispatch('upgrade');
-          }}
-          disabled={busy || stackBusy}
-          class="shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-40"
-        >Upgrade</button>
       </div>
     {/if}
 

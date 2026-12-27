@@ -70,7 +70,10 @@ export function detectJailDistro(
 ): JailDistro {
   const { repo, tag, isNativeFreeBSD } = splitImageRef(image);
   const low = repo.toLowerCase();
+  const tagLow = tag.toLowerCase();
   const leaf = (low.split('/').pop() || low).trim();
+  const tagSegs = new Set(tagLow.split(/[._-]+/).filter(Boolean));
+  const repoSegs = new Set(low.split(/[/:._-]+/).filter(Boolean));
 
   let id: DistroID;
   if (
@@ -80,32 +83,39 @@ export function detectJailDistro(
     leaf === 'base-core' ||
     leaf === 'base-rcd' ||
     leaf === 'base-exec' ||
-    leaf === 'base' ||
     leaf === 'nginx-base' ||
     leaf === 'arr-base' ||
     leaf === 'arr-base-exec'
   ) {
     id = 'freebsd';
-  } else if (leaf.includes('fedora') || low.includes('fedoraproject')) {
+  } else if (low.includes('fedora') || low.includes('fedoraproject') || tagSegs.has('fedora')) {
     id = 'fedora';
-  } else if (leaf.includes('debian')) {
+  } else if (low.includes('debian') || tagSegs.has('debian')) {
     id = 'debian';
-  } else if (leaf.includes('ubuntu')) {
+  } else if (low.includes('ubuntu') || tagSegs.has('ubuntu')) {
     id = 'ubuntu';
-  } else if (leaf.includes('alpine')) {
+  } else if (low.includes('alpine') || tagSegs.has('alpine')) {
     id = 'alpine';
-  } else if (leaf === 'arch' || leaf.includes('archlinux')) {
+  } else if (leaf === 'arch' || low.includes('archlinux') || low.split('/').includes('arch') || tagSegs.has('archlinux')) {
     id = 'arch';
-  } else if (leaf.includes('rocky')) {
+  } else if (low.includes('rocky') || tagSegs.has('rocky')) {
     id = 'rocky';
-  } else if (leaf.includes('alma')) {
+  } else if (low.includes('alma') || tagSegs.has('alma') || tagSegs.has('almalinux')) {
     id = 'alma';
-  } else if (leaf === 'void' || leaf.includes('voidlinux') || low.includes('void-linux')) {
+  } else if (leaf === 'void' || low.includes('voidlinux') || low.includes('void-linux') || tagSegs.has('voidlinux')) {
     id = 'void';
-  } else if (leaf.includes('opensuse') || leaf.includes('tumbleweed') || leaf === 'leap') {
+  } else if (
+    low.includes('opensuse') ||
+    low.includes('tumbleweed') ||
+    leaf === 'leap' ||
+    tagSegs.has('opensuse') ||
+    tagSegs.has('tumbleweed')
+  ) {
     id = 'opensuse';
-  } else if (leaf.includes('nixos') || leaf === 'nix') {
+  } else if (low.includes('nixos') || leaf === 'nix' || repoSegs.has('nixos') || tagSegs.has('nixos')) {
     id = 'nixos';
+  } else if (leaf === 'base' && !opts?.linuxCompat && opts?.hostOS !== 'linux') {
+    id = 'freebsd';
   } else if (opts?.linuxCompat || opts?.hostOS === 'linux') {
     id = 'linux';
   } else {

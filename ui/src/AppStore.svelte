@@ -11,7 +11,7 @@
   import Spinner from './Spinner.svelte';
   import EmptyState from './EmptyState.svelte';
   import LinuxulatorBadge from './LinuxulatorBadge.svelte';
-  import { initial, tile } from './appIcons';
+  import { initial, loadAppIcons, tile } from './appIcons';
   import { toast } from './toast';
 
   const dispatch = createEventDispatcher();
@@ -206,6 +206,7 @@
       const res = await fetch('/api/catalog/refresh', { method: 'POST' });
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       await loadCatalog();
+      loadAppIcons(true);
       toast('Catalog refreshed', { kind: 'success' });
     } catch (e: any) {
       toast(e.message || 'Catalog refresh failed', { kind: 'error' });
@@ -303,6 +304,7 @@
           <button
             on:click={refreshCatalog}
             disabled={refreshing || sourceCount === 0}
+            aria-describedby={sourceCount === 0 ? 'refresh-catalog-why' : undefined}
             title={sourceCount > 0
               ? `Re-fetch ${sourceCount === 1 ? 'the configured catalog' : `all ${sourceCount} catalogs`}`
               : 'No catalogs configured, add one in Settings'}
@@ -313,6 +315,11 @@
         </div>
       {/if}
     </div>
+    {#if catalog && sourceCount === 0}
+      <p id="refresh-catalog-why" class="text-xs text-fjord-fg-dim mb-3">
+        Showing built-in catalog only; add a remote catalog in <a href="#/settings/catalogs" class="text-fjord-accent hover:underline">Settings</a> to refresh.
+      </p>
+    {/if}
     {#if catalog}
       <!-- Mobile: horizontal scroll strip ranked by app count -->
       <div class="flex sm:hidden flex-nowrap overflow-x-auto pb-1 gap-2">
