@@ -742,6 +742,7 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 	if payload.BaseHash != "" {
 		existing, err := s.manager.Get(name)
 		if err != nil || composeHash(existing) != payload.BaseHash {
+			w.Header().Set("X-Fjord-Conflict", "stale")
 			replyErr(w, changedSinceOpened(name))
 			return
 		}
@@ -941,6 +942,7 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 		st = existing
 	} else {
 		if base != "" {
+			w.Header().Set("X-Fjord-Conflict", "stale")
 			replyErr(w, changedSinceOpened(name))
 			return
 		}
@@ -959,10 +961,12 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 			st.Director, st.Makejail = payload.Director, payload.Makejail
 		}
 	}
-	// Refused here too, not only at start: said while the address is being
-	// typed, rather than the next time the stack comes up.
-	if c := clashes(st, s.takenAddresses(r.Context(), st.Name), fixOnStackPage); len(c) > 0 {
-		http.Error(w, "not saved: "+strings.Join(c, "; "), 409)
+	// Refused here for addresses held by another RUNNING stack; stopped stacks
+	// sharing the IP produce a non-blocking warning so migrating an IP from a
+	// stopped fallback stack works cleanly.
+	blockingClashes, stoppedAddrWarns := splitClashes(st, s.takenAddresses(r.Context(), st.Name), fixOnStackPage)
+	if len(blockingClashes) > 0 {
+		http.Error(w, "not saved: "+strings.Join(blockingClashes, "; "), 409)
 		return
 	}
 	stackDir := st.Dir
@@ -992,6 +996,8 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 	if err := save(st); err != nil {
 		if errors.Is(err, stack.ErrDeleting) {
 			err = httpError{http.StatusConflict, name + " is being deleted; not saved"}
+		} else if strings.Contains(err.Error(), "since you opened it") {
+			w.Header().Set("X-Fjord-Conflict", "stale")
 		}
 		replyErr(w, err)
 		return
@@ -1051,6 +1057,8 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	resp := map[string]any{"status": "saved", "composeHash": hash}
+	var allWarnings []string
+	allWarnings = append(allWarnings, stoppedAddrWarns...)
 	if oldEnv != "" {
 		if st, err := s.manager.Get(name); err == nil {
 			secrets := s.secretVars(r.Context(), st)
@@ -1067,9 +1075,12 @@ func (s *server) stackSave(w http.ResponseWriter, r *http.Request, name string) 
 			}
 			hasRun := len(s.live.get(s.backendFor(st), st, statusWait).Containers) > 0
 			if warns := secretChangeWarnings(baseline, st.EnvMap(), secrets, hasRun); len(warns) > 0 {
-				resp["warnings"] = warns
+				allWarnings = append(allWarnings, warns...)
 			}
 		}
+	}
+	if len(allWarnings) > 0 {
+		resp["warnings"] = allWarnings
 	}
 	json.NewEncoder(w).Encode(resp)
 }

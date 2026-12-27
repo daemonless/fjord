@@ -155,3 +155,29 @@ func TestConflictsBeforeInstall(t *testing.T) {
 		t.Error("asking left the stack on disk")
 	}
 }
+
+// Migrating an IP from a stopped stack to its replacement must be allowed with
+// a non-blocking warning (and still hard-blocked once the other stack is running).
+func TestStoppedStackAddressWarnsInsteadOfBlocking(t *testing.T) {
+	s := clashFixture(t)
+	delete(s.backends["podman"].(liveEngine).held, "smokeping")
+	delete(s.backends["podman"].(liveEngine).held, "seerr")
+
+	cand := &stack.Stack{Name: "newapp", Compose: "services:\n  app:\n    image: x\n    networks:\n      vlan5:\n        ipv4_address: 192.168.5.19\nnetworks:\n  vlan5:\n    external: true\n"}
+	blocking, warns := splitClashes(cand, s.takenAddresses(context.Background(), "newapp"), fixOnStackPage)
+	if len(blocking) != 0 {
+		t.Fatalf("stopped stack must not hard-block: %v", blocking)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "stopped stack smokeping") {
+		t.Fatalf("expected stopped-stack warning, got: %v", warns)
+	}
+	if c := s.conflicts(context.Background(), cand, fixOnStackPage); len(c) != 0 {
+		t.Fatalf("conflicts() must allow starting on a stopped stack's IP: %v", c)
+	}
+
+	s.backends["podman"].(liveEngine).held["smokeping"] = map[string]map[string]string{"smokeping": {"vlan5": "192.168.5.19"}}
+	blocking, warns = splitClashes(cand, s.takenAddresses(context.Background(), "newapp"), fixOnStackPage)
+	if len(blocking) != 1 || !strings.Contains(blocking[0], "smokeping's address") {
+		t.Fatalf("running stack must hard-block: blocking=%v warns=%v", blocking, warns)
+	}
+}
