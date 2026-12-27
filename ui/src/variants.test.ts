@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flatChoices, releaseLine, variantChoices, type Pin } from './variants';
+import { flatChoices, releaseLine, trainPinsForLine, variantChoices, type Pin } from './variants';
 
 const pins = (...vs: string[]): Pin[] => vs.map((v) => ({ version: v, tag: v }));
 
@@ -86,5 +86,22 @@ describe('variantChoices', () => {
     const v = ['3.4-pkg-latest', '3.4-lua-pkg-latest', '3.3-pkg-latest', 'devel-pkg-latest'].map((id) => ({ id }));
     const g = variantChoices(v, {});
     expect(g.map((x) => x.line)).toEqual(['3.4', '3.3', '']);
+  });
+
+  it('ignores stale higher-version pins that do not match an explicit major.minor train line', () => {
+    const redis = [
+      { id: '8.10-pkg-latest', default: true },
+      { id: '8.8-pkg-latest' },
+    ];
+    const trains = {
+      '8.10-pkg-latest': pins('8.10.3_1'),
+      '8.8-pkg-latest': pins('8.10.3_1', '8.10.2', '8.8.4_1', '8.8.1'),
+    };
+    const c = flatChoices(variantChoices(redis, trains));
+    expect(c.find((x) => x.id === '8.8-pkg-latest')!.text).toBe('8.8-pkg-latest · 8.8.4_1');
+    expect(trainPinsForLine('8.8-pkg-latest', trains['8.8-pkg-latest']).map((p) => p.version)).toEqual(['8.8.4_1', '8.8.1']);
+    // Falls back untouched when no pin matches the line or line has no minor version.
+    expect(trainPinsForLine('8.8-pkg-latest', pins('8.10.3_1')).map((p) => p.version)).toEqual(['8.10.3_1']);
+    expect(trainPinsForLine('15-latest', pins('15.0.11', '14.9.0')).map((p) => p.version)).toEqual(['15.0.11', '14.9.0']);
   });
 });

@@ -4449,7 +4449,7 @@ msgid "Other"
 msgstr "Autres"
 
 #. 0: newest
-#. 0: newestOf(train)
+#. 0: activeRollingVersion
 #: src/ChangeVersionModal.svelte
 #: src/InstallWizard.svelte
 msgid " (now {0})"
@@ -4463,7 +4463,7 @@ msgid "Stay on {0}"
 msgstr "Rester sur {0}"
 
 #. 0: newest ? ` (now ${newest})` \\: ''
-#. 0: newestOf(train) ? ` (now ${newestOf(train)})` \\: ''
+#. 0: activeRollingVersion ? ` (now ${activeRollingVersion})` \\: ''
 #: src/ChangeVersionModal.svelte
 #: src/InstallWizard.svelte
 msgid "Keep up to date{0}"
