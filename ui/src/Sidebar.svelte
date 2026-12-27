@@ -41,18 +41,18 @@
       view: 'stacks' | 'store' | 'volumes' | 'networks' | 'system' | 'settings' | 'adopt' | 'jail';
       settingsTab?: 'storage' | 'extensions' | 'catalogs' | 'maintenance' | 'names' | 'advanced' | 'account';
     };
-    new: void;
+    create: void;
     'update-all': void;
   }>();
 
   $: isFreeBSD = hostOS === 'freebsd';
   let search = ''; // sidebar stack filter
-  // The sidebar's + menu: the store, Adopt, Create jail/container, or a blank stack.
+  // The sidebar's + menu: the store, Adopt, or Create custom (jail/container or compose stack).
   let newOpen = false;
-  function addBy(how: 'store' | 'adopt' | 'jail' | 'new') {
+  function addBy(how: 'store' | 'adopt' | 'create') {
     newOpen = false;
-    if (how === 'new') {
-      dispatch('new');
+    if (how === 'create') {
+      dispatch('create');
       return;
     }
     dispatch('navigate', { view: how });
@@ -274,14 +274,9 @@
             >Take over ones started outside fjord</span
           ></button
         >
-        <button on:click={() => addBy('jail')} class="w-full text-left px-3 py-2 hover:bg-fjord-border/50"
-          ><span class="block text-sm font-medium text-fjord-fg-body">{isFreeBSD ? 'Create a jail' : 'Create a container'}</span><span class="block text-xs text-fjord-fg-muted"
-            >Persistent {isFreeBSD ? 'jail' : 'container'} with its own shell, packages, and services</span
-          ></button
-        >
-        <button on:click={() => addBy('new')} class="w-full text-left px-3 py-2 hover:bg-fjord-border/50"
-          ><span class="block text-sm font-medium text-fjord-fg-body">New stack</span><span class="block text-xs text-fjord-fg-muted"
-            >Write the compose file yourself</span
+        <button on:click={() => addBy('create')} class="w-full text-left px-3 py-2 hover:bg-fjord-border/50"
+          ><span class="block text-sm font-medium text-fjord-fg-body">Create your own</span><span class="block text-xs text-fjord-fg-muted"
+            >{isFreeBSD ? 'Start a jail or write a compose file' : 'Start a container or write a compose file'}</span
           ></button
         >
       </div>

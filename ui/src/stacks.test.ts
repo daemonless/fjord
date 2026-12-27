@@ -73,6 +73,9 @@ describe('stacks helpers', () => {
     const lin = newStackDraft('podman', 'linux', 'demo');
     expect(lin.compose).toContain('alpine:3.24');
 
+    const auto = newStackDraft('podman', 'freebsd');
+    expect(auto.name).toMatch(/^[a-z]+-[a-z]+$/);
+
     const aj = newStackDraft('appjail', 'freebsd', 'demo-stack');
     expect(aj.director).toContain('demo_stack_app');
     expect(isDraftEdited(aj, 'podman', 'freebsd')).toBe(false);

@@ -171,15 +171,21 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 	}
 
 	forbidRoot := engine.FjordRootFromEnv()
-	args := []string{
-		"run", "-d",
+	createOnly := spec.NoStart && len(spec.Packages) == 0
+	var args []string
+	if createOnly {
+		args = []string{"create"}
+	} else {
+		args = []string{"run", "-d"}
+	}
+	args = append(args,
 		"--name", spec.Name,
 		"--hostname", spec.Name,
-		"--label", "io.podman.compose.project=" + strings.ToLower(spec.Name),
-		"--label", "com.docker.compose.service=" + spec.Name,
+		"--label", "io.podman.compose.project="+strings.ToLower(spec.Name),
+		"--label", "com.docker.compose.service="+spec.Name,
 		"--label", "io.daemonless.fjord.persistent=true",
 		"--restart", "unless-stopped",
-	}
+	)
 
 	netName := strings.TrimSpace(spec.Network)
 	switch netName {
@@ -256,8 +262,18 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Run(); err != nil {
-		fmt.Fprintf(out, "[error] podman run failed: %v\n", err)
+		if createOnly {
+			fmt.Fprintf(out, "[error] podman create failed: %v\n", err)
+		} else {
+			fmt.Fprintf(out, "[error] podman run failed: %v\n", err)
+		}
 		return err
+	}
+
+	if createOnly {
+		engine.InvalidateJailStorage(spec.Name)
+		fmt.Fprintf(out, "[fjord] persistent %s created (stopped)\n", spec.Name)
+		return nil
 	}
 
 	up := false
@@ -284,6 +300,18 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		if err := b.InstallPackages(ctx, spec.Name, spec.Packages, out); err != nil {
 			fmt.Fprintf(out, "[warn] initial package install failed: %v\n", err)
 		}
+	}
+	if spec.NoStart {
+		stopCmd := exec.CommandContext(ctx, "podman", podmanFastArgs("stop", "-t", "10", spec.Name)...)
+		stopCmd.Stdout = out
+		stopCmd.Stderr = out
+		if err := stopCmd.Run(); err != nil {
+			fmt.Fprintf(out, "[error] podman stop failed: %v\n", err)
+			return err
+		}
+		engine.InvalidateJailStorage(spec.Name)
+		fmt.Fprintf(out, "[fjord] persistent %s created and stopped\n", spec.Name)
+		return nil
 	}
 	engine.InvalidateJailStorage(spec.Name)
 	fmt.Fprintf(out, "[fjord] persistent %s is running\n", spec.Name)

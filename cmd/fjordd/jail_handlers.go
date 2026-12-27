@@ -238,6 +238,7 @@ type createJailRequest struct {
 	Mounts      []string `json:"mounts,omitempty"`
 	Packages    []string `json:"packages,omitempty"`
 	WebPort     int      `json:"webPort,omitempty"`
+	Start       *bool    `json:"start,omitempty"`
 }
 
 // handleJailCreate creates and starts a persistent jail or container and
@@ -508,6 +509,11 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 	if displayName != "" {
 		_ = s.manager.SetDisplayName(name, displayName)
 	}
+	wantStart := req.Start == nil || *req.Start
+	desiredState := "running"
+	if !wantStart {
+		desiredState = "stopped"
+	}
 	_ = s.manager.UpdateState(name, func(state *stack.State) *stack.State {
 		if state == nil {
 			return nil
@@ -515,7 +521,7 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 		state.PersistentJail = true
 		state.UpdatePolicy = "off"
 		state.Restart = "unless-stopped"
-		state.DesiredState = "running"
+		state.DesiredState = desiredState
 		return state
 	})
 
@@ -531,6 +537,7 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 		Mounts:    req.Mounts,
 		Packages:  cleanPkgs,
 		WebPort:   req.WebPort,
+		NoStart:   !wantStart,
 	}
 
 	pr, pw := io.Pipe()
@@ -557,8 +564,10 @@ func (s *server) handleJailCreate(w http.ResponseWriter, r *http.Request) {
 			_ = s.manager.Delete(name)
 			return
 		}
-		if saved, gerr := s.manager.Get(name); gerr == nil {
-			s.keepAddresses(ctx, saved)
+		if wantStart {
+			if saved, gerr := s.manager.Get(name); gerr == nil {
+				s.keepAddresses(ctx, saved)
+			}
 		}
 		s.writeHistory(name, note, false, "")
 	}()

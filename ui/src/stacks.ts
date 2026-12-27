@@ -201,7 +201,27 @@ export function newStackDirector(name: string): string {
   return `options:\n  - virtualnet: ':<random> default'\n  - nat:\nservices:\n  app:\n    name: ${name.replace(/[^A-Za-z0-9_]/g, '_')}_app\n    oci:\n      environment:\n        - TZ: !ENV '\${TZ}'\n`;
 }
 
-export function newStackDraft(engine = 'podman', hostOS = '', name = `stack-${Date.now().toString().slice(-4)}`, tz = 'UTC'): Stack {
+const DRAFT_ADJ = [
+  'amber', 'bright', 'calm', 'clear', 'crisp', 'frost', 'misty', 'north',
+  'pine', 'quiet', 'silver', 'swift', 'tidal', 'warm', 'wild', 'winter',
+];
+const DRAFT_NOUN = [
+  'bay', 'birch', 'brook', 'cedar', 'cove', 'creek', 'drift', 'fjord',
+  'glade', 'harbor', 'isle', 'meadow', 'peak', 'ridge', 'shore', 'spruce',
+];
+
+export function randomStackName(existing: string[] = []): string {
+  const taken = new Set(existing.map((s) => s.toLowerCase()));
+  for (let i = 0; i < 32; i++) {
+    const a = DRAFT_ADJ[Math.floor(Math.random() * DRAFT_ADJ.length)];
+    const b = DRAFT_NOUN[Math.floor(Math.random() * DRAFT_NOUN.length)];
+    const candidate = `${a}-${b}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `custom-stack`;
+}
+
+export function newStackDraft(engine = 'podman', hostOS = '', name = randomStackName(), tz = 'UTC'): Stack {
   const zone = tz || 'UTC';
   return engine === 'appjail'
     ? {

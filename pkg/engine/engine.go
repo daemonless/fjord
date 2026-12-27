@@ -836,6 +836,7 @@ type PersistentJailSpec struct {
 	Mounts    []string `json:"mounts,omitempty"` // "hostPath:jailPath"
 	Packages  []string `json:"packages,omitempty"`
 	WebPort   int      `json:"webPort,omitempty"`
+	NoStart   bool     `json:"noStart,omitempty"`
 }
 
 // JailPackage is one installed package inside a persistent jail/container.
