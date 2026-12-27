@@ -119,6 +119,9 @@
     outline: none !important;
   }
   :global(.cm-scroller) {
+    min-height: 100%;
+  }
+  :global(.cm-scroller) {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
     font-size: 14px;
   }

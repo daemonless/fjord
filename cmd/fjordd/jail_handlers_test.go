@@ -259,3 +259,51 @@ func TestHandleStackRoutesRejectsReservedFlagAndOverlongNames(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleJailCreateStartFlag(t *testing.T) {
+	var specs []engine.PersistentJailSpec
+	be := &fakePersistentBackend{
+		planTestBackend: planTestBackend{caps: engine.Capabilities{PersistentJails: true}},
+		createFn: func(_ context.Context, spec engine.PersistentJailSpec, out io.Writer) error {
+			specs = append(specs, spec)
+			_, _ = io.WriteString(out, "[fjord] created\n")
+			return nil
+		},
+	}
+	srv := newTestJailServer(t, be)
+	srv.hostOSOverride = "freebsd"
+	srv.platformsFn = func(_ context.Context, _, _ string) ([]string, error) {
+		return nil, errors.New("offline")
+	}
+
+	req1 := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(`{"name":"runbox","release":"ghcr.io/daemonless/base:15"}`))
+	rec1 := httptest.NewRecorder()
+	srv.handleJailCreate(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("default create status = %d, want 200: %s", rec1.Code, rec1.Body.String())
+	}
+	st1, err := srv.manager.Get("runbox")
+	if err != nil {
+		t.Fatalf("get runbox: %v", err)
+	}
+	if st1.State == nil || st1.State.DesiredState != "running" {
+		t.Fatalf("runbox DesiredState = %+v, want running", st1.State)
+	}
+
+	req2 := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(`{"name":"stopbox","release":"ghcr.io/daemonless/base:15","start":false}`))
+	rec2 := httptest.NewRecorder()
+	srv.handleJailCreate(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("stopped create status = %d, want 200: %s", rec2.Code, rec2.Body.String())
+	}
+	st2, err := srv.manager.Get("stopbox")
+	if err != nil {
+		t.Fatalf("get stopbox: %v", err)
+	}
+	if st2.State == nil || st2.State.DesiredState != "stopped" {
+		t.Fatalf("stopbox DesiredState = %+v, want stopped", st2.State)
+	}
+	if len(specs) != 2 || specs[0].NoStart || !specs[1].NoStart {
+		t.Fatalf("specs NoStart = %+v, want [false, true]", specs)
+	}
+}

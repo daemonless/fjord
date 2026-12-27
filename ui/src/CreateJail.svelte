@@ -1,10 +1,12 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
+  import CreateModeSwitch from './CreateModeSwitch.svelte';
   import DirPicker from './DirPicker.svelte';
   import DistroMark from './DistroMark.svelte';
   import Icon from './Icon.svelte';
   import IconPickerModal from './IconPickerModal.svelte';
   import Spinner from './Spinner.svelte';
+  import Switch from './Switch.svelte';
   import { hasErrorLine } from './actions';
   import { initial, tile } from './appIcons';
   import { fetchWithStepUp, isStepUpCancelled } from './auth';
@@ -54,7 +56,8 @@
   export let defaultEngine = 'podman';
   export let hostNetworks: NetItem[] = [];
 
-  const dispatch = createEventDispatcher<{ close: void; created: string; 'engines-changed': void }>();
+  const dispatch = createEventDispatcher<{ close: void; created: { name: string; start: boolean }; 'engines-changed': void; 'switch-compose': void }>();
+  let startAfterCreate = true;
 
   $: isFreeBSD = hostOS === 'freebsd';
   let fetchedEngines: EngineChoice[] | null = null;
@@ -744,6 +747,7 @@
             mounts,
             packages: parsedPackages,
             webPort: Number.isFinite(portNum) && portNum > 0 ? portNum : 0,
+            start: startAfterCreate ? undefined : false,
           }),
         },
         isFreeBSD
@@ -783,7 +787,7 @@
             toast('Created, but could not save the chosen icon.', { kind: 'error' });
           }
         }
-        dispatch('created', cleanName);
+        dispatch('created', { name: cleanName, start: startAfterCreate });
       }
     } catch (e) {
       errorMsg = e instanceof Error ? e.message : String(e);
@@ -797,19 +801,17 @@
 
 <!-- Full-width scroll container with overflow-x-hidden so wide menus never trigger horizontal scrolling -->
 <div class="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden">
-  <div class="px-4 py-4 sm:p-6 max-w-2xl w-full mx-auto">
-    <div class="flex items-center justify-between gap-4 mb-5">
-      <div>
-        <h1 class="text-xl font-bold text-fjord-fg">{isFreeBSD ? 'Create a jail' : 'Create a container'}</h1>
-        <p class="text-sm text-fjord-fg-muted mt-1 max-w-prose">
-          Unpacked once from a base image and yours from then on: its root filesystem, packages, and services stay intact across restarts and updates.
-        </p>
-      </div>
+  <div class="px-4 py-4 sm:p-6 max-w-3xl w-full mx-auto">
+    <div class="flex items-center justify-between gap-4 mb-4">
+      <h1 class="text-xl font-bold text-fjord-fg">Create your own</h1>
       <button
         type="button"
         on:click={() => dispatch('close')}
         class="px-3 py-1.5 rounded-lg text-sm bg-fjord-border hover:bg-fjord-accent hover:text-white text-fjord-fg-secondary"
       >Back</button>
+    </div>
+    <div class="mb-5">
+      <CreateModeSwitch mode="jail" {isFreeBSD} on:change={(e) => e.detail === 'compose' && dispatch('switch-compose')} />
     </div>
 
     {#if !loadingBases && !checkingEngines && activeEngines.length > 0 && jailEngines.length === 0}
@@ -1352,14 +1354,32 @@
           </div>
         {/if}
 
-        <div class="flex items-center justify-end gap-3 pt-2">
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            class="flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm disabled:opacity-40"
-          >
-            {#if creating}<Spinner size={14} /> Creating…{:else}<Icon name="plus" size={14} /> Create &amp; Open Shell{/if}
-          </button>
+        <div class="pt-3 border-t border-fjord-border flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5" data-jail-start-after-create>
+            <Switch bind:checked={startAfterCreate} label="Start after creating" />
+            <span class="text-sm text-fjord-fg-body">Start after creating</span>
+          </div>
+          <div class="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              on:click={() => dispatch('close')}
+              disabled={creating}
+              class="px-4 py-2 rounded-lg text-sm font-medium text-fjord-fg-secondary hover:bg-fjord-border transition-colors disabled:opacity-40"
+            >Cancel</button>
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              class="flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm disabled:opacity-40"
+            >
+              {#if creating}
+                <Spinner size={14} /> Creating…
+              {:else if startAfterCreate}
+                <Icon name="plus" size={14} /> Create &amp; open shell
+              {:else}
+                <Icon name="plus" size={14} /> Create stopped
+              {/if}
+            </button>
+          </div>
         </div>
       </form>
 

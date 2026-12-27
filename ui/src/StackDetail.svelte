@@ -9,11 +9,13 @@
   import BottomDrawer from './BottomDrawer.svelte';
   import ChangeVersionModal from './ChangeVersionModal.svelte';
   import IconPickerModal from './IconPickerModal.svelte';
+  import type { PendingIconSelection } from './iconPicker';
   import RestartPolicy from './RestartPolicy.svelte';
   import RecoveryPolicy from './RecoveryPolicy.svelte';
   import KeepUpToDate from './KeepUpToDate.svelte';
   import RestorePointPolicy from './RestorePointPolicy.svelte';
   import Switch from './Switch.svelte';
+  import CreateModeSwitch from './CreateModeSwitch.svelte';
   import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import DirPicker from './DirPicker.svelte';
   import Spinner from './Spinner.svelte';
@@ -92,7 +94,12 @@
   export let applyDismissed: Record<string, boolean> = {};
   export let failureDismissed: Record<string, boolean> = {};
 
-  export let onSave: () => unknown = () => {};
+  export let onSave: (
+    overrideName?: string,
+    overrideDisplayName?: string,
+    pendingIcon?: PendingIconSelection | null,
+    startAfterCreate?: boolean,
+  ) => unknown = () => {};
   export let onSaveAndApply: () => unknown = () => {};
   export let onRevert: () => void = () => {};
   export let onReloadStack: (name: string) => void = () => {};
@@ -128,6 +135,8 @@
   export let onRenameStack: (id: string, newName: string) => Promise<void> | void = () => {};
   export let onSetStackGroup: (name: string, group: string) => Promise<void> | void = () => {};
   export let onDismissFailure: (name: string) => Promise<void> | void = () => {};
+  export let onSwitchToJail: () => void = () => {};
+  export let onCancelDraft: () => void = () => {};
 
   let drawer: BottomDrawer | null = null;
   export function stopLogs() {
@@ -145,6 +154,40 @@
   // nothing carries over -- which was silent, and took every edit with it. An
   // edited draft asks first; an untouched one just switches.
   let engineSwitch = ''; // the engine a confirm is pending for
+  let draftName = '';
+  let draftSeedFor = '';
+  let draftStartAfterCreate = true;
+  let pendingDraftIcon: PendingIconSelection | null = null;
+  let pendingDraftIconBroken = false;
+  $: if (isDraft && stack?.name && stack.name !== draftSeedFor) {
+    draftSeedFor = stack.name;
+    draftName = stack.displayName || stack.name;
+    draftStartAfterCreate = true;
+    pendingDraftIcon = null;
+    pendingDraftIconBroken = false;
+  } else if (!isDraft && draftSeedFor) {
+    draftSeedFor = '';
+    draftStartAfterCreate = true;
+    pendingDraftIcon = null;
+    pendingDraftIconBroken = false;
+  }
+  $: if (pendingDraftIcon) pendingDraftIconBroken = false;
+  $: cleanDraftName = draftName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '');
+  $: draftNameValid = !!cleanDraftName && cleanDraftName !== 'reorder' && cleanDraftName !== 'new';
+  $: draftNameTaken = !!cleanDraftName && stacks.some((s) => s.name === cleanDraftName);
+  $: enabledEngines = engines.filter((e) => e.available && e.enabled);
+  function saveCurrent() {
+    if (isDraft) {
+      if (!draftNameValid || draftNameTaken || saving) return;
+      onSave(cleanDraftName, draftName.trim(), pendingDraftIcon, draftStartAfterCreate);
+      return;
+    }
+    onSave();
+  }
   function draftEdited(): boolean {
     return isDraftEdited(stack, defaultEngine, hostOS, currentTimezone() || 'UTC');
   }
@@ -990,8 +1033,23 @@
   }}
 />
 
-<div class="flex flex-col h-full overflow-hidden px-4 py-4 md:p-6">
+<div class="{isDraft ? 'flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden' : 'flex flex-col h-full overflow-hidden px-4 py-4 md:p-6'}">
+  <div class="{isDraft ? 'px-4 py-4 sm:p-6 max-w-3xl w-full mx-auto' : 'flex flex-col h-full overflow-hidden'}">
+  {#if isDraft}
+    <div class="flex items-center justify-between gap-4 mb-4 shrink-0">
+      <h1 class="text-xl font-bold text-fjord-fg">Create your own</h1>
+      <button
+        type="button"
+        on:click={onCancelDraft}
+        class="px-3 py-1.5 rounded-lg text-sm bg-fjord-border hover:bg-fjord-accent hover:text-white text-fjord-fg-secondary"
+      >Back</button>
+    </div>
+    <div class="mb-5 shrink-0">
+      <CreateModeSwitch mode="compose" {isFreeBSD} on:change={(e) => e.detail === 'jail' && onSwitchToJail()} />
+    </div>
+  {/if}
   <!-- Header -->
+  {#if !isDraft}
   <header class="flex justify-between items-center mb-4 shrink-0 flex-wrap gap-y-2">
     <div class="flex items-center gap-3 min-w-0 flex-wrap gap-y-1">
       {#if !isDraft}
@@ -1284,45 +1342,10 @@
     </div>
   </div>
   {/if}
-
-      {#if isDraft && engines.length > 1}
-        <!-- Runtime for a new stack: podman = compose, appjail = native director + Makejail. -->
-        <label class="flex items-center gap-2 text-xs text-fjord-fg-muted">
-          Engine
-          <select
-            value={stack.engine ?? defaultEngine}
-            on:change={(e) => {
-              setDraftEngine(e.currentTarget.value);
-              // Until confirmed, the picker keeps showing the engine in use.
-              e.currentTarget.value = stack?.engine ?? defaultEngine;
-            }}
-            class="bg-fjord-inset border border-fjord-border rounded-lg px-2 py-1 text-sm text-fjord-fg-body focus:border-fjord-accent outline-none"
-          >
-            {#each engines.filter((e) => e.available && e.enabled) as e}
-              <option value={e.name}>{e.name}</option>
-            {/each}
-          </select>
-        </label>
-      {/if}
-      {#if isDirty && isDraft}
-        <button
-          on:click={revert}
-          title="Discard unsaved changes and restore the last saved version"
-          class="text-fjord-fg-muted hover:text-fjord-fg text-sm font-medium py-1.5 px-3 rounded-lg border border-fjord-border hover:border-fjord-accent/40 transition-colors"
-          >Revert</button
-        >
-      {/if}
-      {#if isDraft}
-      <button
-        on:click={onSave}
-        disabled={saving}
-        class="bg-fjord-accent hover:bg-fjord-accent-hover text-white text-sm font-medium py-1.5 px-4 rounded-lg disabled:opacity-50"
-        >{saving ? (isDraft ? 'Creating…' : 'Saving…') : isDraft ? 'Create' : 'Save'}</button
-      >
-      {/if}
     </div>
   </header>
-  {#if stackNote}
+  {/if}
+  {#if stackNote && !isDraft}
     <p
       data-stack-note
       class="-mt-2 mb-3 text-xs {stackNote === containerNote ? 'text-fjord-warning' : 'text-fjord-fg-dim'}"
@@ -1823,12 +1846,82 @@
   <!-- Workspace: tabs/editor + dockable panel (Bottom default, Left, Right, or Full) -->
   <div
     bind:this={workspaceEl}
-    class="relative flex-1 min-h-0 flex {drawerOpen && !drawerMaximized && drawerDock === 'right'
-      ? 'flex-col lg:flex-row'
-      : drawerOpen && !drawerMaximized && drawerDock === 'left'
-        ? 'flex-col lg:flex-row-reverse'
-        : 'flex-col'} overflow-hidden"
+    class="relative {isDraft
+      ? 'bg-fjord-card border border-fjord-border rounded-xl p-5 space-y-4'
+      : `flex-1 min-h-0 flex overflow-hidden ${
+          drawerOpen && !drawerMaximized && drawerDock === 'right'
+            ? 'flex-col lg:flex-row'
+            : drawerOpen && !drawerMaximized && drawerDock === 'left'
+              ? 'flex-col lg:flex-row-reverse'
+              : 'flex-col'
+        }`}"
   >
+    {#if isDraft}
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+        <div class={enabledEngines.length > 1 ? 'sm:col-span-7' : 'sm:col-span-12'}>
+          <label for="draft-stack-name" class="block text-sm font-medium text-fjord-fg-strong mb-1">Name</label>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              on:click={() => (iconPickerOpen = true)}
+              title={pendingDraftIcon ? `Icon: ${pendingDraftIcon.label} (click to change)` : 'Choose icon'}
+              aria-label="Choose icon"
+              class="relative group w-9 h-9 rounded-lg border border-fjord-border bg-fjord-inset hover:border-fjord-accent flex items-center justify-center shrink-0 overflow-hidden transition-colors cursor-pointer"
+            >
+              {#if pendingDraftIcon && !pendingDraftIconBroken}
+                <img
+                  src={pendingDraftIcon.previewUrl}
+                  alt=""
+                  class="w-6 h-6 object-contain"
+                  on:error={() => (pendingDraftIconBroken = true)}
+                />
+              {:else}
+                <span
+                  class="w-full h-full flex items-center justify-center text-sm font-bold text-white"
+                  style="background:{tile(draftName.trim() || stack.name)}"
+                >{initial(draftName.trim() || stack.name)}</span>
+              {/if}
+              <span
+                class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 flex items-center justify-center text-white transition-opacity"
+                aria-hidden="true"
+              >
+                <Icon name="pencil" size={12} />
+              </span>
+            </button>
+            <input
+              id="draft-stack-name"
+              type="text"
+              bind:value={draftName}
+              placeholder="e.g. my-app"
+              class="flex-1 min-w-0 bg-fjord-inset border rounded-lg px-3 py-2 text-sm text-fjord-fg focus:outline-none focus:border-fjord-accent {(!draftNameValid || draftNameTaken) && draftName.trim() ? 'border-fjord-danger/60' : 'border-fjord-border'}"
+            />
+          </div>
+          {#if draftName.trim() && !draftNameValid}
+            <p class="mt-1 text-xs text-fjord-danger">Use letters, digits, dashes, or underscores.</p>
+          {:else if draftNameTaken}
+            <p class="mt-1 text-xs text-fjord-danger">A stack named {cleanDraftName} already exists.</p>
+          {/if}
+        </div>
+        {#if enabledEngines.length > 1}
+          <div class="sm:col-span-5">
+            <label for="draft-stack-engine" class="block text-sm font-medium text-fjord-fg-strong mb-1">Engine</label>
+            <select
+              id="draft-stack-engine"
+              value={stack.engine ?? defaultEngine}
+              on:change={(e) => {
+                setDraftEngine(e.currentTarget.value);
+                e.currentTarget.value = stack?.engine ?? defaultEngine;
+              }}
+              class="w-full bg-fjord-inset border border-fjord-border rounded-lg px-3 py-2 text-sm text-fjord-fg focus:border-fjord-accent outline-none"
+            >
+              {#each enabledEngines as e}
+                <option value={e.name}>{e.name}</option>
+              {/each}
+            </select>
+          </div>
+        {/if}
+      </div>
+    {/if}
     {#if dragPreviewDock}
       <div
         data-dock-drop-preview={dragPreviewDock}
@@ -1850,6 +1943,7 @@
     <!-- Services | Compose | History | Settings. Compose holds the raw
          files as pills. Revert and Save sit at the end of the tab row
          whenever there is an edit, on every tab. -->
+    {#if !isDraft}
     <div class="flex flex-wrap items-end gap-x-6 gap-y-2 border-b border-fjord-border text-sm font-medium px-1">
       <div role="tablist" aria-label="Stack sections" class="flex flex-wrap items-end gap-x-6 gap-y-2">
         {#each topTabs as [k, l]}
@@ -1906,8 +2000,9 @@
         </div>
       {/if}
     </div>
+    {/if}
     {#if inFiles}
-      <div class="flex flex-wrap items-center gap-1 pt-3 text-sm">
+      <div class="flex flex-wrap items-center gap-1 {isDraft ? 'mb-2' : 'pt-3'} text-sm">
         {#each fileTabs as [k, l, dirty]}
           <button
             data-tab={k}
@@ -1927,7 +2022,7 @@
         Read-only until this stack's own files load. If this stays, open the stack again.
       </div>
     {/if}
-    <div class="flex-1 relative min-h-0 {drawerOpen && drawerMaximized ? 'hidden' : ''}">
+    <div class="{isDraft ? 'h-80 sm:h-96 rounded-lg border border-fjord-border overflow-hidden' : `flex-1 relative min-h-0 ${drawerOpen && drawerMaximized ? 'hidden' : ''}`}">
       {#if activeTab === 'compose'}
         <div class="h-full flex flex-col">
           {#if fileVars.length}
@@ -1964,7 +2059,7 @@
                     varsClickable
                     on:varclick={(e) => varClicked(e.detail.name, e.detail.rect)}
                     on:change={(e) => (stack.director = e.detail)}
-                    on:save={onSave}
+                    on:save={saveCurrent}
                   />
                 {:else}
                   <Editor
@@ -1975,7 +2070,7 @@
                     varsClickable
                     on:varclick={(e) => varClicked(e.detail.name, e.detail.rect)}
                     on:change={(e) => (stack.compose = e.detail)}
-                    on:save={onSave}
+                    on:save={saveCurrent}
                   />
                 {/if}
               {/key}
@@ -1998,7 +2093,7 @@
           language="env"
           readonly={filesLoading}
           on:change={(e) => (stack.makejail = e.detail)}
-          on:save={onSave}
+          on:save={saveCurrent}
         />
       {:else if activeTab === 'env'}
         <div class="h-full flex flex-col">
@@ -2041,7 +2136,7 @@
               language="env"
               readonly={filesLoading}
               on:change={(e) => (stack.env = e.detail)}
-              on:save={onSave}
+              on:save={saveCurrent}
             />
           </div>
         </div>
@@ -2281,6 +2376,36 @@
     </div>
   </div>
 
+  {#if isDraft}
+    <div class="pt-3 border-t border-fjord-border flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5" data-draft-start-after-create>
+        <Switch bind:checked={draftStartAfterCreate} label="Start after creating" />
+        <span class="text-sm text-fjord-fg-body">Start after creating</span>
+      </div>
+      <div class="flex items-center gap-2 ml-auto">
+        {#if isDirty}
+          <button
+            type="button"
+            on:click={revert}
+            title="Discard unsaved changes and restore the starter file"
+            class="text-fjord-fg-muted hover:text-fjord-fg text-sm font-medium py-2 px-3 rounded-lg border border-fjord-border hover:border-fjord-accent/40 transition-colors"
+            >Revert</button
+          >
+        {/if}
+        <button
+          type="button"
+          on:click={onCancelDraft}
+          class="px-4 py-2 rounded-lg text-sm font-medium text-fjord-fg-secondary hover:bg-fjord-border transition-colors"
+        >Cancel</button>
+        <button
+          type="button"
+          on:click={saveCurrent}
+          disabled={saving || !draftNameValid || draftNameTaken}
+          class="px-4 py-2 rounded-lg text-sm font-medium bg-fjord-accent hover:bg-fjord-accent-hover text-white disabled:opacity-50"
+        >{saving ? 'Creating…' : (draftStartAfterCreate ? 'Create stack' : 'Create stopped')}</button>
+      </div>
+    </div>
+  {:else}
   <BottomDrawer
     bind:this={drawer}
     {stack}
@@ -2297,6 +2422,8 @@
     on:dragend={(e) => commitDragDrop(e.detail.clientX, e.detail.clientY)}
     on:dragcancel={() => (dragPreviewDock = null)}
   />
+  {/if}
+  </div>
   </div>
 </div>
 
@@ -2352,16 +2479,30 @@
   />
 {/if}
 
-{#if iconPickerOpen && !isDraft}
-  <IconPickerModal
-    stackName={stack.name}
-    stackDisplayName={label(stack)}
-    hasCustomIcon={!!stack.icon}
-    catalogAppId={stack.state?.origin?.app_id ?? ''}
-    catalogOrigin={stack.state?.origin?.catalog ?? ''}
-    on:saved={handleIconSaved}
-    on:close={() => (iconPickerOpen = false)}
-  />
+{#if iconPickerOpen}
+  {#if isDraft}
+    <IconPickerModal
+      stackName={cleanDraftName || stack.name}
+      stackDisplayName={draftName.trim() || stack.name}
+      hasCustomIcon={!!pendingDraftIcon}
+      deferSave={true}
+      on:picked={(e) => {
+        pendingDraftIcon = e.detail;
+        iconPickerOpen = false;
+      }}
+      on:close={() => (iconPickerOpen = false)}
+    />
+  {:else}
+    <IconPickerModal
+      stackName={stack.name}
+      stackDisplayName={label(stack)}
+      hasCustomIcon={!!stack.icon}
+      catalogAppId={stack.state?.origin?.app_id ?? ''}
+      catalogOrigin={stack.state?.origin?.catalog ?? ''}
+      on:saved={handleIconSaved}
+      on:close={() => (iconPickerOpen = false)}
+    />
+  {/if}
 {/if}
 
 {#if pickingMount}

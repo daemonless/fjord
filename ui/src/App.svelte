@@ -29,6 +29,7 @@
   import { firstLine } from './errorLine';
   import { startError } from './adopt';
   import { currentTheme, setTheme, watchSystem, type Theme } from './theme';
+  import type { PendingIconSelection } from './iconPicker';
   import { currentTimezone, setEffectiveTimezone } from './timezone';
   import { setDirectHost } from './appUrl';
   import {
@@ -36,6 +37,7 @@
     listSnapshot,
     mergeStackList,
     newStackDraft as makeStackDraft,
+    randomStackName,
     reduceStackEvent,
     refTag,
     stackLabel as label,
@@ -136,7 +138,7 @@
       if (d.default) defaultEngine = d.default;
     } catch {}
   }
-  const newStackDraft = (engine = defaultEngine, name = `stack-${Date.now().toString().slice(-4)}`): Stack =>
+  const newStackDraft = (engine = defaultEngine, name = randomStackName(stacks.map((s) => s.name))): Stack =>
     makeStackDraft(engine, hostOS, name, currentTimezone() || 'UTC');
   let saving = false;
   let routeReady = false; // gate URL writes until the initial hash is restored
@@ -903,19 +905,50 @@
   // Set when a save was refused because fjord changed the compose on the
   // server (rollback, version change, unpin) after the editor loaded it.
   let saveConflict = '';
+  function openCreateCustom() {
+    if (!confirmDiscardIfDirty(undefined)) return;
+    if (hostOS === 'freebsd') {
+      selectStack(null);
+      currentView = 'jail';
+      preloadJailBases();
+    } else {
+      selectStack(newStackDraft());
+    }
+  }
+
+  function switchDraftToJail() {
+    if (!confirmDiscardIfDirty(undefined)) return;
+    selectStack(null);
+    currentView = 'jail';
+    preloadJailBases();
+  }
+
+  function cancelDraft() {
+    if (!confirmDiscardIfDirty(undefined)) return;
+    selectStack(null);
+    currentView = 'stacks';
+  }
+
   // Re-read the stack from the server into the editor. Used when fjord
   // rewrote the compose itself, and by the conflict banner's Reload.
   async function reloadStack(name: string) {
     saveConflict = '';
     if (selectedStack?.name === name) await selectStack({ name } as Stack);
   }
-  async function save(): Promise<boolean> {
+  async function save(
+    overrideName?: string,
+    overrideDisplayName?: string,
+    pendingIcon?: PendingIconSelection | null,
+    startAfterCreate = false,
+  ): Promise<boolean> {
     if (!selectedStack) return false;
     if (selectedStack.listOnly) {
       toast("This stack's files have not loaded yet, so there is nothing safe to save. If this stays, open it again.", { kind: 'error' });
       return false;
     }
-    const savedName = selectedStack.name;
+    const wasDraft = isDraft;
+    const savedName = wasDraft && overrideName ? overrideName : selectedStack.name;
+    const draftDisplay = wasDraft && overrideDisplayName ? overrideDisplayName : selectedStack.displayName;
     saving = true;
     let ok = false;
     try {
@@ -930,8 +963,8 @@
         body.director = selectedStack.director;
         body.makejail = selectedStack.makejail ?? '';
       }
-      if (isDraft && selectedStack.engine) body.engine = selectedStack.engine;
-      if (isDraft && selectedStack.displayName && selectedStack.displayName !== selectedStack.name) body.displayName = selectedStack.displayName;
+      if (wasDraft && selectedStack.engine) body.engine = selectedStack.engine;
+      if (wasDraft && draftDisplay && draftDisplay !== savedName) body.displayName = draftDisplay;
       // Attaching a volume injects a block into the compose -- a one-shot
       // action, so that picker is cleared after a successful save.
       // The network is only injected when it CHANGED: the picker now shows the
@@ -962,6 +995,13 @@
       if (res.ok) {
         saveConflict = '';
         const saved = await res.json().catch(() => ({}));
+        if (wasDraft && selectedStack) {
+          selectedStack = {
+            ...selectedStack,
+            name: savedName,
+            displayName: draftDisplay && draftDisplay !== savedName ? draftDisplay : undefined,
+          };
+        }
         if (selectedStack?.name === savedName && saved.composeHash) {
           selectedStack.composeHash = saved.composeHash;
         }
@@ -988,7 +1028,19 @@
           originalDirector = selectedStack.director ?? '';
           originalMakejail = selectedStack.makejail ?? '';
         }
-        toast('Changes saved', { kind: 'success' });
+        if (wasDraft && pendingIcon?.request) {
+          try {
+            const ir = await fetch(`/api/stacks/${encodeURIComponent(savedName)}/icon`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(pendingIcon.request),
+            });
+            if (!ir.ok) toast('Created, but could not save the chosen icon.', { kind: 'error' });
+          } catch {
+            toast('Created, but could not save the chosen icon.', { kind: 'error' });
+          }
+        }
+        toast(wasDraft ? `Created ${draftDisplay || savedName}` : 'Changes saved', { kind: 'success' });
         // A secret changed on a stack that has run: its database kept the
         // old one, and the app may be refused with no other explanation.
         for (const w of (saved.warnings ?? []) as string[]) toast(w, { kind: 'error', timeout: 20000 });
@@ -999,8 +1051,15 @@
           needsApply[savedName] = true;
         }
         applyDismissed[savedName] = false;
-        await refreshState(savedName);
         await loadStacks();
+        if (wasDraft) {
+          await selectStack({ name: savedName } as Stack, 'net');
+          if (startAfterCreate) {
+            void up(savedName);
+          }
+        } else {
+          await refreshState(savedName);
+        }
         ok = true;
       } else if (res.status === 409) {
         saveConflict = savedName;
@@ -1590,9 +1649,7 @@
     on:select={(e) => {
       if (confirmDiscardIfDirty(e.detail?.name)) selectStack(e.detail);
     }}
-    on:new={() => {
-      if (confirmDiscardIfDirty(undefined)) selectStack(newStackDraft());
-    }}
+    on:create={openCreateCustom}
     on:update-all={openUpdateAll}
     on:navigate={(e) => {
       if (!confirmDiscardIfDirty(undefined)) return;
@@ -1711,6 +1768,8 @@
         onRenameStack={renameStack}
         onSetStackGroup={setStackGroup}
         onDismissFailure={dismissFailure}
+        onSwitchToJail={switchDraftToJail}
+        onCancelDraft={cancelDraft}
       />
     {:else if currentView === 'store'}
       <div class="px-4 py-4 md:p-6 h-full overflow-hidden">
@@ -1764,12 +1823,17 @@
         hostNetworks={networks}
         on:engines-changed={loadEngines}
         on:close={() => (currentView = 'stacks')}
+        on:switch-compose={() => selectStack(newStackDraft())}
         on:created={async (e) => {
           await loadStacks();
-          const st = stacks.find((x) => x.name === e.detail);
+          const createdName = typeof e.detail === 'string' ? e.detail : e.detail.name;
+          const started = typeof e.detail === 'string' ? true : e.detail.start !== false;
+          const st = stacks.find((x) => x.name === createdName);
           if (st) {
-            drawerOpen = true;
-            drawerTab = 'shell';
+            if (started) {
+              drawerOpen = true;
+              drawerTab = 'shell';
+            }
             await selectStack(st, 'net');
           } else {
             currentView = 'stacks';
@@ -1814,10 +1878,7 @@
             selectStack(null);
             currentView = 'adopt';
           }}
-          on:jail={() => {
-            selectStack(null);
-            currentView = 'jail';
-          }}
+          on:create={openCreateCustom}
           on:select={(e) => {
             const f = stacks.find((s) => s.name === e.detail) ?? { name: e.detail, dir: '', compose: '', env: '' };
             selectStack(f);
@@ -1834,8 +1895,6 @@
             const { name, action } = e.detail;
             ({ up, down, restart, update } as Record<string, (n: string) => Promise<void>>)[action]?.(name);
           }}
-          on:new={() =>
-            selectStack(newStackDraft())}
         />
       </div>
     {/if}

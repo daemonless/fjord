@@ -984,7 +984,11 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		return aerr
 	}
 
-	args := []string{"quick", spec.Name, "start"}
+	createOnly := spec.NoStart && len(spec.Packages) == 0 && !isLinux && epairDNS == ""
+	args := []string{"quick", spec.Name}
+	if !createOnly {
+		args = append(args, "start")
+	}
 	needTemplate := isOCI || len(cleanAllow) > 0 || prestartHook != "" || poststartHook != ""
 	if needTemplate {
 		tplPath, err := writeJailTemplate(jailTemplateOpts{
@@ -1041,6 +1045,12 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		return err
 	}
 
+	if createOnly {
+		engine.InvalidateJailStorage(spec.Name)
+		fmt.Fprintf(out, "[fjord] persistent jail %s created (stopped)\n", spec.Name)
+		return nil
+	}
+
 	if _, up := jailRunning(ctx, spec.Name, nil, false); !up {
 		removeEpairDHCPHelper(spec.Name)
 		err := fmt.Errorf("jail %s did not stay running after creation", spec.Name)
@@ -1068,6 +1078,18 @@ func (b *Backend) CreateJail(ctx context.Context, spec engine.PersistentJailSpec
 		if err := b.InstallPackages(ctx, spec.Name, spec.Packages, out); err != nil {
 			fmt.Fprintf(out, "[warn] initial package install failed: %v\n", err)
 		}
+	}
+	if spec.NoStart {
+		stopCmd := exec.CommandContext(ctx, "appjail", "stop", spec.Name)
+		stopCmd.Stdout = out
+		stopCmd.Stderr = out
+		if err := stopCmd.Run(); err != nil {
+			fmt.Fprintf(out, "[error] appjail stop failed: %v\n", err)
+			return err
+		}
+		engine.InvalidateJailStorage(spec.Name)
+		fmt.Fprintf(out, "[fjord] persistent jail %s created and stopped\n", spec.Name)
+		return nil
 	}
 	engine.InvalidateJailStorage(spec.Name)
 	fmt.Fprintf(out, "[fjord] persistent jail %s is running\n", spec.Name)

@@ -275,15 +275,10 @@
         ><Icon name="download" size={14} /> Adopt existing…</button
       >
       <button
-        on:click={() => dispatch('jail')}
-        title="Create a persistent {isFreeBSD ? 'jail' : 'container'}"
-        class="flex items-center gap-2 bg-fjord-border hover:bg-fjord-accent hover:text-white text-fjord-fg-secondary font-medium py-2 px-4 rounded-lg text-sm"
-        ><Icon name="plus" size={14} /> {isFreeBSD ? 'Create jail' : 'Create container'}</button
-      >
-      <button
-        on:click={() => dispatch('new')}
+        on:click={() => dispatch('create')}
+        title={isFreeBSD ? 'Start a jail or write a compose file' : 'Start a container or write a compose file'}
         class="flex items-center gap-2 bg-fjord-accent hover:bg-fjord-accent-hover text-white font-medium py-2 px-4 rounded-lg text-sm"
-        ><Icon name="plus" size={14} /> New Stack</button
+        ><Icon name="plus" size={14} /> Create your own</button
       >
     </div>
   </div>

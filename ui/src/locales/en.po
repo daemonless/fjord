@@ -19,6 +19,7 @@ msgstr "{0} and {1}"
 #: src/Adopt.svelte
 #: src/ChangeVersionModal.svelte
 #: src/ConfirmDialog.svelte
+#: src/CreateJail.svelte
 #: src/Dashboard.svelte
 #: src/DirPicker.svelte
 #: src/HistoryList.svelte
@@ -54,6 +55,7 @@ msgstr "{0} and {1}"
 #: src/Settings.svelte
 #: src/SetupWizard.svelte
 #: src/SetupWizard.svelte
+#: src/StackDetail.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
@@ -414,6 +416,7 @@ msgstr "Groups"
 #: src/InstallWizard.svelte
 #: src/PublishedPorts.svelte
 #: src/Sidebar.svelte
+#: src/StackDetail.svelte
 msgid "Engine"
 msgstr "Engine"
 
@@ -772,11 +775,6 @@ msgid "Unsaved"
 msgstr "Unsaved"
 
 #: src/StackDetail.svelte
-msgid "Engine <0/>"
-msgstr "Engine <0/>"
-
-#: src/StackDetail.svelte
-#: src/StackDetail.svelte
 msgid "Discard unsaved changes and restore the last saved version"
 msgstr "Discard unsaved changes and restore the last saved version"
 
@@ -804,12 +802,10 @@ msgstr "Creating…"
 #: src/Settings.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
-#: src/StackDetail.svelte
 msgid "Saving…"
 msgstr "Saving…"
 
 #: src/Networks.svelte
-#: src/StackDetail.svelte
 #: src/Volumes.svelte
 msgid "Create"
 msgstr "Create"
@@ -817,7 +813,6 @@ msgstr "Create"
 #: src/OpenMenu.svelte
 #: src/Settings.svelte
 #: src/Settings.svelte
-#: src/StackDetail.svelte
 #: src/StackDetail.svelte
 msgid "Save"
 msgstr "Save"
@@ -1285,10 +1280,6 @@ msgid "<0/> Adopt existing…"
 msgstr "<0/> Adopt existing…"
 
 #: src/Dashboard.svelte
-msgid "<0/> New Stack"
-msgstr "<0/> New Stack"
-
-#: src/Dashboard.svelte
 msgid "No Stacks"
 msgstr "No Stacks"
 
@@ -1532,6 +1523,7 @@ msgstr "Change it to run more than one copy, e.g. <0>{0}-4k</0>."
 #: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 #: src/Networks.svelte
+#: src/StackDetail.svelte
 #: src/Volumes.svelte
 msgid "Name"
 msgstr "Name"
@@ -2761,6 +2753,7 @@ msgstr "Storage, engines, catalogs, and the knobs you will not need on day one. 
 
 #: src/CreateJail.svelte
 #: src/SetupWizard.svelte
+#: src/StackDetail.svelte
 msgid "Back"
 msgstr "Back"
 
@@ -4180,14 +4173,6 @@ msgstr "Pick an app; fjord fills in the rest"
 #: src/Sidebar.svelte
 msgid "Take over ones started outside fjord"
 msgstr "Take over ones started outside fjord"
-
-#: src/Sidebar.svelte
-msgid "New stack"
-msgstr "New stack"
-
-#: src/Sidebar.svelte
-msgid "Write the compose file yourself"
-msgstr "Write the compose file yourself"
 
 #. 0: loadError
 #: src/ChangeVersionModal.svelte
@@ -6395,6 +6380,7 @@ msgid "Bound on"
 msgstr "Bound on"
 
 #: src/CreateJail.svelte
+#: src/CreateModeSwitch.svelte
 #: src/Dashboard.svelte
 #: src/Dashboard.svelte
 #: src/PublishedPorts.svelte
@@ -6470,19 +6456,12 @@ msgid "Enable in System > Checks"
 msgstr "Enable in System > Checks"
 
 #: src/InstallWizard.svelte
-msgid "Bring the stack up as soon as it is created."
-msgstr "Bring the stack up as soon as it is created."
-
-#: src/InstallWizard.svelte
-msgid "Create the stack stopped so you can edit compose.yaml or .env before the first start."
-msgstr "Create the stack stopped so you can edit compose.yaml or .env before the first start."
-
-#: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
 msgid "Start after install"
 msgstr "Start after install"
 
 #: src/InstallWizard.svelte
+#: src/StackDetail.svelte
 msgid "Create stopped"
 msgstr "Create stopped"
 
@@ -7020,6 +6999,7 @@ msgid "Create failed (HTTP {0})"
 msgstr "Create failed (HTTP {0})"
 
 #: src/CreateJail.svelte
+#: src/CreateModeSwitch.svelte
 #: src/Dashboard.svelte
 #: src/Dashboard.svelte
 #: src/Sidebar.svelte
@@ -7031,16 +7011,6 @@ msgstr "Jail"
 #: src/CreateJail.svelte
 msgid "{0} creation failed. Check the output below."
 msgstr "{0} creation failed. Check the output below."
-
-#: src/CreateJail.svelte
-#: src/Sidebar.svelte
-msgid "Create a jail"
-msgstr "Create a jail"
-
-#: src/CreateJail.svelte
-#: src/Sidebar.svelte
-msgid "Create a container"
-msgstr "Create a container"
 
 #. 0: isFreeBSD ? 'jails' \\: 'containers'
 #: src/CreateJail.svelte
@@ -7058,6 +7028,7 @@ msgid "Retry"
 msgstr "Retry"
 
 #: src/CreateJail.svelte
+#: src/StackDetail.svelte
 msgid "Use letters, digits, dashes, or underscores."
 msgstr "Use letters, digits, dashes, or underscores."
 
@@ -7179,23 +7150,6 @@ msgstr "Advanced <0/>"
 #: src/CreateJail.svelte
 msgid "<0/> Creating…"
 msgstr "<0/> Creating…"
-
-#: src/CreateJail.svelte
-msgid "<0/> Create & Open Shell"
-msgstr "<0/> Create & Open Shell"
-
-#. 0: isFreeBSD ? 'jail' \\: 'container'
-#: src/Dashboard.svelte
-msgid "Create a persistent {0}"
-msgstr "Create a persistent {0}"
-
-#: src/Dashboard.svelte
-msgid "Create jail"
-msgstr "Create jail"
-
-#: src/Dashboard.svelte
-msgid "Create container"
-msgstr "Create container"
 
 #: src/Dashboard.svelte
 #: src/Dashboard.svelte
@@ -7333,11 +7287,6 @@ msgstr "Remove {0}"
 #: src/ServiceResources.svelte
 msgid "ZFS dataset: {0}"
 msgstr "ZFS dataset: {0}"
-
-#. 0: isFreeBSD ? 'jail' \\: 'container'
-#: src/Sidebar.svelte
-msgid "Persistent {0} with its own shell, packages, and services"
-msgstr "Persistent {0} with its own shell, packages, and services"
 
 #: src/StackDetail.svelte
 msgid "Resources"
@@ -7652,10 +7601,6 @@ msgstr "Remove with unused deps?"
 #: src/JailPackages.svelte
 msgid "Remove…"
 msgstr "Remove…"
-
-#: src/CreateJail.svelte
-msgid "Unpacked once from a base image and yours from then on: its root filesystem, packages, and services stay intact across restarts and updates."
-msgstr "Unpacked once from a base image and yours from then on: its root filesystem, packages, and services stay intact across restarts and updates."
 
 #: src/Dashboard.svelte
 #: src/Dashboard.svelte
@@ -8029,6 +7974,8 @@ msgstr "{0}({1}{2} writable<0/>)"
 msgid "Installed, but could not save the chosen icon."
 msgstr "Installed, but could not save the chosen icon."
 
+#: src/App.svelte
+#: src/App.svelte
 #: src/CreateJail.svelte
 #: src/CreateJail.svelte
 msgid "Created, but could not save the chosen icon."
@@ -8036,8 +7983,10 @@ msgstr "Created, but could not save the chosen icon."
 
 #. 0: pendingIcon.label
 #. 0: pendingIcon.label
+#. 0: pendingDraftIcon.label
 #: src/CreateJail.svelte
 #: src/InstallWizard.svelte
+#: src/StackDetail.svelte
 msgid "Icon: {0} (click to change)"
 msgstr "Icon: {0} (click to change)"
 
@@ -8045,6 +7994,8 @@ msgstr "Icon: {0} (click to change)"
 #: src/CreateJail.svelte
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
+#: src/StackDetail.svelte
+#: src/StackDetail.svelte
 msgid "Choose icon"
 msgstr "Choose icon"
 
@@ -8950,3 +8901,72 @@ msgstr "Confirm your password to add an app data location."
 #: src/Settings.svelte
 msgid "Confirm your password to add a host folder set."
 msgstr "Confirm your password to add a host folder set."
+
+#. 0: draftDisplay || savedName
+#: src/App.svelte
+msgid "Created {0}"
+msgstr "Created {0}"
+
+#: src/CreateJail.svelte
+#: src/Sidebar.svelte
+#: src/StackDetail.svelte
+msgid "Create your own"
+msgstr "Create your own"
+
+#: src/CreateJail.svelte
+#: src/CreateJail.svelte
+#: src/StackDetail.svelte
+#: src/StackDetail.svelte
+msgid "Start after creating"
+msgstr "Start after creating"
+
+#: src/CreateJail.svelte
+msgid "<0/> Create & open shell"
+msgstr "<0/> Create & open shell"
+
+#: src/CreateJail.svelte
+msgid "<0/> Create stopped"
+msgstr "<0/> Create stopped"
+
+#: src/CreateModeSwitch.svelte
+msgid "Creation mode"
+msgstr "Creation mode"
+
+#: src/CreateModeSwitch.svelte
+msgid "Persistent rootfs, shell, packages, and services"
+msgstr "Persistent rootfs, shell, packages, and services"
+
+#: src/CreateModeSwitch.svelte
+msgid "Compose stack"
+msgstr "Compose stack"
+
+#: src/CreateModeSwitch.svelte
+msgid "Write compose.yaml and .env yourself"
+msgstr "Write compose.yaml and .env yourself"
+
+#: src/Dashboard.svelte
+#: src/Sidebar.svelte
+msgid "Start a jail or write a compose file"
+msgstr "Start a jail or write a compose file"
+
+#: src/Dashboard.svelte
+#: src/Sidebar.svelte
+msgid "Start a container or write a compose file"
+msgstr "Start a container or write a compose file"
+
+#: src/Dashboard.svelte
+msgid "<0/> Create your own"
+msgstr "<0/> Create your own"
+
+#. 0: cleanDraftName
+#: src/StackDetail.svelte
+msgid "A stack named {0} already exists."
+msgstr "A stack named {0} already exists."
+
+#: src/StackDetail.svelte
+msgid "Discard unsaved changes and restore the starter file"
+msgstr "Discard unsaved changes and restore the starter file"
+
+#: src/StackDetail.svelte
+msgid "Create stack"
+msgstr "Create stack"

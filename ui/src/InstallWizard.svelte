@@ -2118,19 +2118,6 @@
                   Advanced
                 </summary>
                 <div class="mt-4 space-y-5">
-                  <div class="flex items-start justify-between gap-3" data-wizard-start-after-install>
-                    <div class="flex flex-col gap-0.5">
-                      <span class="text-sm font-semibold text-fjord-fg-secondary">Start after install</span>
-                      <span class="text-xs text-fjord-fg-dim">
-                        {#if startAfterInstall}
-                          Bring the stack up as soon as it is created.
-                        {:else}
-                          Create the stack stopped so you can edit compose.yaml or .env before the first start.
-                        {/if}
-                      </span>
-                    </div>
-                    <Switch bind:checked={startAfterInstall} label="Start after install" />
-                  </div>
           {#if selectableEngines.length > 1}
             <div class="flex flex-col gap-1">
               <label class="text-sm font-semibold text-fjord-fg-secondary" for="engine">Engine</label>
@@ -2196,27 +2183,34 @@
       </div>
     {/if}
 
-    <div class="p-4 border-t border-fjord-border bg-fjord-card flex items-center justify-end gap-3">
+    <div class="p-4 border-t border-fjord-border bg-fjord-card space-y-2">
       {#if submitError}
-        <p class="mr-auto text-xs text-fjord-danger">{submitError}</p>
+        <p class="text-xs text-fjord-danger">{submitError}</p>
+      {:else if blockReason && !busy && !loading && !error}
+        <p class="text-xs text-fjord-warning">{blockReason}</p>
       {/if}
-      <button
-        on:click={close}
-        disabled={busy}
-        class="px-4 py-2 rounded-md font-medium text-fjord-fg-secondary hover:text-fjord-fg hover:bg-fjord-border transition-all disabled:opacity-50">Cancel</button
-      >
-      {#if blockReason && !busy && !loading && !error}
-        <span class="text-xs text-fjord-warning">{blockReason}</span>
-      {/if}
-      <button
-        on:click={deploy}
-        disabled={busy || loading || !enginesKnown || !!error || !validName || !!nameTaken || missingRequires.length > 0 || missingRequired.length > 0 || badUrls.length > 0 || badTyped.length > 0 || noJail.length > 0 || (ipRequired && !netIP.trim()) || !!ipProblem || needAddress.length > 0 || !!noBuild || needsCapabilityApproval}
-        title={blockReason || undefined}
-        class="bg-fjord-accent hover:bg-fjord-accent-hover text-white px-6 py-2 rounded-md font-medium shadow-lg transition-all disabled:opacity-50 flex items-center gap-2"
-      >
-        {#if busy}<Spinner size={14} />{/if}
-        {busy ? (startAfterInstall ? 'Installing…' : 'Creating…') : (startAfterInstall ? 'Install' : 'Create stopped')}
-      </button>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5" data-wizard-start-after-install>
+          <Switch bind:checked={startAfterInstall} label="Start after install" />
+          <span class="text-sm text-fjord-fg-body">Start after install</span>
+        </div>
+        <div class="flex items-center gap-2 ml-auto">
+          <button
+            on:click={close}
+            disabled={busy}
+            class="px-4 py-2 rounded-lg text-sm font-medium text-fjord-fg-secondary hover:text-fjord-fg hover:bg-fjord-border transition-colors disabled:opacity-50">Cancel</button
+          >
+          <button
+            on:click={deploy}
+            disabled={busy || loading || !enginesKnown || !!error || !validName || !!nameTaken || missingRequires.length > 0 || missingRequired.length > 0 || badUrls.length > 0 || badTyped.length > 0 || noJail.length > 0 || (ipRequired && !netIP.trim()) || !!ipProblem || needAddress.length > 0 || !!noBuild || needsCapabilityApproval}
+            title={blockReason || undefined}
+            class="bg-fjord-accent hover:bg-fjord-accent-hover text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2"
+          >
+            {#if busy}<Spinner size={14} />{/if}
+            {busy ? (startAfterInstall ? 'Installing…' : 'Creating…') : (startAfterInstall ? 'Install' : 'Create stopped')}
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
