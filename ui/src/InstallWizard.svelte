@@ -6,7 +6,7 @@
   import { directHostStore } from './appUrl';
   import { publicUrlProblem, suggestedPublicUrl } from './publicUrl';
   import { onDestroy, onMount, createEventDispatcher, tick } from 'svelte';
-  import { variantChoices, flatChoices } from './variants';
+  import { variantChoices, flatChoices, trainPinsForLine } from './variants';
   import * as yaml from 'js-yaml';
   import Icon from './Icon.svelte';
   import IconPickerModal from './IconPickerModal.svelte';
@@ -325,7 +325,9 @@
   $: groups = variantChoices(variants, trains);
   $: trainList = flatChoices(groups).map((c) => ({ id: c.id, label: c.text }));
   $: trainDesc = flatChoices(groups).find((c) => c.id === train)?.desc ?? '';
-  $: newestOf = (id: string) => trains[id]?.[0]?.version || variants.find((v) => v.id === id)?.version || '';
+  $: activeTrainPins = trainPinsForLine(train, trains[train]);
+  $: newestOf = (id: string) =>
+    trainPinsForLine(id, trains[id])[0]?.version || variants.find((v) => v.id === id)?.version || '';
 
   // Keep `train` valid as the list resolves (initial pick + fix if it drops out).
   // The catalog's default variant id may carry a version the registry's train
@@ -527,14 +529,20 @@
   }
   $: loadRolling(imageRepo(), train);
 
+  $: activeRollingVersion = rollingVersion || newestOf(train);
   $: summaryVersion = (() => {
     if (customTag.trim()) return customTag.trim();
     if (versionTag) return versionTag;
-    // The tag itself when the version is not known: honest, and it is what
-    // the install actually asks the registry for.
-    return rollingVersion ? `v${rollingVersion}` : train ? `:${train}` : 'latest';
+    // Prefer the live rolling tag's real version, then the train's newest pin,
+    // else the tag itself.
+    return activeRollingVersion ? `v${activeRollingVersion.replace(/^v/i, '')}` : train ? `:${train}` : 'latest';
   })();
-  $: summaryTrain = trainList.length > 1 ? trainList.find((t) => t.id === train)?.label || '' : '';
+  // Name the train beside the version only when multiple trains exist and the
+  // version isn't already displaying that exact tag.
+  $: summaryTrain =
+    trainList.length > 1 && train && !customTag.trim() && !versionTag && summaryVersion !== `:${train}`
+      ? train
+      : '';
 
   // Data an earlier install left where this one puts its own: found among
   // the left-over folders by the folder this name gets. The daemon uses it
@@ -1934,8 +1942,8 @@
                   bind:value={versionTag}
                   class="bg-fjord-inset border border-fjord-border rounded-md px-3 py-2 text-fjord-fg-body focus:outline-none focus:border-fjord-accent"
                 >
-                  <option value="">Keep up to date{newestOf(train) ? ` (now ${newestOf(train)})` : ''}</option>
-                  {#each trains[train] || [] as v}
+                  <option value="">Keep up to date{activeRollingVersion ? ` (now ${activeRollingVersion})` : ''}</option>
+                  {#each activeTrainPins as v}
                     <option value={v.tag}>Stay on {v.version}</option>
                   {/each}
                 </select>

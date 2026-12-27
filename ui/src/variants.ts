@@ -16,6 +16,20 @@ export function releaseLine(id: string): string {
   return id.match(/^v?(\d+(?:\.\d+)*t?)(?:-|$)/)?.[1] ?? '';
 }
 
+// When a variant names an explicit major.minor line (e.g. "8.8-pkg-latest"),
+// ignore stale higher-version pins left behind from before a package split
+// (such as "8.10.3_1-8.8-pkg-latest") whenever matching pins exist.
+export function trainPinsForLine(id: string, pins: Pin[] | undefined): Pin[] {
+  if (!pins?.length) return [];
+  const line = releaseLine(id);
+  if (!/^\d+\.\d+$/.test(line)) return pins;
+  const matched = pins.filter((p) => {
+    const v = p.version.replace(/^v/i, '');
+    return v === line || v.startsWith(`${line}.`) || v.startsWith(`${line}-`) || v.startsWith(`${line}_`);
+  });
+  return matched.length ? matched : pins;
+}
+
 // Newest first: 3.4 before 3.3 before 2.8, 17 before 16; a line that is not
 // a number goes last.
 function lineOrder(a: string, b: string): number {
@@ -35,7 +49,8 @@ export function variantChoices(variants: Variant[], trains: Record<string, Pin[]
     ? variants.filter((v) => !loaded || trains[v.id]) // only what is published, once that is known
     : Object.keys(trains).map((id) => ({ id }));
   const choices: Choice[] = source.map((v) => {
-    const newest = trains[v.id]?.[0]?.version || v.version || '';
+    const linePins = trainPinsForLine(v.id, trains[v.id]);
+    const newest = linePins[0]?.version || v.version || '';
     const rec = !!v.default;
     return {
       id: v.id,
