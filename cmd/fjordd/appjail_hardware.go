@@ -194,20 +194,46 @@ func removeDirectorGPUOptions(svc *yaml.Node) bool {
 	return false
 }
 
+// isDirectorOCIService reports whether a director service runs an OCI image
+// (either already carrying an `oci:` block, or a `container:` / `from:` option).
+func isDirectorOCIService(svc *yaml.Node) bool {
+	for i := 0; i+1 < len(svc.Content); i += 2 {
+		if svc.Content[i].Value == "oci" && svc.Content[i+1].Kind == yaml.MappingNode {
+			return true
+		}
+		if svc.Content[i].Value == "options" && svc.Content[i+1].Kind == yaml.SequenceNode {
+			for _, n := range svc.Content[i+1].Content {
+				if n.Kind == yaml.MappingNode && len(n.Content) >= 2 && (n.Content[0].Value == "container" || n.Content[0].Value == "from") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // directorEnvOwner returns the mapping node that holds container environment
-// entries: `oci` for OCI services (appjail-director reads oci.environment),
+// entries: `oci` for OCI services (creating `oci:` on demand when writing),
 // or the service itself for classic Makejail services.
-func directorEnvOwner(svc *yaml.Node) *yaml.Node {
+func directorEnvOwner(svc *yaml.Node, createOCI bool) *yaml.Node {
 	for i := 0; i+1 < len(svc.Content); i += 2 {
 		if svc.Content[i].Value == "oci" && svc.Content[i+1].Kind == yaml.MappingNode {
 			return svc.Content[i+1]
 		}
 	}
+	if createOCI && isDirectorOCIService(svc) {
+		ociNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		svc.Content = append(svc.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "oci"},
+			ociNode,
+		)
+		return ociNode
+	}
 	return svc
 }
 
 func setDirectorEnvKey(svc *yaml.Node, key, val string) bool {
-	owner := directorEnvOwner(svc)
+	owner := directorEnvOwner(svc, true)
 	var envSeq *yaml.Node
 	for i := 0; i+1 < len(owner.Content); i += 2 {
 		if owner.Content[i].Value == "environment" && owner.Content[i+1].Kind == yaml.SequenceNode {
@@ -241,8 +267,7 @@ func setDirectorEnvKey(svc *yaml.Node, key, val string) bool {
 	return true
 }
 
-func removeDirectorEnvKey(svc *yaml.Node, key string) bool {
-	owner := directorEnvOwner(svc)
+func removeEnvFromOwner(owner *yaml.Node, key string) bool {
 	for i := 0; i+1 < len(owner.Content); i += 2 {
 		if owner.Content[i].Value != "environment" || owner.Content[i+1].Kind != yaml.SequenceNode {
 			continue
@@ -268,6 +293,26 @@ func removeDirectorEnvKey(svc *yaml.Node, key string) bool {
 		return true
 	}
 	return false
+}
+
+func removeDirectorEnvKey(svc *yaml.Node, key string) bool {
+	changed := false
+	// Clean both oci.environment and top-level environment (for upgrades from older writes).
+	for i := 0; i+1 < len(svc.Content); i += 2 {
+		if svc.Content[i].Value == "oci" && svc.Content[i+1].Kind == yaml.MappingNode {
+			if removeEnvFromOwner(svc.Content[i+1], key) {
+				changed = true
+				if len(svc.Content[i+1].Content) == 0 {
+					svc.Content = append(svc.Content[:i], svc.Content[i+2:]...)
+				}
+			}
+			break
+		}
+	}
+	if removeEnvFromOwner(svc, key) {
+		changed = true
+	}
+	return changed
 }
 
 func updateStackDirectorGPUFile(dir string, targetServices []string, enabled bool, devices []string, gids []int, extraEnv map[string]string) error {

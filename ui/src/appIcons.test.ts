@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { iconFor, iconsByImage, serviceIcon } from './appIcons';
+import { iconFor, iconsByImage, initial, serviceIcon } from './appIcons';
 
 // crafting-apps' ten services each showed the same placeholder: every one is
 // an app in the catalog, found by its image.
@@ -41,5 +41,28 @@ describe('iconFor cache-busting', () => {
     expect(iconFor(catalog, { name: 'my-radarr', state: { origin: { app_id: 'radarr' } } })).toBe(
       '/catalog/main/icons/radarr.svg',
     );
+  });
+});
+
+describe('initial monograms', () => {
+  it('generates two-letter monograms for single, multi-word, and camelCase names', () => {
+    expect(initial('Immich')).toBe('Im');
+    expect(initial('Uptime Kuma')).toBe('Uk');
+    expect(initial('birdnet-go')).toBe('Bg');
+    expect(initial('OpenTodo')).toBe('Ot');
+    expect(initial('Paperless-ngx')).toBe('Pn');
+    expect(initial('x')).toBe('X');
+  });
+
+  it('never crashes on empty, delimiter-only, punctuated, or supplementary Unicode names', () => {
+    expect(initial('')).toBe('?');
+    expect(initial('   ')).toBe('?');
+    expect(initial('-')).toBe('-');
+    expect(initial('---')).toBe('-');
+    expect(initial('...')).toBe('.');
+    expect(initial('///')).toBe('/');
+    expect(initial('(dev)')).toBe('De');
+    expect(initial('🚀 app')).toBe('Ap');
+    expect(initial('🚀')).toBe('🚀');
   });
 });

@@ -1,6 +1,6 @@
 // App icons for stack rows: catalog id -> icon URL, loaded once and shared by
 // the sidebar and the stack list so both show the same picture, plus the
-// deterministic letter-tile colour used when an app has no icon.
+// deterministic letter-tile color used when an app has no icon.
 import { writable } from 'svelte/store';
 import type { CatalogIconItem } from './iconPicker';
 
@@ -76,19 +76,27 @@ export function serviceIcon(byImage: Record<string, string>, image?: string): st
   return byImage[ref] || '';
 }
 
-// Deterministic tile colour for stacks with no catalog logo (GNOME palette).
-const TILE = ['#3584e4', '#9141ac', '#c061cb', '#e5a50a', '#26a269', '#c01c28', '#1c71d8', '#986a44'];
+// Deterministic tile color for stacks with no catalog logo (WCAG AA >= 4.5:1 with white text).
+export const TILE = ['#1c71d8', '#813d9c', '#9a2f9f', '#8a5a00', '#1b7a4b', '#c01c28', '#0e6f8c', '#7c5332'];
 export const tile = (n: string) => TILE[[...n].reduce((a, c) => a + c.charCodeAt(0), 0) % TILE.length];
 export function initial(n: string): string {
-  const clean = n.trim();
-  if (!clean) return '?';
+  const trimmed = n.trim();
+  if (!trimmed) return '?';
+  const clean = /[\p{L}\p{N}]/u.test(trimmed)
+    ? trimmed.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    : trimmed;
   const parts = clean
     .split(/[\s\-_./]+/)
     .flatMap((p) => p.split(/(?<=[a-z0-9])(?=[A-Z])/))
     .filter(Boolean);
-  if (parts.length >= 2) {
-    return parts[0][0].toUpperCase() + parts[1][0].toLowerCase();
+  if (parts.length === 0) {
+    return (Array.from(trimmed)[0] ?? '?').toUpperCase();
   }
-  const word = parts[0];
-  return word.length >= 2 ? word[0].toUpperCase() + word[1].toLowerCase() : word[0].toUpperCase();
+  if (parts.length >= 2) {
+    const a = Array.from(parts[0])[0] ?? '';
+    const b = Array.from(parts[1])[0] ?? '';
+    return a.toUpperCase() + b.toLowerCase();
+  }
+  const chars = Array.from(parts[0]);
+  return chars.length >= 2 ? chars[0].toUpperCase() + chars[1].toLowerCase() : (chars[0] ?? '?').toUpperCase();
 }

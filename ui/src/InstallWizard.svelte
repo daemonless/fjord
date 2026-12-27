@@ -165,6 +165,11 @@
   let platformLinuxCompat = false;
   let gpuPlan: { mode: string; reason?: string; hint?: string; mismatch?: string; available: boolean; hardware: boolean; vendor?: string; enabled: boolean } | null = null;
   let useGPU = false;
+  let brokenWizardIcons: Record<string, boolean> = {};
+  function markWizardIconBroken(url?: string) {
+    if (!url || brokenWizardIcons[url]) return;
+    brokenWizardIcons = { ...brokenWizardIcons, [url]: true };
+  }
   // Runtime engines available for this install (podman, appjail, ...).
   let engines: { name: string; available: boolean; default: boolean; warning?: string; restartPolicies?: string[]; restartOnExit?: boolean; keepsUpToDate?: boolean; linuxCompat?: boolean }[] = [];
   // Keep up to date: starts from the host default (off until turned on in Settings or Setup).
@@ -1280,10 +1285,10 @@
           aria-label="Choose icon"
           class="icon-plate w-10 h-10 rounded-lg border border-fjord-border hover:border-fjord-accent flex items-center justify-center shrink-0 overflow-hidden transition-colors cursor-pointer"
         >
-          {#if pendingIcon}
-            <img src={pendingIcon.previewUrl} alt="" class="w-7 h-7 object-contain" />
-          {:else if appIcon}
-            <img src={appIcon} alt="" class="w-7 h-7 object-contain" />
+          {#if pendingIcon && !brokenWizardIcons[pendingIcon.previewUrl]}
+            <img src={pendingIcon.previewUrl} alt="" class="w-7 h-7 object-contain" on:error={() => markWizardIconBroken(pendingIcon?.previewUrl)} />
+          {:else if appIcon && !brokenWizardIcons[appIcon]}
+            <img src={appIcon} alt="" class="w-7 h-7 object-contain" on:error={() => markWizardIconBroken(appIcon)} />
           {:else}
             <span class="w-full h-full flex items-center justify-center text-sm font-bold tracking-tight text-white" style="background:{tile(appName)}">{initial(appName)}</span>
           {/if}
@@ -1796,7 +1801,7 @@
 
           {#each primaryVars as v}{@render varField(v)}{/each}
 
-          {#if gpuPlan}
+          {#if gpuPlan && !(gpuPlan.mode === 'required' && !gpuPlan.available)}
             <div class="flex items-start justify-between gap-3" data-wizard-gpu>
               <div class="flex flex-col gap-0.5">
                 <span class="text-sm font-semibold text-fjord-fg-secondary">Use host GPU</span>

@@ -41,15 +41,13 @@ func detectGPUPlatform() GPUInfo {
 		return info
 	}
 	out, err := exec.Command("pciconf", "-lv").Output()
-	if err == nil && hasFreeBSDDisplayPCI(string(out)) {
-		info.Hardware = true
-		info.Vendor = vendorFromPCIConf(string(out))
+	if err == nil {
+		if vendor := vendorFromPCIConf(string(out)); vendor != "" {
+			info.Hardware = true
+			info.Vendor = vendor
+		}
 	}
 	return info
-}
-
-func hasFreeBSDDisplayPCI(out string) bool {
-	return strings.Contains(out, "class=0x03")
 }
 
 func detectFreeBSDGPUVendor() string {

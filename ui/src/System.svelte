@@ -477,7 +477,7 @@
               <div class="min-w-0 flex-1">
                 <span class="text-sm font-medium text-fjord-fg">{c.name}</span>
                 {#if c.detail}
-                  <div class="text-xs text-fjord-fg-dim font-mono truncate" title={c.detail}>{c.detail}</div>
+                  <div class="text-xs text-fjord-fg-dim font-mono break-words mt-0.5">{c.detail}</div>
                 {/if}
                 {#if c.why}
                   <div class="text-xs text-fjord-fg-dim mt-0.5 max-w-prose">{c.why}</div>
@@ -526,7 +526,7 @@
                 >
                   <span class="sm:shrink-0 text-sm text-fjord-fg-secondary">{c.name}</span>
                   {#if c.detail}
-                    <span class="min-w-0 sm:flex-1 sm:text-right text-xs text-fjord-fg-dim font-mono truncate">{c.detail}</span>
+                    <span class="min-w-0 sm:flex-1 sm:text-right text-xs text-fjord-fg-dim font-mono break-words">{c.detail}</span>
                   {/if}
                 </button>
                 {#if c.why && openWhy === c.id}

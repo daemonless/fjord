@@ -125,6 +125,7 @@ type cliTUISeed struct {
 	touchedAutoUpdate bool
 	touchedFreshData  bool
 	touchedNoStart    bool
+	touchedGPU        bool
 	allowCaps         bool
 	storageLocs       []string
 	storageBase       string
@@ -173,6 +174,8 @@ func (c *cliClient) cmdInstall(ctx context.Context, args []string) error {
 	noStart := fs.Bool("no-start", false, "create and provision the stack without starting containers")
 	var autoUpdate optBoolFlag
 	fs.Var(&autoUpdate, "auto-update", "keep stack up to date automatically (true|false)")
+	var gpuFlag optBoolFlag
+	fs.Var(&gpuFlag, "gpu", "use host GPU render node when available (true|false)")
 	var sets kvFlag
 	var paths kvFlag
 	var choices kvFlag
@@ -266,6 +269,26 @@ func (c *cliClient) cmdInstall(ctx context.Context, args []string) error {
 	}
 
 	req := plan.installRequest
+	if gpuFlag.set {
+		if gpuFlag.val {
+			if plan.GPU == nil {
+				return fmt.Errorf("app %s does not declare GPU support", appID)
+			}
+			if !plan.GPU.Available {
+				if plan.GPU.Mismatch != "" {
+					return fmt.Errorf("--gpu: %s", plan.GPU.Mismatch)
+				}
+				return fmt.Errorf("--gpu: no compatible host GPU is available")
+			}
+		} else if plan.GPU != nil && plan.GPU.Mode == "required" {
+			return fmt.Errorf("app %s requires a host GPU", appID)
+		}
+		v := gpuFlag.val
+		req.GPU = &v
+	} else if plan.GPU != nil && plan.GPU.Available {
+		v := plan.GPU.Enabled
+		req.GPU = &v
+	}
 	if *noStart {
 		f := false
 		req.Start = &f
@@ -416,6 +439,9 @@ func (c *cliClient) cmdInstall(ctx context.Context, args []string) error {
 		FolderSets:       folderSets,
 		OffHost:          offHost,
 	})
+	if req.GPU != nil && *req.GPU && plan.GPU != nil && plan.GPU.Available {
+		caps = append(caps, "Host GPU device access (/dev/dri)")
+	}
 
 	if *showPlan {
 		if missing == nil {
@@ -456,6 +482,7 @@ func (c *cliClient) cmdInstall(ctx context.Context, args []string) error {
 			touchedRestart:    parsedRestart != nil,
 			touchedAutoUpdate: autoUpdate.set,
 			touchedFreshData:  *freshData,
+			touchedGPU:        gpuFlag.set,
 			touchedNoStart:    *noStart,
 			allowCaps:         *allowCaps,
 			storageLocs:       storageLocs,

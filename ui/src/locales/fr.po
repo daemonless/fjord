@@ -9182,3 +9182,11 @@ msgstr "GPU de l'hôte"
 #: src/InstallWizard.svelte
 msgid "How to set up GPU acceleration"
 msgstr "Comment configurer l'accélération GPU"
+
+#: src/StackDetail.svelte
+msgid "Host GPU enabled for the next start."
+msgstr "GPU de l'hôte activé pour le prochain démarrage."
+
+#: src/StackDetail.svelte
+msgid "Host GPU disabled for the next start."
+msgstr "GPU de l'hôte désactivé pour le prochain démarrage."

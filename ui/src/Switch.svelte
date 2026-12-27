@@ -6,6 +6,7 @@
   export let disabled = false;
   export let label = '';
   export let title = '';
+  export let describedBy = '';
   const dispatch = createEventDispatcher<{ change: boolean }>();
   function flip() {
     if (disabled) return;
@@ -19,6 +20,7 @@
   role="switch"
   aria-checked={checked}
   aria-label={label}
+  aria-describedby={describedBy || undefined}
   {title}
   {disabled}
   on:click={flip}

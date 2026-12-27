@@ -38,11 +38,13 @@ func detectGPUPlatform() GPUInfo {
 	classes, _ := filepath.Glob("/sys/bus/pci/devices/*/class")
 	for _, c := range classes {
 		if b, err := os.ReadFile(c); err == nil && strings.HasPrefix(strings.TrimSpace(string(b)), "0x03") {
-			info.Hardware = true
 			if v, err := os.ReadFile(filepath.Join(filepath.Dir(c), "vendor")); err == nil {
-				info.Vendor = vendorNameFromHex(string(v))
+				if vendor := vendorNameFromHex(string(v)); vendor != "" {
+					info.Hardware = true
+					info.Vendor = vendor
+					break
+				}
 			}
-			break
 		}
 	}
 	return info

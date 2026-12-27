@@ -291,6 +291,8 @@ type installTUI struct {
 	keepUpToDate bool
 	freshData    bool
 	noStart      bool
+	gpuPlan      *gpuPlan
+	gpu          *bool
 	allowCaps    bool
 	lastCapKey   string
 
@@ -311,6 +313,7 @@ type installTUI struct {
 	touchedAutoUpdate bool
 	touchedFreshData  bool
 	touchedNoStart    bool
+	touchedGPU        bool
 	touchedVars       map[string]bool
 	touchedChoices    map[string]bool
 
@@ -444,6 +447,8 @@ func newInstallTUI(ctx context.Context, c *cliClient, seed cliTUISeed, ioCfg *in
 		stackMAC:          seed.req.MAC,
 		freshData:         seed.req.FreshData,
 		noStart:           seed.req.Start != nil && !*seed.req.Start,
+		gpuPlan:           cloneGPUPlan(seed.plan.GPU),
+		gpu:               cloneBoolPtr(seed.req.GPU),
 		allowCaps:         seed.allowCaps,
 		suggestedURL:      map[string]string{},
 		touchedName:       seed.touchedName,
@@ -458,6 +463,7 @@ func newInstallTUI(ctx context.Context, c *cliClient, seed cliTUISeed, ioCfg *in
 		touchedAutoUpdate: seed.touchedAutoUpdate,
 		touchedFreshData:  seed.touchedFreshData,
 		touchedNoStart:    seed.touchedNoStart,
+		touchedGPU:        seed.touchedGPU,
 		touchedVars:       maps.Clone(seed.userVars),
 		touchedChoices:    maps.Clone(seed.touchedChoices),
 	}
@@ -1059,6 +1065,15 @@ func (t *installTUI) replan(ctx context.Context, resetManifest bool) error {
 	t.manifestRaw = plan.Manifest
 	t.defaultedFrom = maps.Clone(plan.DefaultedFrom)
 	t.portNotes = maps.Clone(plan.PortNotes)
+	t.gpuPlan = cloneGPUPlan(plan.GPU)
+	if !t.touchedGPU {
+		if plan.GPU != nil && plan.GPU.Available {
+			v := plan.GPU.Enabled
+			t.gpu = &v
+		} else {
+			t.gpu = nil
+		}
+	}
 
 	if t.engine == "" && plan.Engine != "" {
 		t.engine = plan.Engine
@@ -1297,6 +1312,9 @@ func (t *installTUI) syncDerivedState(_ context.Context, initial bool) {
 		FolderSets:       t.folderSets,
 		OffHost:          offHost,
 	})
+	if t.gpu != nil && *t.gpu && t.gpuPlan != nil && t.gpuPlan.Available {
+		t.capabilities = append(t.capabilities, "Host GPU device access (/dev/dri)")
+	}
 	capKey := strings.Join(t.capabilities, "|")
 	if capKey != t.lastCapKey {
 		t.lastCapKey = capKey
@@ -3734,7 +3752,27 @@ func (t *installTUI) buildInstallRequest() installRequest {
 		KeepUpToDate: keepUp,
 		FreshData:    fresh,
 		Start:        startPtr,
+		GPU:          cloneBoolPtr(t.gpu),
 	}
+}
+
+func cloneBoolPtr(in *bool) *bool {
+	if in == nil {
+		return nil
+	}
+	v := *in
+	return &v
+}
+
+func cloneGPUPlan(in *gpuPlan) *gpuPlan {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	cp.Devices = slices.Clone(in.Devices)
+	cp.Services = slices.Clone(in.Services)
+	cp.Vendors = slices.Clone(in.Vendors)
+	return &cp
 }
 
 func clonePathLists(in map[string][]string) map[string][]string {

@@ -207,7 +207,17 @@
         await onSelectStack({ name: stack.name } as Stack);
         return;
       }
-      toast(enabled ? 'Host GPU enabled. Click Apply Changes to restart with it.' : 'Host GPU disabled. Click Apply Changes to restart on CPU.', { kind: 'success' });
+      applyDismissed[stack.name] = false;
+      toast(
+        enabled
+          ? canStop
+            ? 'Host GPU enabled. Click Apply Changes to restart with it.'
+            : 'Host GPU enabled for the next start.'
+          : canStop
+            ? 'Host GPU disabled. Click Apply Changes to restart on CPU.'
+            : 'Host GPU disabled for the next start.',
+        { kind: 'success' },
+      );
       await onSelectStack({ name: stack.name } as Stack);
     } finally {
       gpuBusy = false;
@@ -2144,7 +2154,8 @@
                 </div>
                 <Switch
                   checked={stack.gpu.enabled}
-                  disabled={busyNow || gpuBusy || (!stack.gpu.enabled && !stack.gpu.available) || (stack.gpu.enabled && stack.gpu.mode === 'required')}
+                  disabled={busyNow || isDirty || gpuBusy || (!stack.gpu.enabled && !stack.gpu.available) || (stack.gpu.enabled && stack.gpu.mode === 'required')}
+                  describedBy={settingsLocked ? 'settings-locked' : ''}
                   label="Use host GPU"
                   on:change={(ev) => toggleStackGPU(ev.detail)}
                 />

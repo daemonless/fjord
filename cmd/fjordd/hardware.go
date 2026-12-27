@@ -132,6 +132,10 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 	if st.State == nil {
 		st.State = &stack.State{}
 	}
+	if st.State.PersistentJail {
+		http.Error(w, "host GPU toggle is not supported for persistent jails", http.StatusBadRequest)
+		return
+	}
 	cfg := st.State.GPU
 	if cfg == nil {
 		cfg = &stack.GPUConfig{Mode: "optional"}
@@ -154,15 +158,28 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 
-	updatedCompose, err := composepkg.SetServiceGPU(st.Compose, cfg.Services, req.Enabled, info.Devices, info.GIDs, cfg.Env)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	env := st.EnvMap()
+	var changed []string
+	if strings.TrimSpace(st.Compose) != "" {
+		updatedCompose, err := composepkg.SetServiceGPU(st.Compose, cfg.Services, req.Enabled, info.Devices, info.GIDs, cfg.Env)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		changed = composepkg.ChangedServices(st.Compose, env, updatedCompose, env)
+		st.Compose = updatedCompose
+	}
+	if strings.TrimSpace(st.Director) != "" {
+		oldDirector := st.Director
+		updatedDirector, err := setDirectorGPU(oldDirector, cfg.Services, req.Enabled, info.Devices, info.GIDs, cfg.Env)
+		if err != nil {
+			http.Error(w, "appjail GPU config: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		st.Director = updatedDirector
+		changed = changedDirectorServices(oldDirector, st.Env, st.Makejail, st.Director, st.Env, st.Makejail, changed)
 	}
 
-	env := st.EnvMap()
-	changed := composepkg.ChangedServices(st.Compose, env, updatedCompose, env)
-	st.Compose = updatedCompose
 	if err := s.manager.Replace(st, nil); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -177,12 +194,6 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 	}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-	if st.Director != "" {
-		if err := updateStackDirectorGPUFile(st.Dir, cfg.Services, req.Enabled, info.Devices, info.GIDs, cfg.Env); err != nil {
-			http.Error(w, "appjail GPU config: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
 	}
 	if len(changed) > 0 {
 		s.recordPending(name, changed)
