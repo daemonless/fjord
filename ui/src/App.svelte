@@ -1071,7 +1071,7 @@
         ok = true;
       } else if (res.status === 409) {
         const msg = (await res.text()).trim();
-        if (res.headers.get('X-Fjord-Conflict') === 'stale' || /since you opened it/i.test(msg)) {
+        if (res.headers.get('x-fjord-conflict') === 'stale' || /since you opened it/i.test(msg)) {
           saveConflict = savedName;
         } else {
           toast(msg || 'Save conflict', { kind: 'error', timeout: 15000 });

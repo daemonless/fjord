@@ -9049,9 +9049,5 @@ msgid "New volume"
 msgstr "New volume"
 
 #: src/App.svelte
-msgid "X-Fjord-Conflict"
-msgstr "X-Fjord-Conflict"
-
-#: src/App.svelte
 msgid "Save conflict"
 msgstr "Save conflict"
