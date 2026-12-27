@@ -48,6 +48,7 @@ type selfHTTPSState struct {
 	timer               *time.Timer
 	gen                 uint64
 	proxyGen            uint64
+	syncing             bool
 	proxyAddrsFn        func(context.Context, *provider) []string
 }
 
@@ -96,7 +97,14 @@ func (s *server) initSelfHTTPS() {
 }
 
 func (s *server) trustedRequestOrigin(r *http.Request) string {
-	if r == nil || r.Host == "" {
+	if r == nil || r.Host == "" || isLocalSocket(r) {
+		return ""
+	}
+	h := normalizeHostHeader(r.Host)
+	if h == "" {
+		return ""
+	}
+	if net.ParseIP(h) != nil && !s.isOwnOrLoopbackIP(h) {
 		return ""
 	}
 	scheme := "http"
@@ -173,9 +181,11 @@ func (s *server) selfHTTPSAddressCandidates(r *http.Request, excludeHost string)
 	}
 
 	var originHost string
-	if o := requestOrigin(r); o != "" {
-		if u, err := url.Parse(o); err == nil {
-			originHost = strings.Trim(u.Hostname(), "[]")
+	if r != nil {
+		if o := requestOrigin(r); o != "" {
+			if u, err := url.Parse(o); err == nil {
+				originHost = strings.Trim(u.Hostname(), "[]")
+			}
 		}
 	}
 	var raw []string
@@ -228,6 +238,13 @@ func (s *server) resolveProviderAddrs(ctx context.Context, p *provider) []string
 	for _, a := range p.stackAddrs {
 		add(a)
 	}
+	// When the provider is a non-host-networked local stack, its container
+	// addresses are already in stackAddrs (none are loopback or host LAN IPs).
+	// Trust only those container addresses so host-local processes cannot spoof
+	// X-Forwarded-For via loopback or the host's LAN IP.
+	if !p.linked && len(out) > 0 && !localProvider {
+		return out
+	}
 	if u, err := url.Parse(p.base); err == nil && u.Hostname() != "" {
 		h := strings.Trim(u.Hostname(), "[]")
 		if net.ParseIP(h) != nil {
@@ -254,6 +271,17 @@ func (s *server) resolveProviderAddrs(ctx context.Context, p *provider) []string
 	return out
 }
 
+func sameAddrList(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	sa := append([]string(nil), a...)
+	sb := append([]string(nil), b...)
+	slices.Sort(sa)
+	slices.Sort(sb)
+	return slices.Equal(sa, sb)
+}
+
 func (s *server) syncTrustedProxies(ctx context.Context, p *provider) []string {
 	s.selfHTTPS.mu.Lock()
 	gen := s.selfHTTPS.proxyGen
@@ -266,14 +294,186 @@ func (s *server) syncTrustedProxies(ctx context.Context, p *provider) []string {
 	} else {
 		addrs = s.resolveProviderAddrs(ctx, p)
 	}
-	if s.auth != nil && len(addrs) > 0 {
-		s.selfHTTPS.mu.Lock()
-		if s.selfHTTPS.proxyGen == gen {
-			s.auth.setDynamicProxies(addrs)
-		}
-		s.selfHTTPS.mu.Unlock()
+	if len(addrs) == 0 {
+		return addrs
 	}
+	s.selfHTTPS.mu.Lock()
+	if s.selfHTTPS.proxyGen != gen {
+		s.selfHTTPS.mu.Unlock()
+		return addrs
+	}
+	if s.auth != nil {
+		s.auth.setDynamicProxies(addrs)
+	}
+	if s.fjordRoot != "" {
+		st := loadSettings(s.fjordRoot)
+		if st.SelfHTTPS != nil && st.SelfHTTPS.Enabled && !sameAddrList(st.SelfHTTPS.ProxyAddrs, addrs) {
+			nextAddrs := append([]string(nil), addrs...)
+			if err := updateSettings(s.fjordRoot, func(cur *savedSettings) {
+				if cur.SelfHTTPS != nil && cur.SelfHTTPS.Enabled && !sameAddrList(cur.SelfHTTPS.ProxyAddrs, nextAddrs) {
+					cur.SelfHTTPS.ProxyAddrs = nextAddrs
+				}
+			}); err != nil {
+				log.Printf("[names] could not persist updated proxy addresses: %v", err)
+			}
+		}
+	}
+	s.selfHTTPS.mu.Unlock()
 	return addrs
+}
+
+// syncSelfHTTPS refreshes trusted reverse-proxy addresses (persisting any
+// change to settings.json) and re-points the fjord-self:<instanceID> host
+// entry on the proxy if Fjord's reachable host IP or port changed.
+func (s *server) syncSelfHTTPS(ctx context.Context) error {
+	if s.fjordRoot == "" {
+		return nil
+	}
+	st := loadSettings(s.fjordRoot)
+	if st.SelfHTTPS == nil || !st.SelfHTTPS.Enabled || st.SelfHTTPS.Hostname == "" {
+		return nil
+	}
+	sh := *st.SelfHTTPS
+
+	p, err := s.findProvider(ctx)
+	if err != nil || p == nil {
+		return err
+	}
+	hosts, err := p.hosts(ctx)
+	if errors.Is(err, errUntrusted) {
+		if _, _, serr := p.status(ctx); serr != nil {
+			return serr
+		}
+		hosts, err = p.hosts(ctx)
+	}
+	if err != nil {
+		return err
+	}
+
+	ref := s.selfHTTPSRef()
+	var selfHost *providerHost
+	for i := range hosts {
+		if hosts[i].Ref == ref {
+			selfHost = &hosts[i]
+			break
+		}
+	}
+	if selfHost == nil && sh.HostID != "" {
+		for i := range hosts {
+			if hosts[i].ID == sh.HostID {
+				selfHost = &hosts[i]
+				break
+			}
+		}
+	}
+	if selfHost == nil {
+		return nil
+	}
+
+	candidates := s.selfHTTPSAddressCandidates(nil, sh.Hostname)
+	if len(candidates) == 0 {
+		return nil
+	}
+	for _, c := range candidates {
+		if strings.EqualFold(c.Address, selfHost.Target.Address) && c.Port == selfHost.Target.Port {
+			return nil
+		}
+	}
+
+	hit, pr, tried, _, err := p.probeTarget(ctx, candidates)
+	if err != nil {
+		return err
+	}
+	if !pr.Reachable {
+		return fmt.Errorf("%s cannot reach fjord at %s", p.Stack, strings.Join(tried, " or "))
+	}
+	if strings.EqualFold(hit.Address, selfHost.Target.Address) &&
+		hit.Port == selfHost.Target.Port &&
+		pr.HTTPS == selfHost.Target.HTTPS &&
+		pr.UntrustedCert == selfHost.Target.AcceptUntrusted {
+		return nil
+	}
+
+	putIn := *selfHost
+	putIn.OwnOrigin = true
+	putIn.Target.Address = hit.Address
+	putIn.Target.Port = hit.Port
+	putIn.Target.HTTPS = pr.HTTPS
+	putIn.Target.AcceptUntrusted = pr.UntrustedCert
+	var updated providerHost
+	if _, err := p.call(ctx, http.MethodPut, "/api/v1/hosts/"+url.PathEscape(selfHost.ID), putIn.input(), &updated); err != nil {
+		return err
+	}
+	if updated.ID != "" && updated.ID != sh.HostID {
+		_ = updateSettings(s.fjordRoot, func(cur *savedSettings) {
+			if cur.SelfHTTPS != nil && cur.SelfHTTPS.Enabled {
+				cur.SelfHTTPS.HostID = updated.ID
+			}
+		})
+	}
+	log.Printf("[names] fjord-self is at %s:%d now; updated %s", hit.Address, hit.Port, sh.Hostname)
+	return nil
+}
+
+// triggerSelfHTTPSSync kicks off a non-blocking singleflight Self-HTTPS sync
+// pass when SelfHTTPS is enabled. Called from the periodic event loop.
+func (s *server) triggerSelfHTTPSSync() {
+	if s.fjordRoot == "" {
+		return
+	}
+	sh := loadSettings(s.fjordRoot).SelfHTTPS
+	if sh == nil || !sh.Enabled || sh.Hostname == "" {
+		return
+	}
+	s.selfHTTPS.mu.Lock()
+	if s.selfHTTPS.syncing {
+		s.selfHTTPS.mu.Unlock()
+		return
+	}
+	s.selfHTTPS.syncing = true
+	s.selfHTTPS.mu.Unlock()
+
+	go func() {
+		defer func() {
+			s.selfHTTPS.mu.Lock()
+			s.selfHTTPS.syncing = false
+			s.selfHTTPS.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := s.syncSelfHTTPS(ctx); err != nil {
+			log.Printf("[names] self-HTTPS sync: %v", err)
+		}
+	}()
+}
+
+// runSelfHTTPSSyncLoop periodically refreshes Self-HTTPS proxy addresses and
+// target entries while SelfHTTPS is enabled, stopping cleanly on ctx cancel.
+func (s *server) runSelfHTTPSSyncLoop(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if s.fjordRoot == "" {
+				continue
+			}
+			sh := loadSettings(s.fjordRoot).SelfHTTPS
+			if sh == nil || !sh.Enabled || sh.Hostname == "" {
+				continue
+			}
+			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			if err := s.syncSelfHTTPS(cctx); err != nil && ctx.Err() == nil {
+				log.Printf("[names] self-HTTPS sync: %v", err)
+			}
+			cancel()
+		}
+	}
 }
 
 func (s *server) clearSelfHTTPSRuntime() {
@@ -928,6 +1128,13 @@ func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *server) allowHTTPCommand() string {
+	if s != nil && s.stacksDir != "" && s.stacksDir != defaultStacksDir {
+		return "fjord allow-http --stacks-dir " + s.stacksDir
+	}
+	return "fjord allow-http"
+}
+
 func (s *server) requireHTTPS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.selfHTTPS.mu.Lock()
@@ -954,9 +1161,10 @@ func (s *server) requireHTTPS(next http.Handler) http.Handler {
 				targetURL += "/#/settings/names"
 			}
 		}
-		msg := "HTTPS is required on this host. To allow plain HTTP again from the host, run: fjord allow-http"
+		allowCmd := s.allowHTTPCommand()
+		msg := fmt.Sprintf("HTTPS is required on this host. To allow plain HTTP again from the host, run: %s", allowCmd)
 		if targetURL != "" {
-			msg = fmt.Sprintf("HTTPS is required on this host. Open %s instead. To allow plain HTTP again from the host, run: fjord allow-http", targetURL)
+			msg = fmt.Sprintf("HTTPS is required on this host. Open %s instead. To allow plain HTTP again from the host, run: %s", targetURL, allowCmd)
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/catalog/") {
 			w.Header().Set("Content-Type", "application/json")
@@ -968,9 +1176,10 @@ func (s *server) requireHTTPS(next http.Handler) http.Handler {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusForbidden)
 			esc := html.EscapeString(targetURL)
+			escCmd := html.EscapeString(allowCmd)
 			fmt.Fprintf(w, "<!doctype html><meta charset=\"utf-8\"><title>HTTPS required</title>"+
 				"<p>HTTPS is required on this host. Open <a href=\"%s\">%s</a> instead.</p>"+
-				"<p>To allow plain HTTP again from the host, run: <code>fjord allow-http</code></p>", esc, esc)
+				"<p>To allow plain HTTP again from the host, run: <code>%s</code></p>", esc, esc, escCmd)
 			return
 		}
 		http.Error(w, msg, http.StatusForbidden)

@@ -72,8 +72,8 @@ func TestParseBPFFramesMultiPacketAlignment(t *testing.T) {
 		var out []byte
 		for _, f := range frames {
 			hdr := make([]byte, hdrLen)
-			binary.LittleEndian.PutUint32(hdr[capOff:capOff+4], uint32(len(f)))
-			binary.LittleEndian.PutUint16(hdr[hlenOff:hlenOff+2], uint16(hdrLen))
+			binary.NativeEndian.PutUint32(hdr[capOff:capOff+4], uint32(len(f)))
+			binary.NativeEndian.PutUint16(hdr[hlenOff:hlenOff+2], uint16(hdrLen))
 			rec := append(hdr, f...)
 			pad := ((len(rec) + (align - 1)) &^ (align - 1)) - len(rec)
 			rec = append(rec, make([]byte, pad)...)

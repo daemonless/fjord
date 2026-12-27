@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/daemonless/fjord/pkg/catalog"
@@ -175,9 +176,22 @@ func saveSettings(fjordRoot string, s savedSettings) error {
 
 // updateSettings load-modifies-saves settings.json so one field's write never
 // clobbers the others (catalogs vs default engine live in the same file).
+// An exclusive flock serializes offline CLI edits against a running daemon.
 func updateSettings(fjordRoot string, mutate func(*savedSettings)) error {
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
+	if err := os.MkdirAll(fjordRoot, 0o755); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(settingsPath(fjordRoot)+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	s := loadSettings(fjordRoot)
 	mutate(&s)
 	return saveSettings(fjordRoot, s)

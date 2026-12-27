@@ -716,3 +716,95 @@ func TestProviderPinsInBackground(t *testing.T) {
 		t.Fatalf("pin not written: %+v", pin)
 	}
 }
+
+func TestHandleNamesOriginGuards(t *testing.T) {
+	useTestHostIPv4s(t, "192.168.86.212")
+
+	root := t.TempDir()
+	ensureInstance(root)
+	s := &server{
+		manager:   stack.NewManager(filepath.Join(root, "stacks")),
+		fjordRoot: root,
+	}
+
+	callGET := func(host string, localSock, tlsConn bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://"+host+"/api/names", nil)
+		req.Host = host
+		if localSock {
+			req = req.WithContext(withLocalSocket(req.Context()))
+		}
+		if tlsConn {
+			req.TLS = &tls.ConnectionState{}
+		}
+		rec := httptest.NewRecorder()
+		s.handleNames(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/names (%s) HTTP %d: %s", host, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Foreign IP Host must not set s.origin even when s.origin is empty.
+	callGET("203.0.113.99:3567", false, false)
+	if got := s.currentOrigin(); got != "" {
+		t.Fatalf("foreign IP set origin = %q, want empty", got)
+	}
+	callGET("[2001:db8::9]:3567", false, false)
+	if got := s.currentOrigin(); got != "" {
+		t.Fatalf("foreign IPv6 set origin = %q, want empty", got)
+	}
+
+	// Local socket request must not set s.origin.
+	callGET("localhost:3567", true, false)
+	if got := s.currentOrigin(); got != "" {
+		t.Fatalf("local socket set origin = %q, want empty", got)
+	}
+
+	// Loopback request when SelfHTTPS is enabled must not set s.origin.
+	if err := saveSettings(root, savedSettings{
+		SelfHTTPS: &SelfHTTPSSettings{Enabled: true, Hostname: "fjord.apps.lan"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	callGET("127.0.0.1:3567", false, false)
+	callGET("localhost:3567", false, false)
+	callGET("[::1]:3567", false, false)
+	if got := s.currentOrigin(); got != "" {
+		t.Fatalf("loopback with SelfHTTPS set origin = %q, want empty", got)
+	}
+
+	// Disable SelfHTTPS: loopback sets origin when empty, then LAN origin upgrades it.
+	if err := saveSettings(root, savedSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	callGET("localhost:3567", false, false)
+	if got := s.currentOrigin(); got != "http://localhost:3567" {
+		t.Fatalf("initial loopback origin = %q, want http://localhost:3567", got)
+	}
+	callGET("192.168.86.212:3567", false, false)
+	if got := s.currentOrigin(); got != "http://192.168.86.212:3567" {
+		t.Fatalf("LAN origin = %q, want http://192.168.86.212:3567", got)
+	}
+
+	// Once LAN origin is recorded, socket, loopback, and foreign-IP requests must not clobber it.
+	callGET("localhost:3567", true, false)
+	callGET("127.0.0.1:3567", false, false)
+	callGET("[::1]:3567", false, false)
+	callGET("localhost:3567", false, false)
+	callGET("203.0.113.99:3567", false, false)
+	if got := s.currentOrigin(); got != "http://192.168.86.212:3567" {
+		t.Fatalf("origin clobbered to %q, want http://192.168.86.212:3567", got)
+	}
+
+	// HTTPS hostname origin updates s.origin and resists subsequent loopback/socket/foreign-IP requests.
+	callGET("fjord.apps.lan", false, true)
+	if got := s.currentOrigin(); got != "https://fjord.apps.lan" {
+		t.Fatalf("HTTPS origin = %q, want https://fjord.apps.lan", got)
+	}
+	callGET("127.0.0.1:3567", false, false)
+	callGET("fjord.apps.lan", true, false)
+	callGET("198.51.100.7:3567", false, false)
+	if got := s.currentOrigin(); got != "https://fjord.apps.lan" {
+		t.Fatalf("HTTPS origin clobbered to %q, want https://fjord.apps.lan", got)
+	}
+}

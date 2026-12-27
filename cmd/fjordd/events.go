@@ -154,6 +154,7 @@ func (s *server) runEventLoop() {
 		backgroundTick := idle >= 20
 		if backgroundTick {
 			idle = 0
+			s.triggerSelfHTTPSSync()
 		}
 		stacks, err := s.manager.List()
 		if err != nil {
@@ -180,12 +181,14 @@ func (s *server) runEventLoop() {
 			// lease lands after "running". Sent with the status, or the page
 			// kept the empty link it saw mid-recreate and opened 10.89.x.
 			link := linkHost(stackServices(full, status), ownAddress)
-			// The published ports and container health are part of the key:
-			// a port changed in .env or a container that transitions from
-			// starting to crashed (both stack state "partial") must push.
-			key := fmt.Sprintf("%s|%s|%t|%s|%s", state, link, !status.StaleSince.IsZero(), publishedPorts(status), containerHealthKey(status))
+			// The published ports, container health, and live container
+			// addresses (including internal bridge IPs) are part of the key:
+			// a port changed in .env, a container that transitions from
+			// starting to crashed, or a reverse-proxy container receiving a
+			// new bridge IP must trigger a push and target/proxy refresh.
+			key := fmt.Sprintf("%s|%s|%t|%s|%s|%s", state, link, !status.StaleSince.IsZero(), publishedPorts(status), containerHealthKey(status), containerAddrsKey(status))
 			if last[full.Name] == key {
-				if backgroundTick && state == "running" && s.providerUnpinned(full) {
+				if backgroundTick && state == "running" && (s.providerUnpinned(full) || hasUnverifiedTargets(full.Name)) {
 					s.syncTargets(full, status)
 				}
 				continue
@@ -259,6 +262,31 @@ func containerHealthKey(status engine.StackStatus) string {
 	var parts []string
 	for _, c := range status.Containers {
 		parts = append(parts, fmt.Sprintf("%s:%s:%d:%s", c.Name, c.State, c.Restarts, c.Detail))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ",")
+}
+
+// containerAddrsKey summarizes each container's live addresses (including
+// internal bridge IPs) so an IP change on a bridge-networked container such
+// as a reverse proxy triggers a target and trusted-proxy refresh.
+func containerAddrsKey(status engine.StackStatus) string {
+	var parts []string
+	for _, c := range status.Containers {
+		var addrs []string
+		if c.Address != "" {
+			addrs = append(addrs, "addr="+c.Address)
+		}
+		for netName, ip := range c.Addresses {
+			if ip != "" {
+				addrs = append(addrs, netName+"="+ip)
+			}
+		}
+		if len(addrs) == 0 {
+			continue
+		}
+		sort.Strings(addrs)
+		parts = append(parts, c.Name+":"+strings.Join(addrs, "+"))
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, ",")

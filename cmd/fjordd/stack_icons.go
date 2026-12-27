@@ -239,7 +239,11 @@ func (s *server) stackIconPut(w http.ResponseWriter, r *http.Request, name strin
 	iconFile, iconRev := stack.IconInfo(st.Dir)
 	st.Icon, st.IconRev = iconFile, iconRev
 	liveSt, _ := s.live.peek(st.Name)
-	s.syncTargets(st, liveSt)
+	if liveSt.State == "running" {
+		s.syncTargets(st, liveSt)
+	} else {
+		s.syncStackIcon(st)
+	}
 	writeJSONValue(w, map[string]string{"icon": iconFile, "iconRev": iconRev})
 }
 
@@ -265,7 +269,11 @@ func (s *server) stackIconDelete(w http.ResponseWriter, r *http.Request, name st
 	st.Icon, st.IconRev = iconFile, iconRev
 	if st.Icon != "" || hadIcon {
 		liveSt, _ := s.live.peek(st.Name)
-		s.syncTargets(st, liveSt)
+		if liveSt.State == "running" {
+			s.syncTargets(st, liveSt)
+		} else {
+			s.syncStackIcon(st)
+		}
 	}
 	writeJSONValue(w, map[string]string{"icon": iconFile, "iconRev": iconRev})
 }
