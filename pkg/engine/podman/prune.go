@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -103,6 +104,7 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 	var total, unused, danglingBytes int64
 	active, uniqueCount := 0, 0
 	seenImg := make(map[string]bool, len(imgs))
+	var unusedImgItems []string
 	for _, im := range imgs {
 		if im.ID != "" {
 			if seenImg[im.ID] {
@@ -118,9 +120,17 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 			unused += im.Size
 			if isDanglingImage(im.Names) {
 				danglingBytes += im.Size
+				id := im.ID
+				if len(id) > 12 {
+					id = id[:12]
+				}
+				unusedImgItems = append(unusedImgItems, fmt.Sprintf("<untagged> %s (%s)", id, engine.HumanBytes(im.Size)))
+			} else {
+				unusedImgItems = append(unusedImgItems, fmt.Sprintf("%s (%s)", firstImageName(im.Names, im.ID), engine.HumanBytes(im.Size)))
 			}
 		}
 	}
+	sort.Strings(unusedImgItems)
 	pct := ""
 	if total > 0 {
 		pct = fmt.Sprintf(" (%d%%)", unused*100/total)
@@ -128,13 +138,14 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 	images := engine.DiskRow{
 		Type: "Images", Total: uniqueCount, Active: active,
 		Size: engine.HumanBytes(total), Reclaimable: engine.HumanBytes(unused) + pct, RawReclaimable: unused,
+		Items: unusedImgItems,
 	}
 	var notes []string
 	if unused > danglingBytes {
 		if danglingBytes == 0 {
-			notes = append(notes, "0B dangling; check All unused images to remove unused tagged images.")
+			notes = append(notes, fmt.Sprintf("0B dangling; %s in unused tagged images.", engine.HumanBytes(unused)))
 		} else {
-			notes = append(notes, fmt.Sprintf("%s dangling; check All unused images for the other %s of unused tagged images.",
+			notes = append(notes, fmt.Sprintf("%s dangling; %s in unused tagged images.",
 				engine.HumanBytes(danglingBytes), engine.HumanBytes(unused-danglingBytes)))
 		}
 	}
@@ -150,8 +161,15 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 	images.Note = strings.Join(notes, " ")
 
 	owned, running, reclaimableStopped := 0, 0, 0
+	var stoppedItems []string
+	var storageWorking []psEntry
+	storageTotal := 0
 	for _, c := range ctrs {
 		if strings.EqualFold(c.State, "storage") {
+			storageTotal++
+			if c.isWorkingContainer() {
+				storageWorking = append(storageWorking, c)
+			}
 			continue
 		}
 		owned++
@@ -159,21 +177,50 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 			running++
 		} else if c.Labels["io.daemonless.fjord.persistent"] != "true" {
 			reclaimableStopped++
+			stoppedItems = append(stoppedItems, containerDisplayName(c))
 		}
 	}
+	sort.Strings(stoppedItems)
 	containers := engine.DiskRow{
 		Type: "Containers", Total: owned, Active: running,
 		Size: "-", Reclaimable: fmt.Sprintf("%d stopped", reclaimableStopped), RawReclaimable: int64(reclaimableStopped),
+		Items: stoppedItems,
 	}
+
+	var buildItems []string
+	if len(storageWorking) > 0 {
+		if protected, ok := appJailProtectedContainers(ctx); ok {
+			for _, c := range storageWorking {
+				if !c.isAppJailBacked(protected) {
+					buildItems = append(buildItems, containerDisplayName(c))
+				}
+			}
+		}
+	}
+	sort.Strings(buildItems)
+	buildRow := engine.DiskRow{
+		Type: "Build containers", Total: storageTotal, Active: storageTotal - len(buildItems),
+		Size: "-", Reclaimable: fmt.Sprintf("%d", len(buildItems)), RawReclaimable: int64(len(buildItems)),
+		Items: buildItems,
+	}
+
 	volActive := len(vols) - len(dangling)
 	if volActive < 0 {
 		volActive = 0
 	}
+	volItems := make([]string, 0, len(dangling))
+	for _, v := range dangling {
+		if v.Name != "" {
+			volItems = append(volItems, v.Name)
+		}
+	}
+	sort.Strings(volItems)
 	volumes := engine.DiskRow{
 		Type: "Local Volumes", Total: len(vols), Active: volActive,
 		Size: "-", Reclaimable: fmt.Sprintf("%d unused", len(dangling)), RawReclaimable: int64(len(dangling)),
+		Items: volItems,
 	}
-	rows := []engine.DiskRow{images, containers, volumes}
+	rows := []engine.DiskRow{images, containers, volumes, buildRow}
 	if b != nil && ctrErr == nil && volErr == nil && dangErr == nil {
 		saved := make([]engine.DiskRow, len(rows))
 		copy(saved, rows)
@@ -193,6 +240,31 @@ func isDanglingImage(names []string) bool {
 		}
 	}
 	return true
+}
+
+func firstImageName(names []string, id string) string {
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n != "" && n != "<none>:<none>" && !strings.HasSuffix(n, ":<none>") {
+			return n
+		}
+	}
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func containerDisplayName(c psEntry) string {
+	for _, n := range c.Names {
+		if clean := strings.TrimPrefix(strings.TrimSpace(n), "/"); clean != "" {
+			return clean
+		}
+	}
+	if len(c.ID) > 12 {
+		return c.ID[:12]
+	}
+	return c.ID
 }
 
 // listViaSocketOrCLI queries the libpod Unix socket first so DiskUsage avoids
@@ -473,21 +545,18 @@ func (b *Backend) pruneBuildLeftovers(ctx context.Context, _ string, out *string
 	}
 }
 
-// pruneUnusedComposeNetworks removes only orphaned compose-created private
-// networks (never user-created LAN/macvlan/epair networks or networks referenced
-// by any saved stack or existing container).
-func (b *Backend) pruneUnusedComposeNetworks(ctx context.Context, sock string, keepNetworks, keepProjects []string, out *strings.Builder, errs *[]string) {
+// findUnusedComposeNetworks returns the orphaned compose-created private
+// networks (never user-created LAN/macvlan/epair networks or networks
+// referenced by any saved stack or existing container) and the total network
+// count.
+func (b *Backend) findUnusedComposeNetworks(ctx context.Context, keepNetworks, keepProjects []string) ([]string, int, error) {
 	var nets []libpodNetwork
 	if err := b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/networks/json", &nets, "network", "ls", "--format", "json"); err != nil {
-		*errs = append(*errs, "list networks: "+firstNonEmptyLine(err.Error()))
-		fmt.Fprintf(out, "[error] %v\n\n", err)
-		return
+		return nil, 0, fmt.Errorf("list networks: %w", err)
 	}
 	var ctrs []psEntry
 	if err := b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/containers/json?all=true", &ctrs, "ps", "-a", "--format", "json"); err != nil {
-		*errs = append(*errs, "list containers: "+firstNonEmptyLine(err.Error()))
-		fmt.Fprintf(out, "[error] %v\n\n", err)
-		return
+		return nil, 0, fmt.Errorf("list containers: %w", err)
 	}
 	keepNet := map[string]bool{
 		"podman": true,
@@ -513,7 +582,7 @@ func (b *Backend) pruneUnusedComposeNetworks(ctx context.Context, sock string, k
 			keepProj[p] = true
 		}
 	}
-	removed := 0
+	var unused []string
 	for _, n := range nets {
 		if n.Name == "" || keepNet[n.Name] {
 			continue
@@ -535,24 +604,62 @@ func (b *Backend) pruneUnusedComposeNetworks(ctx context.Context, sock string, k
 		if strings.HasSuffix(n.Name, "_default") && keepProj[strings.TrimSuffix(n.Name, "_default")] {
 			continue
 		}
-		args := []string{"network", "rm", n.Name}
+		unused = append(unused, n.Name)
+	}
+	sort.Strings(unused)
+	return unused, len(nets), nil
+}
+
+// UnusedNetworksRow reports orphaned compose-created private networks as a
+// DiskRow so Storage cleanup shows their exact count and names before pruning.
+func (b *Backend) UnusedNetworksRow(ctx context.Context, keepNetworks, keepProjects []string) (engine.DiskRow, error) {
+	unused, total, err := b.findUnusedComposeNetworks(ctx, keepNetworks, keepProjects)
+	if err != nil {
+		return engine.DiskRow{}, err
+	}
+	active := total - len(unused)
+	if active < 0 {
+		active = 0
+	}
+	return engine.DiskRow{
+		Type:           "Networks",
+		Total:          total,
+		Active:         active,
+		Size:           "-",
+		Reclaimable:    fmt.Sprintf("%d unused", len(unused)),
+		RawReclaimable: int64(len(unused)),
+		Items:          unused,
+	}, nil
+}
+
+// pruneUnusedComposeNetworks removes only orphaned compose-created private
+// networks (never user-created LAN/macvlan/epair networks or networks referenced
+// by any saved stack or existing container).
+func (b *Backend) pruneUnusedComposeNetworks(ctx context.Context, sock string, keepNetworks, keepProjects []string, out *strings.Builder, errs *[]string) {
+	unused, _, err := b.findUnusedComposeNetworks(ctx, keepNetworks, keepProjects)
+	if err != nil {
+		*errs = append(*errs, firstNonEmptyLine(err.Error()))
+		fmt.Fprintf(out, "[error] %v\n\n", err)
+		return
+	}
+	if len(unused) == 0 {
+		out.WriteString("no unused compose private networks to remove\n\n")
+		return
+	}
+	for _, name := range unused {
+		args := []string{"network", "rm", name}
 		fmt.Fprintf(out, "$ podman %s\n", strings.Join(args, " "))
-		o, err := exec.CommandContext(ctx, "podman", podmanPruneArgs(sock, args...)...).CombinedOutput()
+		o, rerr := exec.CommandContext(ctx, "podman", podmanPruneArgs(sock, args...)...).CombinedOutput()
 		out.Write(o)
-		if err != nil {
+		if rerr != nil {
 			msg := strings.TrimSpace(string(o))
 			if msg == "" {
-				msg = err.Error()
+				msg = rerr.Error()
 			}
-			*errs = append(*errs, fmt.Sprintf("podman network rm %s: %s", n.Name, firstNonEmptyLine(msg)))
-			fmt.Fprintf(out, "[error] %v\n", err)
-		} else {
-			removed++
+			*errs = append(*errs, fmt.Sprintf("podman network rm %s: %s", name, firstNonEmptyLine(msg)))
+			fmt.Fprintf(out, "[error] %v\n", rerr)
 		}
 		out.WriteString("\n")
-	}
-	if removed == 0 {
-		out.WriteString("no unused compose private networks to remove\n\n")
 	}
 }
 

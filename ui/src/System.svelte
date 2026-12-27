@@ -81,7 +81,7 @@
   // ---- storage cleanup (prune) ----
   // Per engine: the default engine is preselected; the picker appears when more
   // than one is enabled. Each engine reports which categories it can prune.
-  type DiskRow = { type: string; total: number; active: number; size: string; reclaimable: string; rawReclaimable: number; note?: string };
+  type DiskRow = { type: string; total: number; active: number; size: string; reclaimable: string; rawReclaimable: number; note?: string; items?: string[] };
   type Caps = { containers: boolean; images: boolean; allImages: boolean; volumes: boolean; networks: boolean; build: boolean };
   const emptyCaps: Caps = { containers: false, images: false, allImages: false, volumes: false, networks: false, build: false };
   let df: DiskRow[] = [];
@@ -89,6 +89,7 @@
   let pruneEngines: string[] = [];
   let pruneEngine = '';
   let pruneOpts = { containers: true, images: true, allImages: false, volumes: false, networks: false, build: false };
+  let expandedPrune: Record<string, boolean> = {};
   let pruning = false;
   let pruneError = '';
   let pruneRunningEngine = '';
@@ -97,6 +98,30 @@
   let dfLoading = false;
   let dfError = '';
   let dfSeq = 0;
+
+  function engineDisplayName(name: string): string {
+    if (name === 'podman') return 'Podman';
+    if (name === 'appjail') return 'AppJail';
+    return name;
+  }
+
+  function isDigitsOnly(s: string): boolean {
+    return /^[0-9]+$/.test(s.trim());
+  }
+
+  function toggleImagesPrune(checked: boolean) {
+    pruneOpts.images = checked;
+    if (!checked) pruneOpts.allImages = false;
+  }
+
+  function toggleAllImagesPrune(checked: boolean) {
+    pruneOpts.allImages = checked;
+    if (checked && caps.images) pruneOpts.images = true;
+  }
+
+  function togglePruneList(key: string) {
+    expandedPrune = { ...expandedPrune, [key]: !expandedPrune[key] };
+  }
   async function loadDf(refresh = false) {
     const seq = ++dfSeq;
     const reqEngine = pruneEngine;
@@ -149,11 +174,9 @@
     }
     pruneEngine = name;
     confirmPrune = false;
+    expandedPrune = {};
     await loadDf();
   }
-  // Build leftovers go through `system prune --build`, which also takes stopped
-  // containers, dangling images and unused networks; reflect that in the boxes.
-  $: if (pruneOpts.build) pruneOpts.containers = pruneOpts.images = pruneOpts.networks = true;
   function stopMaintPoll() {
     if (maintPoll) {
       clearInterval(maintPoll);
@@ -203,10 +226,19 @@
     pruneRunningEngine = pruneEngine;
     startMaintPoll();
     try {
+      const payload = {
+        engine: pruneEngine,
+        containers: caps.containers && pruneOpts.containers,
+        images: caps.images && pruneOpts.images,
+        allImages: caps.allImages && pruneOpts.allImages,
+        volumes: caps.volumes && pruneOpts.volumes,
+        networks: caps.networks && pruneOpts.networks,
+        build: caps.build && pruneOpts.build,
+      };
       const r = await fetch('/api/maintenance/prune', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ engine: pruneEngine, ...pruneOpts }),
+        body: JSON.stringify(payload),
       });
       if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
       const rep = await r.json();
@@ -221,9 +253,21 @@
       loadMaintenanceStatus();
     }
   }
-  $: anyPrune =
-    (caps.containers && pruneOpts.containers) || (caps.images && pruneOpts.images) || (caps.allImages && pruneOpts.allImages) ||
-    (caps.volumes && pruneOpts.volumes) || (caps.networks && pruneOpts.networks) || (caps.build && pruneOpts.build);
+  $: imgRow = df.find((r) => r.type.toLowerCase() === 'images') || null;
+  $: ctrRow = df.find((r) => r.type.toLowerCase() === 'containers') || null;
+  $: netRow = df.find((r) => r.type.toLowerCase() === 'networks') || null;
+  $: volRow = df.find((r) => r.type.toLowerCase() === 'local volumes') || null;
+  $: buildRow = df.find((r) => r.type.toLowerCase() === 'build containers') || null;
+  $: hasAnyPruneCap = caps.containers || caps.images || caps.allImages || caps.volumes || caps.networks || caps.build;
+  $: imagesSelected = (caps.images && pruneOpts.images) || (caps.allImages && pruneOpts.allImages);
+  $: volumesSelected = caps.volumes && pruneOpts.volumes;
+  $: selectedPruneCount =
+    (imagesSelected ? 1 : 0) +
+    (caps.containers && pruneOpts.containers ? 1 : 0) +
+    (caps.networks && pruneOpts.networks ? 1 : 0) +
+    (caps.build && pruneOpts.build ? 1 : 0) +
+    (volumesSelected ? 1 : 0);
+  $: anyPrune = selectedPruneCount > 0;
 
   // ---- left-over app data ----
   // Folders in the app-data locations that no stack and no container uses:
@@ -556,116 +600,405 @@
 
     {#if activeTab === 'cleanup'}
       <!-- Storage cleanup (prune) -->
-      <h3 class="text-sm font-semibold text-fjord-fg-secondary uppercase tracking-wide mb-1">Storage cleanup</h3>
-      <p class="text-xs text-fjord-fg-dim mb-3 max-w-2xl">
-        Reclaim disk held by resources no stack uses. What can be cleaned depends on the engine.
-      </p>
-      {#if pruneEngines.length > 1}
-        <div class="flex items-center gap-1 mb-4 max-w-2xl">
-          {#each pruneEngines as e}
-            <button
-              on:click={() => pickPruneEngine(e)}
-              class="px-3 py-1.5 rounded-lg text-sm font-medium transition-colors {pruneEngine === e
-                ? 'bg-fjord-accent text-white'
-                : 'bg-fjord-card border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg'}">{e}{#if e === engineName}<span class="ml-1.5 text-[10px] uppercase tracking-wide opacity-70">default</span>{/if}</button>
-          {/each}
-        </div>
-      {:else if pruneEngine}
-        <div class="text-xs text-fjord-fg-dim mb-3">Engine: <b class="text-fjord-fg-muted">{pruneEngine}</b></div>
-      {/if}
-
-      {#if dfError}
-        <p class="text-sm text-fjord-danger mb-4 max-w-2xl">Could not check storage: {dfError}</p>
-      {/if}
-      {#if dfLoading && !df.length}
-        <div class="flex items-center gap-2 text-fjord-fg-dim text-sm mb-4"><Spinner size={14} /> Measuring…</div>
-      {:else if df.length}
-        <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border mb-4 max-w-2xl transition-opacity {dfLoading ? 'opacity-50' : ''}">
-          {#each df as row}
-            <!-- One item per row so divide-y draws a single divider between
-                 rows; the note lives inside the row, not as a sibling. -->
-            <div class="px-4 py-2.5">
-              <div class="flex items-center gap-3 text-sm">
-                <span class="w-32 shrink-0 text-fjord-fg-secondary">{row.type}</span>
-                <span class="text-xs text-fjord-fg-dim w-28 shrink-0">{row.active}/{row.total} in use</span>
-                <span class="text-xs text-fjord-fg-dim flex-1 truncate">{row.size}</span>
-                <span class="shrink-0 text-xs font-semibold {row.rawReclaimable > 0 ? 'text-fjord-warning' : 'text-fjord-fg-faint'}"
-                  >{row.reclaimable} reclaimable</span
-                >
+      <div class="max-w-2xl">
+        <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+          <div>
+            <h3 class="text-sm font-semibold text-fjord-fg-secondary uppercase tracking-wide mb-1">Storage cleanup</h3>
+            <p class="text-xs text-fjord-fg-dim max-w-prose">
+              Reclaim disk space from unused resources on this host.
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            {#if pruneEngines.length > 1}
+              <div class="inline-flex items-center rounded-lg border border-fjord-border bg-fjord-bg p-0.5" role="group" aria-label="Container engine">
+                {#each pruneEngines as e}
+                  <button
+                    on:click={() => pickPruneEngine(e)}
+                    aria-pressed={pruneEngine === e}
+                    class="px-3 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 {pruneEngine === e
+                      ? 'bg-fjord-card text-fjord-fg shadow-sm'
+                      : 'text-fjord-fg-muted hover:text-fjord-fg'}"
+                  >
+                    {engineDisplayName(e)}
+                    {#if e === engineName}
+                      <span class="text-[10px] font-normal text-fjord-fg-dim">default</span>
+                    {/if}
+                  </button>
+                {/each}
               </div>
-              {#if row.note}
-                <div class="mt-1.5 text-xs text-fjord-fg-dim leading-snug">{row.note}</div>
+            {:else if pruneEngine}
+              <span class="text-xs text-fjord-fg-dim">{engineDisplayName(pruneEngine)}</span>
+            {/if}
+            <button
+              on:click={() => loadDf(true)}
+              disabled={dfLoading}
+              aria-label="Refresh storage usage"
+              title="Refresh storage usage"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-fjord-border bg-fjord-card text-fjord-fg-secondary hover:text-fjord-fg transition-colors disabled:opacity-50"
+            >
+              <Icon name="refresh" size={13} class={dfLoading ? 'animate-spin' : ''} />
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {#if dfError}
+          <p class="text-sm text-fjord-danger mb-3">Could not check storage: {dfError}</p>
+        {/if}
+
+        <div class="border border-fjord-border rounded-xl bg-fjord-card overflow-hidden divide-y divide-fjord-border transition-opacity {dfLoading && hasAnyPruneCap ? 'opacity-60' : ''}">
+          {#if dfLoading && !hasAnyPruneCap}
+            <div class="flex items-center gap-2 px-4 py-5 text-fjord-fg-dim text-sm">
+              <Spinner size={14} /> Measuring storage…
+            </div>
+          {:else if !hasAnyPruneCap}
+            <div class="px-4 py-4 text-sm text-fjord-fg-dim">No cleanup options available for this engine.</div>
+          {:else}
+            {#if caps.images || caps.allImages}
+              <div class="px-4 py-3 hover:bg-fjord-bg/40 transition-colors">
+                <label class="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={imagesSelected}
+                    on:change={(e) => toggleImagesPrune(e.currentTarget.checked)}
+                    disabled={pruning}
+                    class="mt-0.5 accent-fjord-accent"
+                  />
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-fjord-fg">Unused images</div>
+                    <div class="text-xs text-fjord-fg-dim mt-0.5">
+                      Dangling layers left after updates.{#if imgRow?.note}{' '}{imgRow.note}{/if}
+                    </div>
+                  </div>
+                  {#if imgRow}
+                    <div class="shrink-0 text-right">
+                      <div class="text-xs font-semibold {imgRow.rawReclaimable > 0 ? 'text-fjord-warning' : 'text-fjord-fg-faint'}">
+                        {#if imgRow.rawReclaimable === 0}
+                          None
+                        {:else}
+                          {imgRow.reclaimable}
+                        {/if}
+                      </div>
+                      <div class="text-[11px] text-fjord-fg-dim mt-0.5">
+                        <span>{imgRow.active}/{imgRow.total} in use</span>{#if imgRow.size && imgRow.size !== '-'}<span> · {imgRow.size}</span>{/if}
+                      </div>
+                    </div>
+                  {/if}
+                </label>
+                {#if caps.allImages}
+                  <label class="mt-2 ml-6 flex items-center gap-2 text-xs text-fjord-fg-secondary cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={pruneOpts.allImages}
+                      on:change={(e) => toggleAllImagesPrune(e.currentTarget.checked)}
+                      disabled={pruning}
+                      class="accent-fjord-accent"
+                    />
+                    Also remove unused tagged images (re-pulled when needed)
+                  </label>
+                {/if}
+                {#if imgRow?.items?.length}
+                  <div class="mt-2 ml-6">
+                    <button
+                      type="button"
+                      on:click={() => togglePruneList('images')}
+                      class="text-xs text-fjord-accent hover:underline"
+                    >
+                      {#if expandedPrune.images}
+                        Hide list
+                      {:else if imgRow.items.length === 1}
+                        Show 1 image
+                      {:else}
+                        Show {imgRow.items.length} images
+                      {/if}
+                    </button>
+                    {#if expandedPrune.images}
+                      <ul class="mt-1.5 rounded-lg bg-fjord-bg/60 border border-fjord-border/60 px-2.5 py-1.5 space-y-0.5 font-mono text-[11px] text-fjord-fg-secondary">
+                        {#each imgRow.items.slice(0, 10) as item}
+                          <li class="truncate" title={item}>{item}</li>
+                        {/each}
+                        {#if imgRow.items.length > 10}
+                          <li class="text-fjord-fg-dim font-sans">+{imgRow.items.length - 10} more</li>
+                        {/if}
+                      </ul>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            {#if caps.containers}
+              <div class="px-4 py-3 hover:bg-fjord-bg/40 transition-colors">
+                <label class="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    bind:checked={pruneOpts.containers}
+                    disabled={pruning}
+                    class="mt-0.5 accent-fjord-accent"
+                  />
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-fjord-fg">Stopped containers</div>
+                    <div class="text-xs text-fjord-fg-dim mt-0.5">
+                      Exited containers (persistent jails stay).
+                    </div>
+                  </div>
+                  {#if ctrRow}
+                    <div class="shrink-0 text-right">
+                      <div class="text-xs font-semibold {ctrRow.rawReclaimable > 0 ? 'text-fjord-warning' : 'text-fjord-fg-faint'}">
+                        {#if ctrRow.rawReclaimable === 0}
+                          None
+                        {:else}
+                          {ctrRow.reclaimable}
+                        {/if}
+                      </div>
+                      <div class="text-[11px] text-fjord-fg-dim mt-0.5">
+                        <span>{ctrRow.active}/{ctrRow.total} in use</span>{#if ctrRow.size && ctrRow.size !== '-'}<span> · {ctrRow.size}</span>{/if}
+                      </div>
+                    </div>
+                  {/if}
+                </label>
+                {#if ctrRow?.items?.length}
+                  <div class="mt-2 ml-6">
+                    {#if pruneOpts.containers || expandedPrune.containers}
+                      <ul class="rounded-lg bg-fjord-bg/60 border border-fjord-border/60 px-2.5 py-1.5 space-y-0.5 font-mono text-[11px] text-fjord-fg-secondary">
+                        {#each ctrRow.items.slice(0, 10) as item}
+                          <li class="truncate" title={item}>{item}</li>
+                        {/each}
+                        {#if ctrRow.items.length > 10}
+                          <li class="text-fjord-fg-dim font-sans">+{ctrRow.items.length - 10} more</li>
+                        {/if}
+                      </ul>
+                    {:else}
+                      <button type="button" on:click={() => togglePruneList('containers')} class="text-xs text-fjord-accent hover:underline">
+                        {#if ctrRow.items.length === 1}Show 1 container{:else}Show {ctrRow.items.length} containers{/if}
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            {#if caps.networks}
+              <div class="px-4 py-3 hover:bg-fjord-bg/40 transition-colors">
+                <label class="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    bind:checked={pruneOpts.networks}
+                    disabled={pruning}
+                    class="mt-0.5 accent-fjord-accent"
+                  />
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-fjord-fg">Unused networks</div>
+                    <div class="text-xs text-fjord-fg-dim mt-0.5">
+                      Orphaned private stack networks (LAN and active stack networks stay).
+                    </div>
+                  </div>
+                  {#if netRow}
+                    <div class="shrink-0 text-right">
+                      <div class="text-xs font-semibold {netRow.rawReclaimable > 0 ? 'text-fjord-warning' : 'text-fjord-fg-faint'}">
+                        {#if netRow.rawReclaimable === 0}
+                          None
+                        {:else}
+                          {netRow.reclaimable}
+                        {/if}
+                      </div>
+                      <div class="text-[11px] text-fjord-fg-dim mt-0.5">
+                        {netRow.active}/{netRow.total} in use
+                      </div>
+                    </div>
+                  {/if}
+                </label>
+                {#if netRow?.items?.length}
+                  <div class="mt-2 ml-6">
+                    {#if pruneOpts.networks || expandedPrune.networks}
+                      <ul class="rounded-lg bg-fjord-bg/60 border border-fjord-border/60 px-2.5 py-1.5 space-y-0.5 font-mono text-[11px] text-fjord-fg-secondary">
+                        {#each netRow.items.slice(0, 10) as item}
+                          <li class="truncate" title={item}>{item}</li>
+                        {/each}
+                        {#if netRow.items.length > 10}
+                          <li class="text-fjord-fg-dim font-sans">+{netRow.items.length - 10} more</li>
+                        {/if}
+                      </ul>
+                    {:else}
+                      <button type="button" on:click={() => togglePruneList('networks')} class="text-xs text-fjord-accent hover:underline">
+                        {#if netRow.items.length === 1}Show 1 network{:else}Show {netRow.items.length} networks{/if}
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            {#if caps.build}
+              <div class="px-4 py-3 hover:bg-fjord-bg/40 transition-colors">
+                <label class="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    bind:checked={pruneOpts.build}
+                    disabled={pruning}
+                    class="mt-0.5 accent-fjord-accent"
+                  />
+                  <div class="flex-1 min-w-0">
+                    <div class="text-sm font-medium text-fjord-fg">Build leftovers</div>
+                    <div class="text-xs text-fjord-fg-dim mt-0.5">
+                      Idle buildah containers (AppJail jails stay).
+                    </div>
+                  </div>
+                  {#if buildRow}
+                    <div class="shrink-0 text-right">
+                      <div class="text-xs font-semibold {buildRow.rawReclaimable > 0 ? 'text-fjord-warning' : 'text-fjord-fg-faint'}">
+                        {#if buildRow.rawReclaimable === 0}
+                          None
+                        {:else if isDigitsOnly(buildRow.reclaimable)}
+                          {buildRow.reclaimable} idle
+                        {:else}
+                          {buildRow.reclaimable}
+                        {/if}
+                      </div>
+                      <div class="text-[11px] text-fjord-fg-dim mt-0.5">
+                        {buildRow.active}/{buildRow.total} in use
+                      </div>
+                    </div>
+                  {/if}
+                </label>
+                {#if buildRow?.items?.length}
+                  <div class="mt-2 ml-6">
+                    {#if pruneOpts.build || expandedPrune.build}
+                      <ul class="rounded-lg bg-fjord-bg/60 border border-fjord-border/60 px-2.5 py-1.5 space-y-0.5 font-mono text-[11px] text-fjord-fg-secondary">
+                        {#each buildRow.items.slice(0, 10) as item}
+                          <li class="truncate" title={item}>{item}</li>
+                        {/each}
+                        {#if buildRow.items.length > 10}
+                          <li class="text-fjord-fg-dim font-sans">+{buildRow.items.length - 10} more</li>
+                        {/if}
+                      </ul>
+                    {:else}
+                      <button type="button" on:click={() => togglePruneList('build')} class="text-xs text-fjord-accent hover:underline">
+                        {#if buildRow.items.length === 1}Show 1 container{:else}Show {buildRow.items.length} containers{/if}
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            {#if caps.volumes}
+              <div class="px-4 py-3 transition-colors {pruneOpts.volumes ? 'bg-fjord-warning/5' : 'hover:bg-fjord-bg/40'}">
+                <label class="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    bind:checked={pruneOpts.volumes}
+                    disabled={pruning}
+                    class="mt-0.5 accent-fjord-accent"
+                  />
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-medium {pruneOpts.volumes ? 'text-fjord-warning' : 'text-fjord-fg'}">Unused volumes</span>
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-warning/15 text-fjord-warning">Data loss risk</span>
+                    </div>
+                    <div class="text-xs mt-0.5 {pruneOpts.volumes ? 'text-fjord-warning' : 'text-fjord-fg-dim'}">
+                      Unmounted local volumes; may hold app data.
+                    </div>
+                  </div>
+                  {#if volRow}
+                    <div class="shrink-0 text-right">
+                      <div class="text-xs font-semibold {volRow.rawReclaimable > 0 ? 'text-fjord-warning' : 'text-fjord-fg-faint'}">
+                        {#if volRow.rawReclaimable === 0}
+                          None
+                        {:else}
+                          {volRow.reclaimable}
+                        {/if}
+                      </div>
+                      <div class="text-[11px] text-fjord-fg-dim mt-0.5">
+                        <span>{volRow.active}/{volRow.total} in use</span>{#if volRow.size && volRow.size !== '-'}<span> · {volRow.size}</span>{/if}
+                      </div>
+                    </div>
+                  {/if}
+                </label>
+                {#if volRow?.items?.length}
+                  <div class="mt-2 ml-6">
+                    {#if pruneOpts.volumes || expandedPrune.volumes}
+                      <ul class="rounded-lg bg-fjord-bg/60 border border-fjord-border/60 px-2.5 py-1.5 space-y-0.5 font-mono text-[11px] text-fjord-fg-secondary">
+                        {#each volRow.items.slice(0, 10) as item}
+                          <li class="truncate" title={item}>{item}</li>
+                        {/each}
+                        {#if volRow.items.length > 10}
+                          <li class="text-fjord-fg-dim font-sans">+{volRow.items.length - 10} more</li>
+                        {/if}
+                      </ul>
+                    {:else}
+                      <button type="button" on:click={() => togglePruneList('volumes')} class="text-xs text-fjord-accent hover:underline">
+                        {#if volRow.items.length === 1}Show 1 volume{:else}Show {volRow.items.length} volumes{/if}
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            <!-- Card footer -->
+            <div class="px-4 py-3 bg-fjord-bg/40 flex flex-wrap items-center justify-between gap-3">
+              {#if confirmPrune}
+                <span class="text-sm {volumesSelected ? 'text-fjord-warning font-medium' : 'text-fjord-fg-secondary'}">
+                  {#if volumesSelected}
+                    Remove selected resources, including unused volumes? This cannot be undone.
+                  {:else}
+                    Remove the selected unused resources now?
+                  {/if}
+                </span>
+                <div class="flex items-center gap-2">
+                  <button
+                    on:click={() => (confirmPrune = false)}
+                    class="px-3 py-1.5 rounded-lg text-sm font-medium text-fjord-fg-muted hover:text-fjord-fg"
+                  >Cancel</button>
+                  <button
+                    on:click={runPrune}
+                    class="px-4 py-1.5 rounded-lg text-sm font-medium bg-fjord-danger hover:bg-fjord-danger-hover text-white"
+                  >Confirm cleanup</button>
+                </div>
+              {:else}
+                <div class="text-xs {volumesSelected ? 'text-fjord-warning' : 'text-fjord-fg-dim'}">
+                  {#if pruning}
+                    {#if pruneRunningEngine}
+                      Cleanup is running on {engineDisplayName(pruneRunningEngine)}. This page refreshes when it finishes.
+                    {:else}
+                      Cleanup is running. This page refreshes when it finishes.
+                    {/if}
+                  {:else if !anyPrune}
+                    Select at least one category above to clean.
+                  {:else if volumesSelected}
+                    {#if selectedPruneCount === 1}
+                      1 category selected, including unused volumes.
+                    {:else}
+                      {selectedPruneCount} categories selected, including unused volumes.
+                    {/if}
+                  {:else if selectedPruneCount === 1}
+                    1 category selected.
+                  {:else}
+                    {selectedPruneCount} categories selected.
+                  {/if}
+                </div>
+                <button
+                  on:click={() => (confirmPrune = true)}
+                  disabled={pruning || !anyPrune}
+                  class="flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-40 {volumesSelected
+                    ? 'bg-fjord-danger hover:bg-fjord-danger-hover text-white'
+                    : 'bg-fjord-accent hover:bg-fjord-accent-hover text-white'}"
+                >
+                  {#if pruning}<Spinner size={14} /> Cleaning…{:else}<Icon name="trash" size={14} /> Clean up{/if}
+                </button>
               {/if}
             </div>
-          {/each}
+          {/if}
         </div>
-      {/if}
 
-      <div class="flex flex-wrap items-center gap-x-5 gap-y-2 mb-3 max-w-2xl">
-        {#if caps.containers}
-        <label class="flex items-center gap-1.5 text-sm text-fjord-fg-secondary cursor-pointer select-none">
-          <input type="checkbox" bind:checked={pruneOpts.containers} disabled={pruneOpts.build} class="accent-fjord-accent" /> Stopped containers
-        </label>
-        {/if}
-        {#if caps.images}
-        <label class="flex items-center gap-1.5 text-sm text-fjord-fg-secondary cursor-pointer select-none">
-          <input type="checkbox" bind:checked={pruneOpts.images} disabled={pruneOpts.build} class="accent-fjord-accent" /> Dangling images
-        </label>
-        {/if}
-        {#if caps.networks}
-        <label class="flex items-center gap-1.5 text-sm text-fjord-fg-secondary cursor-pointer select-none" title="Networks no container is attached to">
-          <input type="checkbox" bind:checked={pruneOpts.networks} disabled={pruneOpts.build} class="accent-fjord-accent" /> Unused networks
-        </label>
-        {/if}
-        {#if caps.build}
-        <label class="flex items-center gap-1.5 text-sm text-fjord-fg-secondary cursor-pointer select-none" title="Working containers and cache left behind by image builds. Includes stopped containers, dangling images and unused networks.">
-          <input type="checkbox" bind:checked={pruneOpts.build} class="accent-fjord-accent" /> Build leftovers
-        </label>
-        {/if}
-        {#if caps.allImages}
-        <label class="flex items-center gap-1.5 text-sm text-fjord-fg-secondary cursor-pointer select-none" title="Removes every image not used by a container; they re-pull when next needed">
-          <input type="checkbox" bind:checked={pruneOpts.allImages} class="accent-fjord-accent" /> All unused images
-        </label>
-        {/if}
-        {#if caps.volumes}
-        <label class="flex items-center gap-1.5 text-sm cursor-pointer select-none {pruneOpts.volumes ? 'text-fjord-warning' : 'text-fjord-fg-secondary'}" title="Deletes volumes not attached to any container; this can destroy data">
-          <input type="checkbox" bind:checked={pruneOpts.volumes} class="accent-fjord-accent" /> Unused volumes
-        </label>
+        {#if pruneError}
+          <p class="text-sm text-fjord-danger mt-2">Cleanup failed: {pruneError}</p>
         {/if}
       </div>
-      {#if caps.volumes && pruneOpts.volumes}
-        <p class="text-xs text-fjord-warning mb-3 max-w-2xl">⚠ Unused volumes may hold real data; anything not currently mounted by a container will be deleted.</p>
-      {/if}
 
-      {#if confirmPrune}
-        <div class="flex items-center gap-3">
-          <span class="text-sm text-fjord-fg-secondary">Remove the selected unused resources now?</span>
-          <button on:click={runPrune} class="px-4 py-2 rounded-lg text-sm font-medium bg-fjord-danger hover:bg-fjord-danger-hover text-white">Confirm cleanup</button>
-          <button on:click={() => (confirmPrune = false)} class="px-4 py-2 rounded-lg text-sm font-medium text-fjord-fg-muted hover:text-fjord-fg">Cancel</button>
-        </div>
-      {:else}
-        <button
-          on:click={() => (confirmPrune = true)}
-          disabled={pruning || !anyPrune}
-          class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-danger hover:text-white transition-colors disabled:opacity-40"
-        >
-          {#if pruning}<Spinner size={14} /> Cleaning…{:else}<Icon name="trash" size={14} /> Clean up{/if}
-        </button>
-        {#if pruning}
-          <p class="text-xs text-fjord-fg-dim mt-2 max-w-2xl">
-            {#if pruneRunningEngine}
-              Cleanup is running on {pruneRunningEngine}. This page refreshes when it finishes.
-            {:else}
-              Cleanup is running. This page refreshes when it finishes.
-            {/if}
-          </p>
-        {:else if pruneError}
-          <p class="text-sm text-fjord-danger mt-2 max-w-2xl">Cleanup failed: {pruneError}</p>
-        {/if}
-      {/if}
-
-      <!-- Left-over app data -->
-      <h3 class="text-sm font-semibold text-fjord-fg-secondary uppercase tracking-wide mt-8 mb-1">Left-over app data</h3>
+      <!-- Leftover app data -->
+      <h3 class="text-sm font-semibold text-fjord-fg-secondary uppercase tracking-wide mt-8 mb-1">Leftover app data</h3>
       <p class="text-xs text-fjord-fg-dim mb-3 max-w-2xl">
         {#if report?.checks?.some((c) => c.id === 'zfs' && c.status === 'ok') || leftovers?.folders?.some((f) => f.dataset)}
           Folders and ZFS datasets in your app-data locations that no stack and no container uses.
@@ -675,14 +1008,16 @@
       </p>
       {#if leftoversError && pruning}
         <div class="flex items-center gap-2 text-fjord-fg-dim text-sm max-w-2xl">
-          <Spinner size={14} /> Cleanup is running. Left-over app data will refresh when it finishes.
+          <Spinner size={14} /> Cleanup is running. Leftover app data will refresh when it finishes.
         </div>
       {:else if leftoversError}
         <p class="text-sm text-fjord-danger max-w-2xl">Could not check: {leftoversError}</p>
       {:else if !leftovers}
         <div class="flex items-center gap-2 text-fjord-fg-dim text-sm"><Spinner size={14} /> Looking…</div>
       {:else if !leftovers.folders.length}
-        <p class="text-sm text-fjord-fg-dim">None: every folder there is in use.</p>
+        <div class="border border-fjord-border rounded-xl bg-fjord-card px-4 py-3 text-sm text-fjord-fg-dim max-w-2xl">
+          Every folder in your app-data locations is in use.
+        </div>
       {:else}
         <div class="text-xs text-fjord-fg-dim mb-2">
           {leftovers.folders.length} folder{leftovers.folders.length === 1 ? '' : 's'}, {fmtBytes(leftoverTotal)}
