@@ -6,6 +6,7 @@
   import IconPickerModal from './IconPickerModal.svelte';
   import Spinner from './Spinner.svelte';
   import { hasErrorLine } from './actions';
+  import { initial, tile } from './appIcons';
   import { detectJailDistro } from './jailDistro';
   import type { PendingIconSelection } from './iconPicker';
   import { invalidateJailBases, peekJailBases, preloadJailBases } from './jailBases';
@@ -832,12 +833,11 @@
               >
                 {#if pendingIcon && !pendingIconBroken}
                   <img src={pendingIcon.previewUrl} alt="" class="w-6 h-6 object-contain" on:error={() => (pendingIconBroken = true)} />
-                {:else if isNativeRelease}
-                  <DistroMark distro={detectJailDistro(selectedReleaseVer || '15.0-RELEASE')} size={20} tile={false} />
-                {:else if selectedBase}
-                  <DistroMark distro={detectJailDistro(selectedBase.repo, { hostOS, linuxCompat: isLinuxOnlyBase(selectedBase) })} size={20} tile={false} />
-                {:else if customImage.trim()}
-                  <DistroMark distro={detectJailDistro(customImage.trim(), { hostOS })} size={20} tile={false} />
+                {:else if name.trim()}
+                  <span
+                    class="w-full h-full flex items-center justify-center text-sm font-bold text-white"
+                    style="background:{tile(name.trim())}"
+                  >{initial(name.trim())}</span>
                 {:else}
                   <Icon name="image" size={16} class="text-fjord-fg-muted" />
                 {/if}

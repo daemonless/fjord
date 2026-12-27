@@ -5,7 +5,6 @@
   import Icon from './Icon.svelte';
   import Banner from './Banner.svelte';
   import AutoUpdateOffer from './AutoUpdateOffer.svelte';
-  import DistroMark from './DistroMark.svelte';
   import EngineMark from './EngineMark.svelte';
   import { detectJailDistro, type JailDistro } from './jailDistro';
   import EmptyState from './EmptyState.svelte';
@@ -474,11 +473,9 @@
                 <div class="relative shrink-0">
                   {#if iconOf(s)}
                     <img src={iconOf(s)} alt="" draggable="false" class="w-11 h-11 rounded-lg object-contain bg-fjord-bg p-1" />
-                  {:else if s.state?.persistent_jail && info[s.name]?.distro}
-                    <DistroMark distro={info[s.name].distro!} size={44} />
                   {:else}
                     <div
-                      class="w-11 h-11 rounded-lg flex items-center justify-center font-bold text-fjord-fg text-base tracking-tight"
+                      class="w-11 h-11 rounded-lg flex items-center justify-center font-bold text-white text-base tracking-tight"
                       style="background:{tile(s.displayName || s.name)}"
                     >
                       {initial(s.displayName || s.name)}
@@ -667,10 +664,8 @@
             <div class="relative shrink-0">
               {#if iconOf(s)}
                 <img src={iconOf(s)} alt="" draggable="false" class="w-9 h-9 rounded-lg object-contain bg-fjord-bg p-0.5" />
-              {:else if s.state?.persistent_jail && info[s.name]?.distro}
-                <DistroMark distro={info[s.name].distro!} size={36} />
               {:else}
-                <div class="w-9 h-9 rounded-lg flex items-center justify-center font-bold text-fjord-fg text-sm tracking-tight" style="background:{tile(s.displayName || s.name)}">
+                <div class="w-9 h-9 rounded-lg flex items-center justify-center font-bold text-white text-sm tracking-tight" style="background:{tile(s.displayName || s.name)}">
                   {initial(s.displayName || s.name)}
                 </div>
               {/if}
