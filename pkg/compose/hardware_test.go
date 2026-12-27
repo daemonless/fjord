@@ -25,7 +25,7 @@ func TestSetServiceGPURoundTrip(t *testing.T) {
 		t.Fatalf("enable GPU: %v", err)
 	}
 	for _, want := range []string{
-		"/dev/drm/128:/dev/drm/128",
+		FreeBSDGPUCDIDevice,
 		`group_add:`,
 		`"44"`,
 		`VIDEO_GID: "44"`,
@@ -35,8 +35,8 @@ func TestSetServiceGPURoundTrip(t *testing.T) {
 			t.Errorf("enabled compose missing %q:\n%s", want, on)
 		}
 	}
-	if strings.Contains(on, "renderD128") {
-		t.Errorf("FreeBSD Podman must pass backing /dev/drm/<N>, not symlink renderD128:\n%s", on)
+	if strings.Contains(on, "renderD128") || strings.Contains(on, "/dev/drm/128") {
+		t.Errorf("FreeBSD Podman must use CDI device %q, not raw host paths:\n%s", FreeBSDGPUCDIDevice, on)
 	}
 	if strings.Contains(on, "card0") {
 		t.Errorf("must never expose card0:\n%s", on)
@@ -79,7 +79,7 @@ func TestSetServiceGPURoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("disable GPU: %v", err)
 	}
-	for _, gone := range []string{"devices:", "group_add:", "renderD128", "/dev/drm/128", "VIDEO_GID", "BIRDNET_OPENVINO_GPU"} {
+	for _, gone := range []string{"devices:", "group_add:", FreeBSDGPUCDIDevice, "renderD128", "/dev/drm/128", "VIDEO_GID", "BIRDNET_OPENVINO_GPU"} {
 		if strings.Contains(off, gone) {
 			t.Errorf("disabled compose still contains %q:\n%s", gone, off)
 		}
@@ -154,6 +154,7 @@ func TestHasServiceGPU(t *testing.T) {
 		{"render node", "services:\n  app:\n    devices:\n      - /dev/dri/renderD128:/dev/dri/renderD128\n", true},
 		{"dri dir", "services:\n  app:\n    devices:\n      - /dev/dri:/dev/dri\n", true},
 		{"freebsd drm node", "services:\n  app:\n    devices:\n      - /dev/drm/128:/dev/drm/128\n", true},
+		{"freebsd cdi gpu", "services:\n  app:\n    devices:\n      - " + FreeBSDGPUCDIDevice + "\n", true},
 		{"long syntax", "services:\n  app:\n    devices:\n      - source: /dev/dri/renderD128\n        target: /dev/dri/renderD128\n", true},
 	}
 	for _, tc := range cases {

@@ -1091,7 +1091,6 @@ x-fjord:
 
 	be := &cliInstallTestBackend{}
 	sockPath, srv, rec := setupCLIInstallServerWithRecorder(t, apps, manifests, be, nil)
-	// GPU passthrough on Podman is Linux-only (FreeBSD gates GPU to AppJail).
 	srv.hostOSOverride = "linux"
 	srv.platformsFn = func(context.Context, string, string) ([]string, error) {
 		return []string{"linux/" + runtime.GOARCH}, nil

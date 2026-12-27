@@ -36,6 +36,7 @@ func (s *server) upNow(name, action, trigger string) string {
 		return anotherOperation(name)
 	}
 	defer unlock()
+	s.prepareStackGPU(st)
 	stream, err := s.backendFor(st).Up(watchable(ctx, name), st)
 	if err != nil {
 		stream = io.NopCloser(strings.NewReader("[error] " + err.Error() + "\n"))

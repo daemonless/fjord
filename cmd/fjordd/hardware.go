@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"runtime"
 	"strings"
 
 	composepkg "github.com/daemonless/fjord/pkg/compose"
@@ -15,8 +14,6 @@ import (
 	"github.com/daemonless/fjord/pkg/stack"
 	"gopkg.in/yaml.v3"
 )
-
-const freebsdPodmanGPUUnsupportedReason = "GPU passthrough on FreeBSD requires the AppJail engine."
 
 // gpuPlan carries both the app's hardware.gpu intent and this host's current
 // render-node GPU availability for the install wizard and stack Settings.
@@ -121,21 +118,11 @@ func (s *server) stackEngine(st *stack.Stack) string {
 }
 
 // gpuSupportedForEngine reports whether host GPU render-node passthrough is
-// supported for eng on this host OS. On FreeBSD, Podman/ocijail cannot expose
-// /dev/dri/renderD* symlinks with group-writable 0660 permissions, so GPU
-// passthrough is gated to AppJail on FreeBSD while Linux Podman and FreeBSD
-// AppJail remain enabled.
+// supported for eng on this host OS. Linux Podman uses direct /dev/dri mounts,
+// FreeBSD AppJail uses per-jail devfs rules, and FreeBSD Podman uses fjordd's
+// CDI spec (/var/run/cdi/fjord-gpu.json) so ocijail exposes /dev/dri/renderD*
+// and mode 0660 /dev/drm/<N> per container.
 func (s *server) gpuSupportedForEngine(eng string) (bool, string) {
-	if eng == "" && s != nil {
-		eng = s.defaultEngine()
-	}
-	hostOS := runtime.GOOS
-	if s != nil {
-		hostOS = s.effectiveOS()
-	}
-	if hostOS == "freebsd" && eng == "podman" {
-		return false, freebsdPodmanGPUUnsupportedReason
-	}
 	return true, ""
 }
 
@@ -291,6 +278,12 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 	env := st.EnvMap()
 	var changed []string
 	if strings.TrimSpace(st.Compose) != "" {
+		if req.Enabled {
+			if err := s.ensureFreeBSDGPUCDI(info, eng); err != nil {
+				http.Error(w, "configure GPU CDI spec: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		updatedCompose, err := composepkg.SetServiceGPU(st.Compose, cfg.Services, req.Enabled, info.Devices, info.GIDs, cfg.Env)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)

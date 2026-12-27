@@ -407,6 +407,9 @@ func main() {
 	// Restore stacks the operator left running before this restart. Runs in
 	// the background so the UI comes up immediately; each stack is brought up
 	// serially to avoid hammering the runtime.
+	if err := srv.ensureFreeBSDGPUCDI(detectGPUFn(), "podman"); err != nil {
+		log.Printf("gpu cdi sync at startup: %v", err)
+	}
 	useNetavarkSettle(srv)
 	go startOnBoot(srv)
 
