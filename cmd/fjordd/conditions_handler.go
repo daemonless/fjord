@@ -412,6 +412,9 @@ func (s *server) handleConditionsFix(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.requireStepUp(w, r) {
+		return
+	}
 	var req struct {
 		ID       string `json:"id"`
 		TimeZone string `json:"timezone"`

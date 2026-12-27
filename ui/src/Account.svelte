@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import Spinner from './Spinner.svelte';
   import Switch from './Switch.svelte';
-  import { auth, loadAuth, postJSON } from './auth';
+  import { auth, fetchWithStepUp, isStepUpCancelled, loadAuth, postJSON } from './auth';
   import { toast } from './toast';
   import PasswordStrength from './PasswordStrength.svelte';
   import { strength } from './password';
@@ -49,12 +49,23 @@
     const prev = stepUpEnabled;
     stepUpEnabled = next;
     try {
-      const r = await fetch('/api/auth/step-up', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: next }),
-      });
-      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const r = await fetchWithStepUp(
+        '/api/auth/step-up',
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        },
+        'Confirm your password to turn off password checks.',
+      );
+      if (!r.ok) {
+        const msg = (await r.text()).trim();
+        if (isStepUpCancelled(r.status, msg)) {
+          stepUpEnabled = prev;
+          return;
+        }
+        throw new Error(msg || `HTTP ${r.status}`);
+      }
       const d = await r.json();
       stepUpEnabled = !!d.enabled;
       toast(stepUpEnabled ? 'Password check turned on' : 'Password check turned off', { kind: 'success' });

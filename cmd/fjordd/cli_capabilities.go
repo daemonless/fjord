@@ -180,8 +180,8 @@ func collectComposeNodes(composeText string, choices []manifest.Choice, picks ma
 	if root == nil || root.Kind != yaml.MappingNode {
 		return nil, nil
 	}
-	svcs := yamlMappingEntries(yamlMapChild(root, "services"))
-	vols := yamlMappingEntries(yamlMapChild(root, "volumes"))
+	svcs := yamlMappingEntriesMerged(yamlMapChildMerged(root, "services"))
+	vols := yamlMappingEntriesMerged(yamlMapChildMerged(root, "volumes"))
 
 	dropped := map[string]bool{}
 	for _, c := range choices {
@@ -224,7 +224,7 @@ func collectComposeNodes(composeText string, choices []manifest.Choice, picks ma
 		if err := yaml.Unmarshal([]byte(opt.Services), &sDoc); err != nil || len(sDoc.Content) == 0 {
 			continue
 		}
-		for _, entry := range yamlMappingEntries(sDoc.Content[0]) {
+		for _, entry := range yamlMappingEntriesMerged(sDoc.Content[0]) {
 			if idx, ok := svcIdx[entry.name]; ok {
 				svcs[idx].node = entry.node
 			} else {

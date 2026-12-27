@@ -28,12 +28,22 @@ func MkdirOwned(path string, mode os.FileMode, uid, gid int) (created bool, err 
 		}
 	}
 	path = filepath.Clean(path)
-	// Walk down from /, checking each level that exists.
+	// Walk down from /, checking each level that exists. Follow symlinks one
+	// hop at a time and only inside root-owned directories so a trusted link
+	// pointing into an untrusted directory cannot chain through an untrusted
+	// symlink.
 	var missing []string
 	cur := "/"
-	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
-		if part == "" {
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	const maxSymlinkHops = 40
+	hops := 0
+	for i := 0; i < len(parts); i++ {
+		part := parts[i]
+		if part == "" || part == "." {
 			continue
+		}
+		if part == ".." {
+			return false, fmt.Errorf("%s climbs out with ..", path)
 		}
 		next := filepath.Join(cur, part)
 		fi, err := os.Lstat(next)
@@ -53,12 +63,28 @@ func MkdirOwned(path string, mode os.FileMode, uid, gid int) (created bool, err 
 			if !trustedDir(cur) {
 				return false, fmt.Errorf("%s goes through the symlink %s, in a folder that is not root's: create it by hand", path, next)
 			}
-			target, err := filepath.EvalSymlinks(next)
+			hops++
+			if hops > maxSymlinkHops {
+				return false, fmt.Errorf("%s has too many symlinks", path)
+			}
+			linkTarget, err := os.Readlink(next)
 			if err != nil {
-				// Dangling: what it names is not made through it.
+				return false, fmt.Errorf("%s goes through unreadable symlink %s: %w", path, next, err)
+			}
+			var resolved string
+			if filepath.IsAbs(linkTarget) {
+				resolved = filepath.Clean(linkTarget)
+			} else {
+				resolved = filepath.Clean(filepath.Join(cur, linkTarget))
+			}
+			if _, statErr := os.Stat(resolved); os.IsNotExist(statErr) {
 				return false, fmt.Errorf("%s goes through the dangling symlink %s", path, next)
 			}
-			next = target
+			rest := parts[i+1:]
+			parts = append(strings.Split(strings.TrimPrefix(resolved, "/"), "/"), rest...)
+			cur = "/"
+			i = -1
+			continue
 		} else if !fi.IsDir() {
 			return false, fmt.Errorf("%s is not a folder", next)
 		}

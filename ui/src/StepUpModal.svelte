@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Icon from './Icon.svelte';
   import { auth, postJSON, stepUpPrompt, type StepUpPrompt } from './auth';
 
@@ -68,16 +68,19 @@
     stepUpPrompt.set(null);
     p?.resolve(true);
   }
-</script>
 
-<svelte:window
-  on:keydown={(e) => {
-    if ($stepUpPrompt && e.key === 'Escape') {
-      e.preventDefault();
-      cancel();
-    }
-  }}
-/>
+  onMount(() => {
+    const onKeydown = (e: KeyboardEvent) => {
+      if ($stepUpPrompt && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancel();
+      }
+    };
+    window.addEventListener('keydown', onKeydown, true);
+    return () => window.removeEventListener('keydown', onKeydown, true);
+  });
+</script>
 
 {#if $stepUpPrompt}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
@@ -125,7 +128,13 @@
       <div class="flex items-center justify-between gap-3">
         <a
           href="#/settings/account"
-          on:click={cancel}
+          on:click={(e) => {
+            if (busy) {
+              e.preventDefault();
+              return;
+            }
+            cancel();
+          }}
           class="text-xs text-fjord-fg-dim hover:text-fjord-accent transition-colors"
         >Turn off in Settings → Account</a>
         <div class="flex items-center gap-3">

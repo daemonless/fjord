@@ -753,14 +753,17 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		st.Compose = gpuCompose
 	}
 	dirYML := ""
+	makejailYML := ""
 	if eng == "appjail" && m.Appjail() != nil {
 		if resolvedBundle, berr := withAppjailChoices(m.Appjail(), m.Picked()); berr == nil {
 			dirYML = resolvedBundle.Director
+			makejailYML = resolvedBundle.Makejail
 		} else {
 			dirYML = m.Appjail().Director
+			makejailYML = m.Appjail().Makejail
 		}
 	}
-	if elevated := elevatedCapabilities(elevatedSpec{Compose: st.Compose, Env: res.Env, Director: dirYML}, s.elevatedCapConfig()); len(elevated) > 0 {
+	if elevated := elevatedCapabilities(elevatedSpec{Compose: st.Compose, Env: res.Env, Director: dirYML, Makejail: makejailYML}, s.elevatedCapConfig()); len(elevated) > 0 {
 		if !s.requireStepUp(w, r) {
 			return
 		}

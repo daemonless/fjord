@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import Spinner from './Spinner.svelte';
   import { toast } from './toast';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
 
   type JailPackage = { name: string; version: string };
 
@@ -123,13 +124,19 @@
     confirmRemove = '';
     confirmUpgrade = false;
     try {
-      const res = await fetch(`/api/stacks/${encodeURIComponent(stackName)}/packages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
+      const res = await fetchWithStepUp(
+        `/api/stacks/${encodeURIComponent(stackName)}/packages`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        'Confirm your password to change packages inside this jail.',
+      );
       if (!res.ok) {
-        toast(`${label} failed: ${(await res.text()).trim()}`, { kind: 'error' });
+        const msg = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, msg)) return;
+        toast(`${label} failed: ${msg || `HTTP ${res.status}`}`, { kind: 'error' });
         return;
       }
       if (res.body) {

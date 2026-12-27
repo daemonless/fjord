@@ -596,6 +596,9 @@ func (s *server) stackJailPackagesGet(w http.ResponseWriter, r *http.Request, na
 }
 
 func (s *server) stackJailPackagesPost(w http.ResponseWriter, r *http.Request, name string) {
+	if !s.requireStepUp(w, r) {
+		return
+	}
 	if why := switchBusy(); why != "" {
 		http.Error(w, why, http.StatusConflict)
 		return
@@ -710,6 +713,9 @@ func (s *server) stackJailServicesGet(w http.ResponseWriter, r *http.Request, na
 }
 
 func (s *server) stackJailServicesPost(w http.ResponseWriter, r *http.Request, name string) {
+	if !s.requireStepUp(w, r) {
+		return
+	}
 	if why := switchBusy(); why != "" {
 		http.Error(w, why, http.StatusConflict)
 		return

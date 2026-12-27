@@ -388,3 +388,126 @@ volumes:
 		t.Fatalf("director inline/options caps = %v, want %v", got, want)
 	}
 }
+
+func TestElevatedCapabilitiesBypassesAndEscalations(t *testing.T) {
+	cfg := elevatedConfig{AppDataLocations: []string{"/srv/fjord/apps"}}
+
+	// B1-3: services-level << merge key, secrets/configs file, env_file, build, and 6-hop .env chain.
+	bypassCompose := `
+x-svcs: &priv_svcs
+  pwn:
+    image: alpine:latest
+    privileged: true
+    env_file:
+      - ../other-stack/.env
+    build:
+      context: /root
+    volumes:
+      - ${V6}:/host-etc
+services:
+  <<: *priv_svcs
+secrets:
+  auth:
+    file: /var/db/fjord/fjord-auth.json
+configs:
+  cfg:
+    file: /etc/hosts
+`
+	env6 := map[string]string{
+		"V1": "/etc",
+		"V2": "${V1}",
+		"V3": "${V2}",
+		"V4": "${V3}",
+		"V5": "${V4}",
+		"V6": "${V5}",
+	}
+	got := elevatedCapabilities(elevatedSpec{Compose: bypassCompose, Env: env6}, cfg)
+	for _, wantTok := range []string{
+		"privileged",
+		"bind:/etc",
+		"bind:../other-stack/.env",
+		"bind:/root",
+		"bind:/var/db/fjord/fjord-auth.json",
+		"bind:/etc/hosts",
+	} {
+		found := false
+		for _, tok := range got {
+			if tok == wantTok {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing %q in elevatedCapabilities = %v", wantTok, got)
+		}
+	}
+
+	// Unexpanded cyclic $ variable in volume source is flagged.
+	cycleCompose := "services:\n  app:\n    image: alpine\n    volumes:\n      - ${A}:/mnt\n"
+	cycleEnv := map[string]string{"A": "${B}", "B": "${A}"}
+	if cycleCaps := elevatedCapabilities(elevatedSpec{Compose: cycleCompose, Env: cycleEnv}, cfg); len(cycleCaps) == 0 {
+		t.Fatal("expected cyclic unexpanded volume source to be flagged")
+	}
+
+	// B1-4: Makejail, director host directives, :ro -> :rw escalation, service copy, and exec change.
+	dirHost := `
+services:
+  app:
+    makejail: gh+AppJail-makejails/demo
+    options:
+      - device: 'path * unhide'
+      - fstab: '/etc /mnt nullfs rw'
+      - template: '/etc/evil.conf'
+`
+	dirCaps := elevatedCapabilities(elevatedSpec{Director: dirHost, Makejail: "CMD --local id"}, cfg)
+	for _, wantTok := range []string{
+		"makejail",
+		"director_makejail:app",
+		"director_option:device",
+		"director_option:fstab",
+		"director_option:template",
+	} {
+		found := false
+		for _, tok := range dirCaps {
+			if tok == wantTok {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing %q in director caps = %v", wantTok, dirCaps)
+		}
+	}
+
+	// Editing Makejail content triggers newElevatedCapabilities.
+	if added := newElevatedCapabilities(
+		elevatedSpec{Makejail: "CMD echo a"},
+		elevatedSpec{Makejail: "CMD --local id"},
+		cfg,
+	); len(added) == 0 {
+		t.Fatal("editing Makejail should require step-up")
+	}
+
+	// Upgrading :ro -> :rw requires step-up, while downgrading :rw -> :ro does not.
+	roSpec := elevatedSpec{Compose: "services:\n  app:\n    image: alpine\n    volumes:\n      - /var/log:/logs:ro\n"}
+	rwSpec := elevatedSpec{Compose: "services:\n  app:\n    image: alpine\n    volumes:\n      - /var/log:/logs:rw\n"}
+	if added := newElevatedCapabilities(roSpec, rwSpec, cfg); len(added) == 0 {
+		t.Fatal("upgrading :ro -> :rw should require step-up")
+	}
+	if added := newElevatedCapabilities(rwSpec, roSpec, cfg); len(added) != 0 {
+		t.Fatalf("downgrading :rw -> :ro should not require step-up, got %v", added)
+	}
+
+	// Copying privileged: true to a second service requires step-up.
+	onePriv := elevatedSpec{Compose: "services:\n  a:\n    image: alpine\n    privileged: true\n  b:\n    image: alpine\n"}
+	twoPriv := elevatedSpec{Compose: "services:\n  a:\n    image: alpine\n    privileged: true\n  b:\n    image: alpine\n    privileged: true\n"}
+	if added := newElevatedCapabilities(onePriv, twoPriv, cfg); len(added) == 0 {
+		t.Fatal("copying privileged: true to second service should require step-up")
+	}
+
+	// Changing image on an already-privileged service requires step-up.
+	imgSwap := elevatedSpec{Compose: "services:\n  a:\n    image: evil/shell:latest\n    privileged: true\n  b:\n    image: alpine\n"}
+	if added := newElevatedCapabilities(onePriv, imgSwap, cfg); len(added) == 0 {
+		t.Fatal("changing image on privileged service should require step-up")
+	}
+}

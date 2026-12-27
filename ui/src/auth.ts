@@ -60,6 +60,7 @@ export type StepUpPrompt = {
 };
 
 export const stepUpPrompt = writable<StepUpPrompt | null>(null);
+let activeStepUpWaiters: Array<(confirmed: boolean) => void> = [];
 
 export function isStepUpError(status: number, body: unknown): boolean {
   if (status !== 403) return false;
@@ -97,10 +98,24 @@ export async function checkStepUp(): Promise<boolean> {
 
 export function requestStepUp(reason = ''): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
+    let coalesced = false;
     stepUpPrompt.update((cur) => {
-      if (cur) cur.resolve(false);
-      return { reason, resolve };
+      if (cur) {
+        activeStepUpWaiters.push(resolve);
+        coalesced = true;
+        return cur;
+      }
+      activeStepUpWaiters = [resolve];
+      return {
+        reason,
+        resolve: (confirmed: boolean) => {
+          const waiters = activeStepUpWaiters;
+          activeStepUpWaiters = [];
+          for (const w of waiters) w(confirmed);
+        },
+      };
     });
+    if (coalesced) return;
   });
 }
 
@@ -111,7 +126,23 @@ export async function ensureStepUp(reason = ''): Promise<boolean> {
   return requestStepUp(reason);
 }
 
-export const STEP_UP_CANCELLED = 'Password confirmation cancelled';
+export const STEP_UP_CANCELLED = 'Password confirmation canceled';
+
+const STEP_UP_CANCELLED_ERR = 'StepUpCancelledError';
+
+export function isStepUpCancelled(status: number, text: string): boolean {
+  return status === 403 && text.trim() === STEP_UP_CANCELLED;
+}
+
+export function stepUpCancelledError(msg = STEP_UP_CANCELLED): Error {
+  const err = new Error(msg);
+  err.name = STEP_UP_CANCELLED_ERR;
+  return err;
+}
+
+export function isStepUpCancelledError(e: unknown): boolean {
+  return e instanceof Error && e.name === STEP_UP_CANCELLED_ERR;
+}
 
 export async function fetchWithStepUp(
   input: RequestInfo | URL,

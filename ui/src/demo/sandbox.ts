@@ -727,7 +727,15 @@ export class DemoSandbox {
       return { status: 200, json: { ok: true } };
     }
     if (path === '/api/auth/step-up') {
-      return { status: 200, json: { active: true } };
+      const cur = this.state.get['/api/auth/step-up'] || { active: true, enabled: false };
+      if (method === 'PUT') {
+        const b = parseBody();
+        const next = { ...cur, enabled: !!b.enabled };
+        this.state.get['/api/auth/step-up'] = next;
+        this.save();
+        return { status: 200, json: next };
+      }
+      return { status: 200, json: { active: true, enabled: !!cur.enabled } };
     }
 
     if (method === 'GET' && path === '/api/ports/free') {

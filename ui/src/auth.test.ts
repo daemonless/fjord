@@ -9,7 +9,7 @@ const { fetchMock } = vi.hoisted(() => {
   return { fetchMock };
 });
 
-import { auth, checkStepUp, ensureStepUp, fetchWithStepUp, isStepUpError, requestStepUp, stepUpPrompt, stepUpStatus } from './auth';
+import { auth, checkStepUp, ensureStepUp, fetchWithStepUp, isStepUpCancelled, isStepUpError, requestStepUp, STEP_UP_CANCELLED, stepUpPrompt, stepUpStatus } from './auth';
 
 describe('auth step-up helpers', () => {
   beforeEach(() => {
@@ -72,7 +72,25 @@ describe('auth step-up helpers', () => {
 
     const cancelled = await cancelPromise;
     expect(cancelled.status).toBe(403);
-    await expect(cancelled.text()).resolves.toBe('Password confirmation cancelled');
+    const cancelText = await cancelled.text();
+    expect(cancelText).toBe(STEP_UP_CANCELLED);
+    expect(isStepUpCancelled(cancelled.status, cancelText)).toBe(true);
+    expect(isStepUpCancelled(403, 'forbidden')).toBe(false);
+  });
+
+  it('coalesces concurrent requestStepUp calls onto one active prompt', async () => {
+    const p1 = requestStepUp('First reason');
+    const firstPrompt = get(stepUpPrompt)!;
+    expect(firstPrompt.reason).toBe('First reason');
+
+    const p2 = requestStepUp('Second reason');
+    // Must keep the same prompt object so in-progress password entry is not wiped.
+    expect(get(stepUpPrompt)).toBe(firstPrompt);
+    expect(get(stepUpPrompt)!.reason).toBe('First reason');
+
+    stepUpPrompt.set(null);
+    firstPrompt.resolve(true);
+    await expect(Promise.all([p1, p2])).resolves.toEqual([true, true]);
   });
 
   it('checkStepUp returns false on network failure and ensureStepUp skips modal on 401 or error', async () => {

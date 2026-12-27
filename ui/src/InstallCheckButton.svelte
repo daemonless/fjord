@@ -6,6 +6,7 @@
   import { toast } from './toast';
   import Spinner from './Spinner.svelte';
   import { browserZone } from './setupPlan';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
 
   export let id: string;
   export let name: string;
@@ -18,13 +19,24 @@
   async function install() {
     busy = true;
     try {
-      const res = await fetch('/api/conditions/fix', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, timezone: browserZone() }),
-      });
+      const res = await fetchWithStepUp(
+        '/api/conditions/fix',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, timezone: browserZone() }),
+        },
+        'Confirm your password to apply this host fix.',
+      );
+      if (!res.ok) {
+        const raw = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, raw)) return;
+        let data: any = {};
+        try { data = JSON.parse(raw); } catch {}
+        throw new Error(data.error || data.detail || raw || `HTTP ${res.status}`);
+      }
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.fixed) {
+      if (!data.fixed) {
         throw new Error(data.error || data.detail || `HTTP ${res.status}`);
       }
       toast(`${label === 'Install' ? 'Installed' : 'Done'}: ${name}`, { kind: 'success' });

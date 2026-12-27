@@ -1,4 +1,4 @@
-import { fetchWithStepUp } from './auth';
+import { fetchWithStepUp, isStepUpCancelled, stepUpCancelledError } from './auth';
 
 // Adopting a container someone started outside fjord: one call creates the
 // stack from the container's run line (and, with replace, removes the old
@@ -43,7 +43,13 @@ export async function adoptContainer(c: Candidate, replace: boolean): Promise<{ 
     },
     'Confirm your password to adopt this container with host-level access.',
   );
-  if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+  if (!r.ok) {
+    const msg = (await r.text()).trim();
+    if (isStepUpCancelled(r.status, msg)) {
+      throw stepUpCancelledError(msg);
+    }
+    throw new Error(msg || `HTTP ${r.status}`);
+  }
   const out = await r.json();
   return { id: out.id, started: !!out.started };
 }

@@ -559,7 +559,15 @@ func TestStackIconMaxBodyAndSVGValidation(t *testing.T) {
 		{"svg-data-href", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/svg+xml;base64,PHN2Zz4="/></svg>`)},
 		{"style-expr", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect style="width:expression(alert(1))"/></svg>`)},
 		{"style-import", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><style>@import url(http://example.test/a.css);</style></svg>`)},
+		{"style-hex-escape-import", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><style>@\69 mport "http://example.test/a.css";</style></svg>`)},
+		{"style-external-url", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(https://evil.example/beacon)"/></svg>`)},
 		{"animate-js", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" values="javascript:alert(1)"/></svg>`)},
+		{"animate-semicolon-values", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" values="#ok;javascript:alert(1)" dur="1ms" fill="freeze"/></svg>`)},
+		{"animate-transform", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><animateTransform attributeName="transform" type="rotate" from="0" to="360"/></svg>`)},
+		{"set-style", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><set attributeName="style" to="background:url(https://evil.example/x)"/></svg>`)},
+		{"external-image-href", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/beacon.png"/></svg>`)},
+		{"external-use-xlink", []byte(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="https://evil.example/s.svg#i"/></svg>`)},
+		{"anchor-tag", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><a href="https://evil.example/"><rect width="10" height="10"/></a></svg>`)},
 		{"html-wrapper", []byte(`<html><svg xmlns="http://www.w3.org/2000/svg"/></html>`)},
 	}
 	for _, tc := range rejected {

@@ -31,6 +31,9 @@ var blockedBrowseRoots = []string{
 
 func blockedBrowseSystemRoot(p string) string {
 	clean := filepath.Clean(p)
+	if clean == "/usr/home" || strings.HasPrefix(clean, "/usr/home/") {
+		return ""
+	}
 	for _, sys := range blockedBrowseRoots {
 		if clean == sys || strings.HasPrefix(clean, sys+"/") {
 			return sys
@@ -181,6 +184,15 @@ func (s *server) browseMkdir(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "cannot create folders inside system directory "+sys+"; pick a storage path like /containers, /mnt, or /media", http.StatusForbidden)
 			return
 		}
+		if realFull, ok := evalNearestSymlinks(full); ok {
+			if sys := blockedBrowseSystemRoot(realFull); sys != "" {
+				http.Error(w, "cannot create folders inside system directory "+sys+"; pick a storage path like /containers, /mnt, or /media", http.StatusForbidden)
+				return
+			}
+		}
+		if !s.requireStepUp(w, r) {
+			return
+		}
 	}
 	uid, gid := -1, -1
 	if managed {
@@ -207,13 +219,23 @@ func (s *server) underManagedStorage(p string) bool {
 		}
 	}
 	p = filepath.Clean(p)
+	realP, hasRealP := evalNearestSymlinks(p)
 	for _, root := range roots {
 		root = filepath.Clean(root)
-		if root == "/" {
+		if root == "/" || root == "." {
 			continue
 		}
 		if p == root || strings.HasPrefix(p, root+"/") {
-			return true
+			if !hasRealP {
+				return true
+			}
+			realRoot, hasRealRoot := evalNearestSymlinks(root)
+			if !hasRealRoot {
+				realRoot = root
+			}
+			if realP == realRoot || strings.HasPrefix(realP, realRoot+"/") {
+				return true
+			}
 		}
 	}
 	return false

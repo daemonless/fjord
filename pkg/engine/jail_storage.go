@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -297,15 +298,83 @@ func ValidateJailMountWithOptions(raw, forbidRoot string) (src, dst string, read
 	if src == "/" || dst == "/" {
 		return "", "", false, "", fmt.Errorf("%w: mounting '/' is not allowed", ErrInvalidInput)
 	}
+	srcCands := []string{src}
+	if realSrc, ok := evalNearestSymlinksPath(src); ok && realSrc != src {
+		srcCands = append(srcCands, realSrc)
+	}
+	var forbidCands []string
 	if forbid := strings.TrimSpace(forbidRoot); forbid != "" {
 		cleanForbid := filepath.Clean(forbid)
-		if cleanForbid != "/" && (src == cleanForbid ||
-			strings.HasPrefix(src, cleanForbid+string(filepath.Separator)) ||
-			strings.HasPrefix(cleanForbid, src+string(filepath.Separator))) {
-			return "", "", false, "", fmt.Errorf("%w: mounting fjord's state directory (%s) is not allowed", ErrInvalidInput, cleanForbid)
+		if cleanForbid != "/" {
+			forbidCands = append(forbidCands, cleanForbid)
+			if realForbid, ok := evalNearestSymlinksPath(cleanForbid); ok && realForbid != cleanForbid && realForbid != "/" {
+				forbidCands = append(forbidCands, realForbid)
+			}
+		}
+	}
+	for _, cand := range srcCands {
+		if cand == "/" {
+			return "", "", false, "", fmt.Errorf("%w: mounting '/' is not allowed", ErrInvalidInput)
+		}
+		for _, cleanForbid := range forbidCands {
+			if cand == cleanForbid ||
+				strings.HasPrefix(cand, cleanForbid+string(filepath.Separator)) ||
+				strings.HasPrefix(cleanForbid, cand+string(filepath.Separator)) {
+				return "", "", false, "", fmt.Errorf("%w: mounting fjord's state directory (%s) is not allowed", ErrInvalidInput, forbidCands[0])
+			}
 		}
 	}
 	return src, dst, readOnly, selinux, nil
+}
+
+func evalNearestSymlinksPath(p string) (string, bool) {
+	cur := filepath.Clean(p)
+	var tail []string
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			realCur, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", false
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				realCur = filepath.Join(realCur, tail[i])
+			}
+			return filepath.Clean(realCur), true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+var validAllowFlagRe = regexp.MustCompile(`^allow\.[a-z0-9._]+$`)
+
+// ValidateAllowFlags validates and deduplicates FreeBSD jail allow.* flags at
+// the engine boundary so malformed entries cannot inject template or annotation
+// syntax.
+func ValidateAllowFlags(allow []string) ([]string, error) {
+	seen := make(map[string]bool, len(allow))
+	var out []string
+	for _, raw := range allow {
+		flag := strings.TrimSpace(raw)
+		if flag == "" {
+			continue
+		}
+		if !strings.HasPrefix(flag, "allow.") {
+			flag = "allow." + flag
+		}
+		if !validAllowFlagRe.MatchString(flag) {
+			return nil, fmt.Errorf("%w: invalid allow flag %q", ErrInvalidInput, raw)
+		}
+		if !seen[flag] {
+			seen[flag] = true
+			out = append(out, flag)
+		}
+	}
+	return out, nil
 }
 
 // FormatJailMountOpt formats canonical mount option flags (ro, z, Z).

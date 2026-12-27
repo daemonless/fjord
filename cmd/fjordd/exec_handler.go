@@ -22,9 +22,18 @@ import (
 
 // wsUpgrader upgrades the interactive-shell endpoint to a WebSocket. Only the
 // UI served by this daemon may open one: a page on any other site could
-// otherwise get a root shell in a container (see security.go).
-var wsUpgrader = websocket.Upgrader{
-	CheckOrigin: sameOrigin,
+// otherwise get a root shell in a container (see security.go). Uses s.overTLS
+// so reverse-proxied HTTPS rejects http:// Origin downgrades.
+func (s *server) wsUpgrader() *websocket.Upgrader {
+	return &websocket.Upgrader{
+		CheckOrigin: func(r *http.Request) bool {
+			overTLS := r.TLS != nil
+			if s != nil {
+				overTLS = s.overTLS(r)
+			}
+			return sameOriginForTLS(r, overTLS, true)
+		},
+	}
 }
 
 // stackExec serves GET /api/stacks/<name>/exec?container=<c>: an interactive
@@ -71,7 +80,7 @@ func (s *server) stackExec(w http.ResponseWriter, r *http.Request, name string) 
 		s.stackExecPersistent(w, r, name, container, svc, st)
 		return
 	}
-	conn, err := wsUpgrader.Upgrade(w, r, nil)
+	conn, err := s.wsUpgrader().Upgrade(w, r, nil)
 	if err != nil {
 		return // Upgrade already wrote the error
 	}
@@ -276,7 +285,7 @@ func (s *server) stackShellsPatch(w http.ResponseWriter, r *http.Request, name, 
 }
 
 func (s *server) stackExecPersistent(w http.ResponseWriter, r *http.Request, name, container, service string, st *stack.Stack) {
-	conn, err := wsUpgrader.Upgrade(w, r, nil)
+	conn, err := s.wsUpgrader().Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}

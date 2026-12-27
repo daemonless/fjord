@@ -133,9 +133,6 @@ msgstr "Browse…"
 msgid "Add"
 msgstr "Add"
 
-#~ msgid "No named volumes yet — create one on the Volumes page."
-#~ msgstr "No named volumes yet — create one on the Volumes page."
-
 #. 0: todo.length - failed; 1: failed
 #: src/Adopt.svelte
 msgid "Adopted {0}, {1} failed"
@@ -146,16 +143,10 @@ msgstr "Adopted {0}, {1} failed"
 msgid "Adopted {0} containers"
 msgstr "Adopted {0} containers"
 
-#~ msgid "Adopted {0} — running as a stack"
-#~ msgstr "Adopted {0} — running as a stack"
-
 #. 0: c.name; 1: e.message
 #: src/Adopt.svelte
 msgid "Adopted {0}, but it did not start: {1}. Open it on the Stacks page."
 msgstr "Adopted {0}, but it did not start: {1}. Open it on the Stacks page."
-
-#~ msgid "Adopted {0} — starting"
-#~ msgstr "Adopted {0} — starting"
 
 #. 0: e.message
 #: src/Adopt.svelte
@@ -177,9 +168,6 @@ msgstr "Adopt existing containers"
 msgid "Nothing here has to be done now; the Stacks page can adopt them later."
 msgstr "Nothing here has to be done now; the Stacks page can adopt them later."
 
-#~ msgid "Containers and jails on this host that no stack owns — started by hand, a script, or another tool. Adopting one turns what the engine recorded into a stack: same image, mounts, network address and name. <0/>"
-#~ msgstr "Containers and jails on this host that no stack owns — started by hand, a script, or another tool. Adopting one turns what the engine recorded into a stack: same image, mounts, network address and name. <0/>"
-
 #: src/Adopt.svelte
 msgid "← Stacks"
 msgstr "← Stacks"
@@ -187,9 +175,6 @@ msgstr "← Stacks"
 #: src/Adopt.svelte
 msgid "<0/> Looking for containers…"
 msgstr "<0/> Looking for containers…"
-
-#~ msgid "Nothing to adopt — every container on this host already belongs to a stack."
-#~ msgstr "Nothing to adopt — every container on this host already belongs to a stack."
 
 #: src/Adopt.svelte
 #: src/JailDaemons.svelte
@@ -251,9 +236,6 @@ msgstr "Search apps…"
 msgid "Re-fetch {0}"
 msgstr "Re-fetch {0}"
 
-#~ msgid "No catalogs configured — add one in Settings"
-#~ msgstr "No catalogs configured — add one in Settings"
-
 #: src/AppStore.svelte
 #: src/JailDaemons.svelte
 #: src/JailPackages.svelte
@@ -278,9 +260,6 @@ msgstr "Catalog Unavailable"
 msgid "No Catalogs"
 msgstr "No Catalogs"
 
-#~ msgid "No app catalogs are configured. Add one under Settings — any base URL publishing catalog.json (another fjord instance's /catalog works)."
-#~ msgstr "No app catalogs are configured. Add one under Settings — any base URL publishing catalog.json (another fjord instance's /catalog works)."
-
 #: src/AppStore.svelte
 msgid "Catalogs Not Fetched Yet"
 msgstr "Catalogs Not Fetched Yet"
@@ -297,9 +276,6 @@ msgstr "Fetch Catalogs"
 msgid "No Results Found"
 msgstr "No Results Found"
 
-#~ msgid "{0} matching app{1} hidden — not built for {2}."
-#~ msgstr "{0} matching app{1} hidden — not built for {2}."
-
 #: src/AppStore.svelte
 msgid "Try a different search or category."
 msgstr "Try a different search or category."
@@ -308,24 +284,12 @@ msgstr "Try a different search or category."
 msgid "Show them anyway"
 msgstr "Show them anyway"
 
-#~ msgid "Showing apps not built for <0/> too — they can't be installed here. <1>Hide</1>"
-#~ msgstr "Showing apps not built for <0/> too — they can't be installed here. <1>Hide</1>"
-
-#~ msgid "{0} app{1} hidden — not built for <0/>. <1>Show</1>"
-#~ msgstr "{0} app{1} hidden — not built for <0/>. <1>Show</1>"
-
-#~ msgid "{0} — pick one when installing"
-#~ msgstr "{0} — pick one when installing"
-
 #. 0: app.catalog_name
 #. 0: app.catalog_name
 #: src/AppStore.svelte
 #: src/AppStore.svelte
 msgid "From {0}"
 msgstr "From {0}"
-
-#~ msgid "Available from {0} — pick one when installing"
-#~ msgstr "Available from {0} — pick one when installing"
 
 #. 0: app.sources?.length
 #. 0: app.sources?.length
@@ -338,9 +302,6 @@ msgstr "{0} catalogs"
 #: src/AppStore.svelte
 msgid "From the {0} catalog"
 msgstr "From the {0} catalog"
-
-#~ msgid "Image is built for {0} — this host is {1}"
-#~ msgstr "Image is built for {0} — this host is {1}"
 
 #. 0: (app.architectures || []).join('/')
 #. 0: (app.architectures || []).join('/')
@@ -439,9 +400,6 @@ msgstr "Pin"
 msgid "Unpin"
 msgstr "Unpin"
 
-#~ msgid "Change Version — {0}"
-#~ msgstr "Change Version — {0}"
-
 #: src/ChangeVersionModal.svelte
 msgid "Currently running <0/><1/>"
 msgstr "Currently running <0/><1/>"
@@ -506,9 +464,6 @@ msgstr "Version change failed: {0}"
 msgid "Could not move {0} to v{1}: {2}"
 msgstr "Could not move {0} to v{1}: {2}"
 
-#~ msgid "Mounting \"{0}\" at {1} — type a container path first to choose another"
-#~ msgstr "Mounting \"{0}\" at {1} — type a container path first to choose another"
-
 #: src/Settings.svelte
 #: src/StackDetail.svelte
 #: src/StackDetail.svelte
@@ -542,9 +497,6 @@ msgstr "Changes saved"
 #: src/App.svelte
 msgid "Checking it stays up"
 msgstr "Checking it stays up"
-
-#~ msgid "Failed — see Output"
-#~ msgstr "Failed — see Output"
 
 #: src/App.svelte
 #: src/App.svelte
@@ -723,9 +675,6 @@ msgstr "Update available"
 msgid "<0/> {0} update{1} available"
 msgstr "<0/> {0} update{1} available"
 
-#~ msgid "No stacks{0}."
-#~ msgstr "No stacks{0}."
-
 #: src/Sidebar.svelte
 msgid "<0/> App Store"
 msgstr "<0/> App Store"
@@ -873,9 +822,6 @@ msgstr "Create"
 msgid "Save"
 msgstr "Save"
 
-#~ msgid "<0>Switch to {0}?</0> It replaces this {0} with {1} — your edits are lost."
-#~ msgstr "<0>Switch to {0}?</0> It replaces this {0} with {1} — your edits are lost."
-
 #. 0: stack.engine ?? defaultEngine
 #: src/StackDetail.svelte
 msgid "Keep {0}"
@@ -892,9 +838,6 @@ msgstr "Looking at what it uses…"
 #: src/StackDetail.svelte
 msgid "Its app data"
 msgstr "Its app data"
-
-#~ msgid "<0/> Also delete its app data — this cannot be undone"
-#~ msgstr "<0/> Also delete its app data — this cannot be undone"
 
 #: src/StackDetail.svelte
 msgid "Not touched: <0/>"
@@ -1208,9 +1151,6 @@ msgstr "The {0} uses <0/>, which {1} not set here and {2} no default."
 msgid "Add {0}"
 msgstr "Add {0}"
 
-#~ msgid "<0/> Still installing — this fills in as soon as the stack is written."
-#~ msgstr "<0/> Still installing — this fills in as soon as the stack is written."
-
 #. 0: Object.entries(stack.state?.choices ?? {}) .map(([c, o]) => `${c.replace(/_/g, ' ')} ${o}`) .join(' · ')
 #: src/StackDetail.svelte
 msgid "Chosen at install: {0}"
@@ -1444,9 +1384,6 @@ msgstr "<0/> New"
 msgid "Copied"
 msgstr "Copied"
 
-#~ msgid "Could not copy — select the text instead"
-#~ msgstr "Could not copy — select the text instead"
-
 #: src/FixSnippet.svelte
 #: src/FixSnippet.svelte
 #: src/HistoryList.svelte
@@ -1475,9 +1412,6 @@ msgstr "Browse"
 #: src/InstallWizard.svelte
 msgid "Remove folder"
 msgstr "Remove folder"
-
-#~ msgid "No folders yet — add one below."
-#~ msgstr "No folders yet — add one below."
 
 #: src/CreateJail.svelte
 #: src/FolderRows.svelte
@@ -1567,9 +1501,6 @@ msgstr "No output yet…"
 msgid "A private address behind NAT, reached on the ports it publishes on this host."
 msgstr "A private address behind NAT, reached on the ports it publishes on this host."
 
-#~ msgid "No address or port mapping of its own — it binds this host's ports directly."
-#~ msgstr "No address or port mapping of its own — it binds this host's ports directly."
-
 #: src/InstallWizard.svelte
 #: src/Networks.svelte
 #: src/ServiceResources.svelte
@@ -1618,18 +1549,9 @@ msgstr "host path"
 msgid "Auto-provisioned by fjord ({0}:{1}); no need to change."
 msgstr "Auto-provisioned by fjord ({0}:{1}); no need to change."
 
-#~ msgid "Tag for <0/> — follows the build/channel above when that image publishes it. Edit to override."
-#~ msgstr "Tag for <0/> — follows the build/channel above when that image publishes it. Edit to override."
-
-#~ msgid "Absolute path on the host — e.g. <0/>"
-#~ msgstr "Absolute path on the host — e.g. <0/>"
-
 #: src/InstallWizard.svelte
 msgid "Mounted as a named volume"
 msgstr "Mounted as a named volume"
-
-#~ msgid "Defaults from your <0/> folder set — edit freely."
-#~ msgstr "Defaults from your <0/> folder set — edit freely."
 
 #: src/InstallWizard.svelte
 msgid "Several folders: each is mounted as its own sub-folder inside the container."
@@ -1675,15 +1597,6 @@ msgstr "Loading versions…"
 msgid "App data"
 msgstr "App data"
 
-#~ msgid "Where this app's own folders go — <0/>"
-#~ msgstr "Where this app's own folders go — <0/>"
-
-#~ msgid "MAC (optional — pin one for a DHCP reservation)"
-#~ msgstr "MAC (optional — pin one for a DHCP reservation)"
-
-#~ msgid "Clear the field first — changing a MAC breaks a DHCP reservation keyed on it"
-#~ msgstr "Clear the field first — changing a MAC breaks a DHCP reservation keyed on it"
-
 #: src/InstallWizard.svelte
 msgid "Generate a locally-administered address"
 msgstr "Generate a locally-administered address"
@@ -1695,9 +1608,6 @@ msgstr "Generate"
 #: src/InstallWizard.svelte
 msgid "This app expects host networking. Giving it an address of its own is possible below; install it as it is and change it afterwards if you want to try."
 msgstr "This app expects host networking. Giving it an address of its own is possible below; install it as it is and change it afterwards if you want to try."
-
-#~ msgid "How this app reaches the network — the same editor as its Services tab after install."
-#~ msgstr "How this app reaches the network — the same editor as its Services tab after install."
 
 #: src/InstallWizard.svelte
 msgid "New installs use <0/>, so this app goes as it ships."
@@ -1722,17 +1632,11 @@ msgstr "{0} {1} on a network of its own, not reachable from your LAN."
 msgid "<0/> Change any of it here, or after installing."
 msgstr "<0/> Change any of it here, or after installing."
 
-#~ msgid "There is no network on this host to put it on, so it is installed the way it ships — every part together, answering on this host's address. Add a network under Networks to give the part you open one of its own."
-#~ msgstr "There is no network on this host to put it on, so it is installed the way it ships — every part together, answering on this host's address. Add a network under Networks to give the part you open one of its own."
-
 #: src/InstallWizard.svelte
 #: src/InstallWizard.svelte
 #: src/ServiceResources.svelte
 msgid "Networking"
 msgstr "Networking"
-
-#~ msgid "This app expects host networking — its services reach each other over <0>localhost</0>. Giving it an address of its own means they have to find each other by name or address instead, which this app has not said it can do. Install it as it is and change it afterwards if you want to try."
-#~ msgstr "This app expects host networking — its services reach each other over <0>localhost</0>. Giving it an address of its own means they have to find each other by name or address instead, which this app has not said it can do. Install it as it is and change it afterwards if you want to try."
 
 #: src/InstallWizard.svelte
 msgid "How this app reaches the network."
@@ -1746,22 +1650,10 @@ msgstr "The address comes from the DHCP server on that segment, using the MAC be
 msgid "IP (required on this engine)"
 msgstr "IP (required on this engine)"
 
-#~ msgid "IP (optional — auto-assign if blank)"
-#~ msgstr "IP (optional — auto-assign if blank)"
-
 #: src/InstallWizard.svelte
 #: src/ServiceResources.svelte
 msgid "Usable: <0/>"
 msgstr "Usable: <0/>"
-
-#~ msgid "Nothing allocates on {0} — give this app an address on {1}."
-#~ msgstr "Nothing allocates on {0} — give this app an address on {1}."
-
-#~ msgid "{0} draws from a range set aside for podman's IPAM, which appjail cannot ask — give this jail an address from that range, or pick a DHCP network."
-#~ msgstr "{0} draws from a range set aside for podman's IPAM, which appjail cannot ask — give this jail an address from that range, or pick a DHCP network."
-
-#~ msgid "The runtime this stack runs on — fixed once installed."
-#~ msgstr "The runtime this stack runs on — fixed once installed."
 
 #: src/InstallWizard.svelte
 msgid "Custom tag (optional override)"
@@ -1775,12 +1667,6 @@ msgstr "<0/> Advanced"
 #: src/Networks.svelte
 msgid "Failed to load networks"
 msgstr "Failed to load networks"
-
-#~ msgid "The engine's own bridge — a private address behind NAT, reached on the ports it publishes on this host."
-#~ msgstr "The engine's own bridge — a private address behind NAT, reached on the ports it publishes on this host."
-
-#~ msgid "This host's own stack — no address and no port mapping of its own, so it binds host ports directly."
-#~ msgstr "This host's own stack — no address and no port mapping of its own, so it binds host ports directly."
 
 #. 0: owned
 #: src/Networks.svelte
@@ -1837,9 +1723,6 @@ msgstr "Delete failed"
 msgid "Networks"
 msgstr "Networks"
 
-#~ msgid "Give a stack its own address instead of publishing ports on the host. Attach one when installing, or from a stack's <0>Resources</0> tab."
-#~ msgstr "Give a stack its own address instead of publishing ports on the host. Attach one when installing, or from a stack's <0>Resources</0> tab."
-
 #: src/Networks.svelte
 msgid "<0/> New Network…"
 msgstr "<0/> New Network…"
@@ -1861,15 +1744,9 @@ msgstr "Usable by: {0}"
 msgid "built in"
 msgstr "built in"
 
-#~ msgid "Built in — always available, nothing to delete"
-#~ msgstr "Built in — always available, nothing to delete"
-
 #: src/Networks.svelte
 msgid "This engine cannot create networks on this host."
 msgstr "This engine cannot create networks on this host."
-
-#~ msgid "No networks yet — create one to give stacks an address of their own."
-#~ msgstr "No networks yet — create one to give stacks an address of their own."
 
 #: src/Networks.svelte
 #: src/Networks.svelte
@@ -1887,25 +1764,10 @@ msgstr "IPv6 gateway"
 msgid "Remove"
 msgstr "Remove"
 
-#~ msgid "The engine's own default network — it makes this one itself, and the bridge mode needs it"
-#~ msgstr "The engine's own default network — it makes this one itself, and the bridge mode needs it"
-
-#~ msgid "In use by {0} — detach those first"
-#~ msgstr "In use by {0} — detach those first"
-
 #. 0: privateNets.length; 1: privateNets.length === 1 ? 'network' \\: 'networks'
 #: src/Networks.svelte
 msgid "{0} {1} not reachable from your LAN"
 msgstr "{0} {1} not reachable from your LAN"
-
-#~ msgid "Only <0/> stacks can attach to it — each engine makes its own kind of private network, and neither can join the other's."
-#~ msgstr "Only <0/> stacks can attach to it — each engine makes its own kind of private network, and neither can join the other's."
-
-#~ msgid "One bridge, one segment — this only narrows the form to what appjail can do."
-#~ msgstr "One bridge, one segment — this only narrows the form to what appjail can do."
-
-#~ msgid "One bridge, one segment — this only narrows the form to what {0} can do."
-#~ msgstr "One bridge, one segment — this only narrows the form to what {0} can do."
 
 #: src/Networks.svelte
 msgid "Either engine can attach to it."
@@ -1937,12 +1799,6 @@ msgstr "<0/> Check again"
 msgid "once you have run it on the host"
 msgstr "once you have run it on the host"
 
-#~ msgid "No {0} on this host yet. A {1} is persistent host configuration, so fjord does not create one — here is what to add:"
-#~ msgstr "No {0} on this host yet. A {1} is persistent host configuration, so fjord does not create one — here is what to add:"
-
-#~ msgid "No {0} on this host yet. A {1} is persistent host configuration, so fjord does not create one — make one on the host, then reopen this dialog."
-#~ msgstr "No {0} on this host yet. A {1} is persistent host configuration, so fjord does not create one — make one on the host, then reopen this dialog."
-
 #: src/Networks.svelte
 msgid "Clear the field first"
 msgstr "Clear the field first"
@@ -1958,9 +1814,6 @@ msgstr "<0/> Generate"
 #: src/Networks.svelte
 msgid "Subnet"
 msgstr "Subnet"
-
-#~ msgid "A range nothing else uses — appjail creates the bridge and takes the first address as the gateway."
-#~ msgstr "A range nothing else uses — appjail creates the bridge and takes the first address as the gateway."
 
 #. 0: kind.parentLabel?.toLowerCase()
 #: src/Networks.svelte
@@ -1993,9 +1846,6 @@ msgstr "asking {0}'s DHCP server what this network is…"
 #: src/Networks.svelte
 msgid "from {0}'s DHCP server"
 msgstr "from {0}'s DHCP server"
-
-#~ msgid "nothing answered DHCP on {0} — type the subnet; fjord could not check it"
-#~ msgstr "nothing answered DHCP on {0} — type the subnet; fjord could not check it"
 
 #: src/Networks.svelte
 msgid "no address on this host yet"
@@ -2048,12 +1898,6 @@ msgstr "Subnet<0/>"
 msgid "Gateway"
 msgstr "Gateway"
 
-#~ msgid "Addresses come from the DHCP server on that segment, using each container's MAC — so your existing reservations apply and nothing here has to know the subnet."
-#~ msgstr "Addresses come from the DHCP server on that segment, using each container's MAC — so your existing reservations apply and nothing here has to know the subnet."
-
-#~ msgid "IPv6 subnet <0>— optional</0>"
-#~ msgstr "IPv6 subnet <0>— optional</0>"
-
 #: src/Networks.svelte
 msgid "Range start"
 msgstr "Range start"
@@ -2065,9 +1909,6 @@ msgstr "Range end"
 #: src/Networks.svelte
 msgid "This host is <0/> on that segment."
 msgstr "This host is <0/> on that segment."
-
-#~ msgid "Containers get an address from this range — podman's IPAM picks one; a jail needs an address you choose from it. Your router knows nothing about the range, so keep it clear of whatever it leases.<0/>"
-#~ msgstr "Containers get an address from this range — podman's IPAM picks one; a jail needs an address you choose from it. Your router knows nothing about the range, so keep it clear of whatever it leases.<0/>"
 
 #: src/Networks.svelte
 msgid "MTU"
@@ -2122,9 +1963,6 @@ msgstr "Password"
 msgid "One or more interfaces, each on a network."
 msgstr "One or more interfaces, each on a network."
 
-#~ msgid "No interface of its own — it binds this host's ports directly."
-#~ msgstr "No interface of its own — it binds this host's ports directly."
-
 #: src/ServiceResources.svelte
 msgid "This stack reports no services."
 msgstr "This stack reports no services."
@@ -2137,12 +1975,6 @@ msgstr "Nothing else in this stack shares a network with {0}"
 #: src/ServiceResources.svelte
 msgid "cut off"
 msgstr "cut off"
-
-#~ msgid "A newer version of {0} is published — see what an update would change"
-#~ msgstr "A newer version of {0} is published — see what an update would change"
-
-#~ msgid "A newer image is published for {0} — see what an update would change"
-#~ msgstr "A newer image is published for {0} — see what an update would change"
 
 #: src/ServiceResources.svelte
 msgid "Pinned to an exact image, so it takes no updates. Unpin to follow its tag again."
@@ -2161,9 +1993,6 @@ msgstr "Go back to the image {0} ran before its last update"
 msgid "↶ roll back"
 msgstr "↶ roll back"
 
-#~ msgid "Roll <0/> back to <1/>, which it ran until {0}? It is pinned there until you unpin it. This does not undo changes the new version made to its data — an app that migrated its database keeps the new schema."
-#~ msgstr "Roll <0/> back to <1/>, which it ran until {0}? It is pinned there until you unpin it. This does not undo changes the new version made to its data — an app that migrated its database keeps the new schema."
-
 #: src/ServiceResources.svelte
 msgid "Roll back"
 msgstr "Roll back"
@@ -2175,9 +2004,6 @@ msgstr "Version…"
 #: src/ServiceResources.svelte
 msgid "Type"
 msgstr "Type"
-
-#~ msgid "{0} interface{1} kept until Save — set Type back to networks to get {2} back."
-#~ msgstr "{0} interface{1} kept until Save — set Type back to networks to get {2} back."
 
 #: src/ServiceResources.svelte
 #: src/ServiceResources.svelte
@@ -2199,22 +2025,10 @@ msgstr "MAC"
 msgid "{0} is already on this service"
 msgstr "{0} is already on this service"
 
-#~ msgid "private — this stack's own network, not reachable from your LAN"
-#~ msgstr "private — this stack's own network, not reachable from your LAN"
-
-#~ msgid "bridge — built in: NAT, published ports{0}"
-#~ msgstr "bridge — built in: NAT, published ports{0}"
-
 #. 0: r.network
 #: src/ServiceResources.svelte
 msgid "{0} (not on this host)"
 msgstr "{0} (not on this host)"
-
-#~ msgid "IPv4 only — add an IPv6 segment on Networks"
-#~ msgstr "IPv4 only — add an IPv6 segment on Networks"
-
-#~ msgid "IPv6 — from the network"
-#~ msgstr "IPv6 — from the network"
 
 #: src/ServiceResources.svelte
 msgid "Generate a MAC"
@@ -2229,18 +2043,9 @@ msgstr "Gen"
 msgid "Remove this interface"
 msgstr "Remove this interface"
 
-#~ msgid "{0} reaches the rest of this stack over {1}. Remove it and nothing else in the stack can talk to {2} — it will keep running and stop answering."
-#~ msgstr "{0} reaches the rest of this stack over {1}. Remove it and nothing else in the stack can talk to {2} — it will keep running and stop answering."
-
 #: src/ServiceResources.svelte
 msgid "On no network. Nothing outside this host can reach it."
 msgstr "On no network. Nothing outside this host can reach it."
-
-#~ msgid "Nothing else in this stack shares a network with <0/>, so its own parts can no longer reach it — it will keep running and stop answering them. Put it back on a network one of them is also on."
-#~ msgstr "Nothing else in this stack shares a network with <0/>, so its own parts can no longer reach it — it will keep running and stop answering them. Put it back on a network one of them is also on."
-
-#~ msgid "On this engine bridge stands alone — pick a network instead to add more."
-#~ msgstr "On this engine bridge stands alone — pick a network instead to add more."
 
 #: src/ServiceResources.svelte
 msgid "+ interface"
@@ -2250,9 +2055,6 @@ msgstr "+ interface"
 #: src/ServiceResources.svelte
 msgid "Unmount"
 msgstr "Unmount"
-
-#~ msgid "Unmount this — the files stay, the stack stops seeing them"
-#~ msgstr "Unmount this — the files stay, the stack stops seeing them"
 
 #: src/ServiceResources.svelte
 msgid "Nothing mounted."
@@ -2306,9 +2108,6 @@ msgstr "Default engine set to {0}"
 #: src/Settings.svelte
 msgid "Could not set default engine"
 msgstr "Could not set default engine"
-
-#~ msgid "{0} installed — restart fjordd to enable it"
-#~ msgstr "{0} installed — restart fjordd to enable it"
 
 #. 0: name
 #: src/Settings.svelte
@@ -2516,9 +2315,6 @@ msgstr "Name (Movies)"
 #: src/Settings.svelte
 msgid "Remove folder set"
 msgstr "Remove folder set"
-
-#~ msgid "Another folder set already has this name — rename it or move its folders into the other one."
-#~ msgstr "Another folder set already has this name — rename it or move its folders into the other one."
 
 #. 0: p.name
 #: src/Settings.svelte
@@ -2839,9 +2635,6 @@ msgstr "<0/> Everything fjord checked ({0})"
 msgid "Apps run in FreeBSD jails, with podman, AppJail, or both. Pick what you want:"
 msgstr "Apps run in FreeBSD jails, with podman, AppJail, or both. Pick what you want:"
 
-#~ msgid "Welcome"
-#~ msgstr "Welcome"
-
 #: src/IconPickerModal.svelte
 #: src/InstallWizard.svelte
 #: src/SetupWizard.svelte
@@ -2885,9 +2678,6 @@ msgstr "Could not add the catalog"
 #: src/SetupWizard.svelte
 msgid "Welcome to fjord"
 msgstr "Welcome to fjord"
-
-#~ msgid "An app store for your own host. First, let's get this host ready to run apps."
-#~ msgstr "An app store for your own host. First, let's get this host ready to run apps."
 
 #: src/SetupWizard.svelte
 msgid "Homelab folder presets"
@@ -2940,12 +2730,6 @@ msgstr "{0} apps"
 msgid "Remove this catalog"
 msgstr "Remove this catalog"
 
-#~ msgid "{0} apps ready. The default is the daemonless catalog; remove it or add your own below — all of this is editable later under Settings → Catalogs."
-#~ msgstr "{0} apps ready. The default is the daemonless catalog; remove it or add your own below — all of this is editable later under Settings → Catalogs."
-
-#~ msgid "No catalog configured — the store will be empty until one is added."
-#~ msgstr "No catalog configured — the store will be empty until one is added."
-
 #: src/SetupWizard.svelte
 msgid "Where apps come from. A catalog is a URL publishing an app list, icons and install manifests. The daemonless catalog is the default; your own, or another fjord's <0>/catalog</0>, works the same way."
 msgstr "Where apps come from. A catalog is a URL publishing an app list, icons and install manifests. The daemonless catalog is the default; your own, or another fjord's <0>/catalog</0>, works the same way."
@@ -2983,9 +2767,6 @@ msgstr "Back"
 #: src/SetupWizard.svelte
 msgid "Skip setup"
 msgstr "Skip setup"
-
-#~ msgid "<0/>Continue <1/>"
-#~ msgstr "<0/>Continue <1/>"
 
 #: src/SetupWizard.svelte
 msgid "<0/>Open the App Store"
@@ -3104,22 +2885,13 @@ msgstr "Working containers and cache left behind by image builds. Includes stopp
 msgid "<0/> Build leftovers"
 msgstr "<0/> Build leftovers"
 
-#~ msgid "Removes every image not used by a container — they re-pull when next needed"
-#~ msgstr "Removes every image not used by a container — they re-pull when next needed"
-
 #: src/System.svelte
 msgid "<0/> All unused images"
 msgstr "<0/> All unused images"
 
-#~ msgid "Deletes volumes not attached to any container — this can destroy data"
-#~ msgstr "Deletes volumes not attached to any container — this can destroy data"
-
 #: src/System.svelte
 msgid "<0/> Unused volumes"
 msgstr "<0/> Unused volumes"
-
-#~ msgid "⚠ Unused volumes may hold real data — anything not currently mounted by a container will be deleted."
-#~ msgstr "⚠ Unused volumes may hold real data — anything not currently mounted by a container will be deleted."
 
 #: src/System.svelte
 msgid "Remove the selected unused resources now?"
@@ -3145,9 +2917,6 @@ msgstr "Could not check: {0}"
 #: src/System.svelte
 msgid "<0/> Looking…"
 msgstr "<0/> Looking…"
-
-#~ msgid "None — every folder there is in use."
-#~ msgstr "None — every folder there is in use."
 
 #: src/System.svelte
 msgid "Delete for good"
@@ -3193,9 +2962,6 @@ msgstr "Error"
 #: src/Terminal.svelte
 msgid "Done"
 msgstr "Done"
-
-#~ msgid "Terminal"
-#~ msgstr "Terminal"
 
 #: src/Terminal.svelte
 msgid "Clear"
@@ -3264,9 +3030,6 @@ msgstr "New Volume…"
 msgid "Stacks mounting this volume"
 msgstr "Stacks mounting this volume"
 
-#~ msgid "In use by {0} — detach it from those stacks first"
-#~ msgstr "In use by {0} — detach it from those stacks first"
-
 #: src/Volumes.svelte
 msgid "Remove even though a container has it mounted"
 msgstr "Remove even though a container has it mounted"
@@ -3286,9 +3049,6 @@ msgstr "<0/> NFS"
 #: src/Volumes.svelte
 msgid "<0/> SMB"
 msgstr "<0/> SMB"
-
-#~ msgid "mounts <0/> — leave the password empty to reuse one already stored for this user and server."
-#~ msgstr "mounts <0/> — leave the password empty to reuse one already stored for this user and server."
 
 #: src/Volumes.svelte
 msgid "FreeBSD's built-in SMB client only speaks SMB1, which most servers refuse. If the server also exports NFS, use that instead."
@@ -3323,18 +3083,6 @@ msgstr "Language"
 msgid "v{0} → "
 msgstr "v{0} → "
 
-#~ msgid "Up to date — nothing to pull"
-#~ msgstr "Up to date — nothing to pull"
-
-#~ msgid "Pinned to an exact image — nothing to pull"
-#~ msgstr "Pinned to an exact image — nothing to pull"
-
-#~ msgid "A newer version is published (v{0}) — set it in the compose editor"
-#~ msgstr "A newer version is published (v{0}) — set it in the compose editor"
-
-#~ msgid "Checking it stays up — any action ends the check"
-#~ msgstr "Checking it stays up — any action ends the check"
-
 #: src/JailPackages.svelte
 #: src/Settings.svelte
 #: src/StackDetail.svelte
@@ -3345,12 +3093,6 @@ msgstr "Working…"
 #: src/StackDetail.svelte
 msgid "director file and Makejail"
 msgstr "director file and Makejail"
-
-#~ msgid "— deleted with it:"
-#~ msgstr "— deleted with it:"
-
-#~ msgid "— kept on disk unless you tick below:"
-#~ msgstr "— kept on disk unless you tick below:"
 
 #: src/InstallWizard.svelte
 #: src/ServiceResources.svelte
@@ -3445,9 +3187,6 @@ msgstr " ({0} network{1})"
 msgid "no container"
 msgstr "no container"
 
-#~ msgid " — not on this engine"
-#~ msgstr " — not on this engine"
-
 #: src/ServiceResources.svelte
 msgid "on create"
 msgstr "on create"
@@ -3459,9 +3198,6 @@ msgstr " (only on its own on this engine)"
 #: src/ServiceResources.svelte
 msgid " + IPv6"
 msgstr " + IPv6"
-
-#~ msgid " — same bridge as {0}"
-#~ msgstr " — same bridge as {0}"
 
 #: src/ServiceResources.svelte
 msgid "this interface"
@@ -3629,12 +3365,6 @@ msgstr "Every other browser is signed out when you change them. Forgot the passw
 #: src/Account.svelte
 msgid "Recent sign-in activity"
 msgstr "Recent sign-in activity"
-
-#~ msgid "Imported {0} — fjord manages it now"
-#~ msgstr "Imported {0} — fjord manages it now"
-
-#~ msgid "Adopted {0} — stopped, as it was"
-#~ msgstr "Adopted {0} — stopped, as it was"
 
 #: src/Adopt.svelte
 msgid "no services"
@@ -4060,9 +3790,6 @@ msgstr "Restart policy not saved: fjordd did not answer"
 msgid "fjord is not answering."
 msgstr "fjord is not answering."
 
-#~ msgid "No other network to add — make one on the Networks page."
-#~ msgstr "No other network to add — make one on the Networks page."
-
 #: src/ServiceResources.svelte
 msgid "Mount options: read-only, SELinux label, …"
 msgstr "Mount options: read-only, SELinux label, …"
@@ -4123,9 +3850,6 @@ msgstr "Names"
 #: src/Settings.svelte
 msgid "Account"
 msgstr "Account"
-
-#~ msgid "Everything else comes from the daemon's environment (<0/> variables — via rc.conf on FreeBSD, the systemd unit on Linux, or the container environment). Host readiness checks live on the <1>System</1> page."
-#~ msgstr "Everything else comes from the daemon's environment (<0/> variables — via rc.conf on FreeBSD, the systemd unit on Linux, or the container environment). Host readiness checks live on the <1>System</1> page."
 
 #. 0.0: $names.domain
 #: src/Settings.svelte
@@ -4297,9 +4021,6 @@ msgstr "No catalogs are turned on"
 #: src/AppStore.svelte
 msgid "Every catalog is switched off, so the store has nothing to show. Turn one on in Settings."
 msgstr "Every catalog is switched off, so the store has nothing to show. Turn one on in Settings."
-
-#~ msgid "Open Catalogs settings"
-#~ msgstr "Open Catalogs settings"
 
 #: src/App.svelte
 msgid "Refreshed"
@@ -4473,9 +4194,6 @@ msgstr "Write the compose file yourself"
 msgid "Could not load the published versions: {0} <0>Try again</0>"
 msgstr "Could not load the published versions: {0} <0>Try again</0>"
 
-#~ msgid "{0} — this stack's own network, made by its compose"
-#~ msgstr "{0} — this stack's own network, made by its compose"
-
 #: src/StackDetail.svelte
 msgid "An app with its own address answers on its container port; x-fjord web_port is where it would be published at this host's address."
 msgstr "An app with its own address answers on its container port; x-fjord web_port is where it would be published at this host's address."
@@ -4605,6 +4323,8 @@ msgstr "Fixed: {0}"
 
 #. 0: why
 #. 0: why
+#. 0: why
+#: src/GlobalBanner.svelte
 #: src/GlobalBanner.svelte
 #: src/GlobalBanner.svelte
 msgid "Could not fix: {0}"
@@ -4755,9 +4475,6 @@ msgstr "All {0} checks passing"
 msgid "Save or revert your edits first"
 msgstr "Save or revert your edits first"
 
-#~ msgid "{0} is made again — start its stacks"
-#~ msgstr "{0} is made again — start its stacks"
-
 #: src/Networks.svelte
 msgid "Could not make the network again"
 msgstr "Could not make the network again"
@@ -4849,9 +4566,6 @@ msgstr "Any published tag"
 #: src/ChangeVersionModal.svelte
 msgid "Custom tag"
 msgstr "Custom tag"
-
-#~ msgid "History could not be read."
-#~ msgstr "History could not be read."
 
 #: src/HistoryList.svelte
 msgid "Nothing has happened here yet."
@@ -5150,9 +4864,6 @@ msgstr "Automatic updates resumed."
 #: src/HistoryList.svelte
 msgid "Path copied."
 msgstr "Path copied."
-
-#~ msgid "Loading..."
-#~ msgstr "Loading..."
 
 #. 0: rp.currentVersion ? ` to ${rp.currentVersion}` \\: ''
 #: src/HistoryList.svelte
@@ -5925,9 +5636,6 @@ msgstr "{0} plain {1}"
 #: src/Settings.svelte
 msgid "All ready"
 msgstr "All ready"
-
-#~ msgid "Manage"
-#~ msgstr "Manage"
 
 #: src/Settings.svelte
 msgid "<0/> sits on the OS root dataset. fjord only snapshots dedicated app datasets so a restore never touches the OS."
@@ -7516,7 +7224,7 @@ msgstr "Could not read services (HTTP {0})."
 msgid "Could not read services."
 msgstr "Could not read services."
 
-#. 0: service; 1: action; 2: msg
+#. 0: service; 1: action; 2: errText
 #. 0: service; 1: action; 2: errMatch[1].trim()
 #: src/JailDaemons.svelte
 #: src/JailDaemons.svelte
@@ -7575,7 +7283,7 @@ msgstr "Could not list packages (HTTP {0})."
 msgid "Could not list packages."
 msgstr "Could not list packages."
 
-#. 0: label; 1: (await res.text()).trim()
+#. 0: label; 1: msg || `HTTP ${res.status}`
 #. 0: label; 1: errMatch[1].trim()
 #: src/JailPackages.svelte
 #: src/JailPackages.svelte
@@ -7634,12 +7342,6 @@ msgstr "Persistent {0} with its own shell, packages, and services"
 #: src/StackDetail.svelte
 msgid "Resources"
 msgstr "Resources"
-
-#~ msgid "at <0/>"
-#~ msgstr "at <0/>"
-
-#~ msgid "({0}{1} writable<0/>)"
-#~ msgstr "({0}{1} writable<0/>)"
 
 #: src/StackDetail.svelte
 msgid "Permanently deletes its writable root filesystem<0/>."
@@ -8244,9 +7946,6 @@ msgstr "Recheck pools"
 #: src/SetupWizard.svelte
 msgid "Automatic pre-update data snapshots and 1-click data rollbacks are unavailable."
 msgstr "Automatic pre-update data snapshots and 1-click data rollbacks are unavailable."
-
-#~ msgid "Podman uses full-copy <0>vfs</0> layers instead of instant copy-on-write ZFS clones."
-#~ msgstr "Podman uses full-copy <0>vfs</0> layers instead of instant copy-on-write ZFS clones."
 
 #: src/SetupWizard.svelte
 msgid "Without a ZFS pool:"
@@ -9190,3 +8889,64 @@ msgstr "Host GPU enabled for the next start."
 #: src/StackDetail.svelte
 msgid "Host GPU disabled for the next start."
 msgstr "Host GPU disabled for the next start."
+
+#: src/Account.svelte
+msgid "Confirm your password to turn off password checks."
+msgstr "Confirm your password to turn off password checks."
+
+#: src/CreateJail.svelte
+msgid "Confirm your password to create this jail with host-level access."
+msgstr "Confirm your password to create this jail with host-level access."
+
+#: src/CreateJail.svelte
+msgid "Confirm your password to create this container with host-level access."
+msgstr "Confirm your password to create this container with host-level access."
+
+#: src/DirPicker.svelte
+msgid "Confirm your password to create this folder."
+msgstr "Confirm your password to create this folder."
+
+#: src/GlobalBanner.svelte
+#: src/InstallCheckButton.svelte
+msgid "Confirm your password to apply this host fix."
+msgstr "Confirm your password to apply this host fix."
+
+#: src/JailDaemons.svelte
+msgid "Confirm your password to manage services inside this jail."
+msgstr "Confirm your password to manage services inside this jail."
+
+#: src/JailPackages.svelte
+msgid "Confirm your password to change packages inside this jail."
+msgstr "Confirm your password to change packages inside this jail."
+
+#: src/InstallWizard.svelte
+msgid "Confirm your password to enable this host requirement."
+msgstr "Confirm your password to enable this host requirement."
+
+#: src/NetworkBackend.svelte
+msgid "Confirm your password to switch the host network backend."
+msgstr "Confirm your password to switch the host network backend."
+
+#: src/SetupWizard.svelte
+msgid "Confirm your password to save host storage settings."
+msgstr "Confirm your password to save host storage settings."
+
+#: src/SetupWizard.svelte
+msgid "Confirm your password to save host folder sets."
+msgstr "Confirm your password to save host folder sets."
+
+#: src/Settings.svelte
+msgid "Confirm your password to enable Linux compatibility on this host."
+msgstr "Confirm your password to enable Linux compatibility on this host."
+
+#: src/Settings.svelte
+msgid "Confirm your password to install this engine on the host."
+msgstr "Confirm your password to install this engine on the host."
+
+#: src/Settings.svelte
+msgid "Confirm your password to add an app data location."
+msgstr "Confirm your password to add an app data location."
+
+#: src/Settings.svelte
+msgid "Confirm your password to add a host folder set."
+msgstr "Confirm your password to add a host folder set."

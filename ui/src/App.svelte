@@ -10,7 +10,7 @@
   import Adopt from './Adopt.svelte';
   import System from './System.svelte';
   import Settings from './Settings.svelte';
-  import { checkSession, fetchWithStepUp, SIGNED_IN } from './auth';
+  import { checkSession, fetchWithStepUp, isStepUpCancelled, SIGNED_IN } from './auth';
   import StepUpModal from './StepUpModal.svelte';
   import SetupWizard from './SetupWizard.svelte';
   import Dashboard from './Dashboard.svelte';
@@ -1005,7 +1005,10 @@
       } else if (res.status === 409) {
         saveConflict = savedName;
       } else {
-        toast((await res.text()).trim() || `HTTP ${res.status}`, { kind: 'error' });
+        const msg = (await res.text()).trim();
+        if (!isStepUpCancelled(res.status, msg)) {
+          toast(msg || `HTTP ${res.status}`, { kind: 'error' });
+        }
       }
     } catch (err: any) {
       toast(`Save failed: ${err?.message || err}`, { kind: 'error' });
@@ -1431,7 +1434,12 @@
       // there is nothing to show but the wizard the request came from.
       const id = res.headers.get('X-Fjord-Stack-Id') || '';
       if (!res.ok && !id) {
-        e.detail.refused?.((await res.text()).trim() || `HTTP ${res.status}`);
+        const msg = (await res.text()).trim();
+        if (isStepUpCancelled(res.status, msg)) {
+          e.detail.refused?.('');
+          return;
+        }
+        e.detail.refused?.(msg || `HTTP ${res.status}`);
         return;
       }
       e.detail.accepted?.();

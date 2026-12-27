@@ -3,6 +3,7 @@
   // through the same APIs Settings uses. Finishing (or skipping) marks setup
   // done; Settings → Advanced can run it again.
   import { onMount, createEventDispatcher } from 'svelte';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import Icon from './Icon.svelte';
   import EngineMark from './EngineMark.svelte';
   import { listCandidates, type Candidate } from './adopt';
@@ -254,16 +255,24 @@
       const shouldCreateDataset = Boolean(
         canCreateDataset && createZfsDataset && (!previewLocation || previewLocation.creatable),
       );
-      const r = await fetch('/api/settings/storage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          locations,
-          createDataset: shouldCreateDataset,
-          pool: shouldCreateDataset && !previewLocation?.poolLocked ? selectedPool : undefined,
-        }),
-      });
-      if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`);
+      const r = await fetchWithStepUp(
+        '/api/settings/storage',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            locations,
+            createDataset: shouldCreateDataset,
+            pool: shouldCreateDataset && !previewLocation?.poolLocked ? selectedPool : undefined,
+          }),
+        },
+        'Confirm your password to save host storage settings.',
+      );
+      if (!r.ok) {
+        const msg = (await r.text()).trim();
+        if (isStepUpCancelled(r.status, msg)) return false;
+        throw new Error(msg || `HTTP ${r.status}`);
+      }
       existingLocations = locations;
       const p = await fetch('/api/plugins', {
         method: 'POST',
@@ -275,12 +284,20 @@
       // otherwise leave them as-is.
       if (homelab && folderSetsLoaded) {
         const sets = buildSavedFolderSets(presets, presetFolders, presetIds, customSets);
-        const fs = await fetch('/api/folder-sets', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sets }),
-        });
-        if (!fs.ok) throw new Error((await fs.text()).trim() || `HTTP ${fs.status}`);
+        const fs = await fetchWithStepUp(
+          '/api/folder-sets',
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sets }),
+          },
+          'Confirm your password to save host folder sets.',
+        );
+        if (!fs.ok) {
+          const msg = (await fs.text()).trim();
+          if (isStepUpCancelled(fs.status, msg)) return false;
+          throw new Error(msg || `HTTP ${fs.status}`);
+        }
       }
       return true;
     } catch (e: any) {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 )
 
@@ -112,14 +113,23 @@ func (s *server) handleFolderSets(w http.ResponseWriter, r *http.Request) {
 		// two sets can't share one.
 		// With the plugin off the UI never sees Match, so a save would drop it;
 		// carry the stored value across by id.
+		existingSets := loadSettings(s.fjordRoot).FolderSets
+		existingHostPaths := map[string]bool{}
 		keepMatch := map[string]string{}
-		if !s.pluginEnabled("homelab") {
-			for _, fs := range loadSettings(s.fjordRoot).FolderSets {
+		for _, fs := range existingSets {
+			if !s.pluginEnabled("homelab") {
 				keepMatch[fs.ID] = fs.Match
+			}
+			for _, f := range fs.Folders {
+				f = strings.TrimSpace(f)
+				if strings.HasPrefix(f, "/") {
+					existingHostPaths[filepath.Clean(f)] = true
+				}
 			}
 		}
 		clean := make([]FolderSet, 0, len(req.Sets))
 		names := map[string]bool{}
+		addsHostPath := false
 		for _, lib := range req.Sets {
 			lib.Name = strings.TrimSpace(lib.Name)
 			if lib.Name == "" {
@@ -139,7 +149,24 @@ func (s *server) handleFolderSets(w http.ResponseWriter, r *http.Request) {
 			folders := make([]string, 0, len(lib.Folders))
 			for _, f := range lib.Folders {
 				f = strings.TrimSpace(f)
-				if f == "" || seen[f] {
+				if f == "" {
+					continue
+				}
+				if strings.HasPrefix(f, "/") {
+					if hasPathControlChars(f) {
+						http.Error(w, "invalid folder path", http.StatusBadRequest)
+						return
+					}
+					f = filepath.Clean(f)
+					if why := s.unsafeFolderSetPath(f); why != "" {
+						http.Error(w, "not a folder set path: "+why, http.StatusBadRequest)
+						return
+					}
+					if !existingHostPaths[f] {
+						addsHostPath = true
+					}
+				}
+				if seen[f] {
 					continue
 				}
 				seen[f] = true
@@ -153,6 +180,9 @@ func (s *server) handleFolderSets(w http.ResponseWriter, r *http.Request) {
 			}
 			lib.Folders = folders
 			clean = append(clean, lib)
+		}
+		if addsHostPath && !s.requireStepUp(w, r) {
+			return
 		}
 		if err := updateSettings(s.fjordRoot, func(st *savedSettings) { st.FolderSets = clean }); err != nil {
 			http.Error(w, "persist: "+err.Error(), 500)

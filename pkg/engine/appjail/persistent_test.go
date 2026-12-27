@@ -1,6 +1,7 @@
 package appjail
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -253,5 +254,33 @@ sb_devbox1: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metri
 	}
 	if needsAppJailTemplateRepair("persist\nvnet\nvnet.interface: \"sb_a\"\nvnet.interface+: \"sb_a1\"\nexec.poststop+: \"cmd\"\n") {
 		t.Fatal("valid '+:' template should not require repair")
+	}
+}
+
+func TestEnsureSafeJailMountTargetsAndAllowFlags(t *testing.T) {
+	jailRoot := t.TempDir()
+
+	// Clean nested mount target is created strictly inside jailRoot.
+	if err := ensureSafeJailMountTargets(jailRoot, []string{"/mnt/data/sub"}); err != nil {
+		t.Fatalf("clean mount target failed: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(jailRoot, "mnt", "data", "sub")); err != nil || !fi.IsDir() {
+		t.Fatalf("expected created dir inside jailRoot, err=%v", err)
+	}
+
+	// Guest-planted symlink escaping jailRoot is rejected.
+	if err := os.Symlink("../../../etc", filepath.Join(jailRoot, "media")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureSafeJailMountTargets(jailRoot, []string{"/media/sub"}); !errors.Is(err, engine.ErrInvalidInput) {
+		t.Fatalf("symlink escape target: err = %v, want ErrInvalidInput", err)
+	}
+
+	// Non-directory existing mount target is rejected.
+	if err := os.WriteFile(filepath.Join(jailRoot, "regular"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureSafeJailMountTargets(jailRoot, []string{"/regular"}); !errors.Is(err, engine.ErrInvalidInput) {
+		t.Fatalf("file target: err = %v, want ErrInvalidInput", err)
 	}
 }

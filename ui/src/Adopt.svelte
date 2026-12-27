@@ -4,6 +4,7 @@
   import Spinner from './Spinner.svelte';
   import EngineMark from './EngineMark.svelte';
   import { toast } from './toast';
+  import { isStepUpCancelledError } from './auth';
   import { listCandidates, adoptContainer, startStack, type Candidate, isProject, startsAfterReplace } from './adopt';
 
   // Containers and jails no stack owns, and the stack each would become. The
@@ -62,6 +63,7 @@
         const { id, started } = await adoptContainer(c, true);
         if (startsAfterReplace(c) && !started) await startStack(id);
       } catch (e: any) {
+        if (isStepUpCancelledError(e)) break;
         failed++;
         toast(`${c.name}: ${e.message}`, { kind: 'error' });
       }
@@ -104,6 +106,7 @@
       // The app moves on to the new stack; the wizard stays on this list.
       if (!replace || embedded) await load();
     } catch (e: any) {
+      if (isStepUpCancelledError(e)) return;
       toast(`Adopt failed: ${e.message}`, { kind: 'error' });
     } finally {
       busy = '';

@@ -3,6 +3,7 @@
   // (podman 5 on FreeBSD, through netavark-migrate). The switch runs in
   // fjordd: a page opened while it runs shows its output so far.
   import { onMount, onDestroy } from 'svelte';
+  import { fetchWithStepUp, isStepUpCancelled } from './auth';
 
   type State = {
     backend: string;
@@ -49,13 +50,19 @@
     streaming = true;
     output = '';
     try {
-      const r = await fetch('/api/system/netavark/switch?stream=1', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to }),
-      });
+      const r = await fetchWithStepUp(
+        '/api/system/netavark/switch?stream=1',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ to }),
+        },
+        'Confirm your password to switch the host network backend.',
+      );
       if (!r.ok) {
-        output = (await r.text()).trim();
+        const msg = (await r.text()).trim();
+        if (isStepUpCancelled(r.status, msg)) return;
+        output = msg;
         return;
       }
       const reader = r.body?.getReader();

@@ -271,15 +271,21 @@ func (s *server) stackIconDelete(w http.ResponseWriter, r *http.Request, name st
 }
 
 var disallowedSVGElements = map[string]bool{
-	"script":        true,
-	"foreignobject": true,
-	"iframe":        true,
-	"object":        true,
-	"embed":         true,
-	"applet":        true,
-	"base":          true,
-	"link":          true,
-	"meta":          true,
+	"a":                true,
+	"animate":          true,
+	"animatemotion":    true,
+	"animatetransform": true,
+	"applet":           true,
+	"base":             true,
+	"discard":          true,
+	"embed":            true,
+	"foreignobject":    true,
+	"iframe":           true,
+	"link":             true,
+	"meta":             true,
+	"object":           true,
+	"script":           true,
+	"set":              true,
 }
 
 func compactLower(s string) string {
@@ -306,12 +312,30 @@ func hasUnsafeURI(val string) bool {
 }
 
 func hasUnsafeStyle(val string) bool {
+	if strings.ContainsRune(val, '\\') {
+		return true
+	}
 	c := compactLower(val)
-	return strings.Contains(c, "javascript:") ||
+	if strings.Contains(c, "javascript:") ||
 		strings.Contains(c, "vbscript:") ||
 		strings.Contains(c, "data:") ||
 		strings.Contains(c, "expression(") ||
-		strings.Contains(c, "@import")
+		strings.Contains(c, "@import") {
+		return true
+	}
+	rest := c
+	for {
+		idx := strings.Index(rest, "url(")
+		if idx < 0 {
+			break
+		}
+		after := strings.TrimLeft(rest[idx+len("url("):], `"'`)
+		if !strings.HasPrefix(after, "#") {
+			return true
+		}
+		rest = after
+	}
+	return false
 }
 
 func validateSVG(data []byte) error {
@@ -368,28 +392,22 @@ func validateSVG(data []byte) error {
 			if el == "style" {
 				styleDepth++
 			}
-			isAnim := el == "set" || el == "animate"
 			for _, a := range t.Attr {
 				attr := strings.ToLower(a.Name.Local)
 				if strings.HasPrefix(attr, "on") {
 					return errors.New("SVG event handler attributes are not allowed")
 				}
 				switch attr {
-				case "href", "src", "action", "formaction", "data":
-					if hasUnsafeURI(a.Value) {
+				case "src", "action", "formaction", "data":
+					return errors.New("SVG external link attributes are not allowed")
+				case "href":
+					trimmed := strings.TrimSpace(a.Value)
+					if !strings.HasPrefix(trimmed, "#") || hasUnsafeURI(trimmed) {
 						return errors.New("SVG contains an unsafe link")
 					}
 				case "style":
 					if hasUnsafeStyle(a.Value) {
 						return errors.New("SVG contains unsafe styling")
-					}
-				case "attributename":
-					if isAnim && strings.HasPrefix(compactLower(a.Value), "on") {
-						return errors.New("SVG event handler attributes are not allowed")
-					}
-				case "values", "to", "from", "by":
-					if isAnim && hasUnsafeURI(a.Value) {
-						return errors.New("SVG contains an unsafe link")
 					}
 				}
 			}
