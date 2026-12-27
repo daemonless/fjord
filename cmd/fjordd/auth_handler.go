@@ -729,14 +729,18 @@ func (g *authGate) logAuthStart() {
 // doubles the wait, up to signinMaxWait. In memory: a restart forgets.
 
 const (
-	signinFreeTries = 5
-	signinMaxWait   = 5 * time.Minute
-	signinMaxGlobal = 8
+	signinFreeTries       = 5
+	signinGlobalFreeTries = 20
+	signinGlobalWindow    = 15 * time.Minute
+	signinMaxWait         = 5 * time.Minute
+	signinMaxGlobal       = 8
+	signinMaxTrackedAddrs = 4096
 )
 
 type signinLimit struct {
 	mu       sync.Mutex
 	m        map[string]*signinTries
+	global   signinTries
 	inFlight map[string]bool
 	sem      chan struct{}
 	now      func() time.Time
@@ -803,10 +807,17 @@ func (l *signinLimit) wait(addr string) time.Duration {
 	key := limitKey(addr)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := l.now()
+	var d time.Duration
 	if t := l.m[key]; t != nil {
-		return t.until.Sub(l.now())
+		if w := t.until.Sub(now); w > d {
+			d = w
+		}
 	}
-	return 0
+	if w := l.global.until.Sub(now); w > d {
+		d = w
+	}
+	return d
 }
 
 func (l *signinLimit) fail(addr string) int {
@@ -817,6 +828,13 @@ func (l *signinLimit) fail(addr string) int {
 	for a, t := range l.m {
 		if now.Sub(t.last) > 24*time.Hour {
 			delete(l.m, a)
+		}
+	}
+	if len(l.m) >= signinMaxTrackedAddrs {
+		for a, t := range l.m {
+			if a != key && !t.until.After(now) {
+				delete(l.m, a)
+			}
 		}
 	}
 	t := l.m[key]
@@ -830,6 +848,15 @@ func (l *signinLimit) fail(addr string) int {
 		d := time.Second << min(t.n-signinFreeTries, 10)
 		t.until = now.Add(min(d, signinMaxWait))
 	}
+	if !l.global.last.IsZero() && now.Sub(l.global.last) > signinGlobalWindow {
+		l.global = signinTries{}
+	}
+	l.global.n++
+	l.global.last = now
+	if l.global.n >= signinGlobalFreeTries {
+		d := time.Second << min(l.global.n-signinGlobalFreeTries, 10)
+		l.global.until = now.Add(min(d, signinMaxWait))
+	}
 	return t.n
 }
 
@@ -838,6 +865,7 @@ func (l *signinLimit) ok(addr string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.m, key)
+	l.global = signinTries{}
 }
 
 // passwdCommand is how to run fjordd passwd for this daemon: an interactive

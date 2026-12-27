@@ -913,6 +913,23 @@ func (c *cliClient) runExecSession(ctx context.Context, stackName, container str
 	return <-done
 }
 
+var allowHTTPSocketTimeout = 10 * time.Second
+
+func isStoppedDaemonSocketErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	for u := err; u != nil; u = errors.Unwrap(u) {
+		if os.IsNotExist(u) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *cliClient) cmdAllowHTTP(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("allow-http", flag.ContinueOnError)
 	fs.SetOutput(c.stderr)
@@ -951,7 +968,7 @@ func (c *cliClient) cmdAllowHTTP(ctx context.Context, args []string) error {
 	sockPath := envOr("FJORD_SOCKET", filepath.Join(fjordRoot, "fjordd.sock"))
 	sockClient := &cliClient{
 		http: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout: allowHTTPSocketTimeout,
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 					var d net.Dialer
@@ -980,6 +997,9 @@ func (c *cliClient) cmdAllowHTTP(ctx context.Context, args []string) error {
 	}
 	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
 		return fmt.Errorf("cannot connect to fjordd socket %s: %w (run as root)", sockPath, err)
+	}
+	if !isStoppedDaemonSocketErr(err) {
+		return fmt.Errorf("fjordd socket %s did not respond (%w); the daemon appears busy or unreachable, so settings.json was not modified (retry or stop fjordd first)", sockPath, err)
 	}
 
 	if _, statErr := os.Stat(fjordRoot); errors.Is(statErr, os.ErrNotExist) {

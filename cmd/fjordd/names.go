@@ -751,11 +751,7 @@ func (s *server) handleNames(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		// The address this browser uses is the one a provider should show
 		// as the way back here.
-		if o := s.trustedRequestOrigin(r); o != "" {
-			s.helloMu.Lock()
-			s.origin = o
-			s.helloMu.Unlock()
-		}
+		s.recordOrigin(r)
 		writeJSONValue(w, s.namesState(ctx))
 	case http.MethodPost:
 		s.addNames(w, r)
@@ -958,8 +954,8 @@ func (p *provider) sendIconBytes(ctx context.Context, h *providerHost, b []byte)
 	if len(b) == 0 {
 		return
 	}
-	if len(b) > 256<<10 {
-		log.Printf("[names] %s: icon exceeds 256 KB limit, skipped", h.Name)
+	if len(b) > maxStackIconBytes {
+		log.Printf("[names] %s: icon exceeds %d KB limit, skipped", h.Name, maxStackIconBytes>>10)
 		return
 	}
 	sum := sha256.Sum256(b)
@@ -979,6 +975,138 @@ func (p *provider) sendIconBytes(ctx context.Context, h *providerHost, b []byte)
 
 // hostIPv4sFn is overridden in tests to supply deterministic host addresses.
 var hostIPv4sFn = hostIPv4s
+
+// hostSubnetsFn is overridden in tests to supply deterministic host subnets.
+var hostSubnetsFn = hostSubnets
+
+type unverifiedTargetKey struct {
+	base   string
+	hostID string
+}
+
+type unverifiedTargetEntry struct {
+	stackName string
+	target    targetCandidate
+}
+
+// unverifiedTargets tracks proxy targets committed on a final retry before the
+// container started listening, so a subsequent sync reprobes TLS scheme flags
+// once the app answers and clears the mark once verified.
+var unverifiedTargets struct {
+	sync.Mutex
+	byHost map[unverifiedTargetKey]unverifiedTargetEntry
+}
+
+func isTargetUnverified(base, hostID, addr string, port int) bool {
+	if base == "" || hostID == "" {
+		return false
+	}
+	unverifiedTargets.Lock()
+	e, ok := unverifiedTargets.byHost[unverifiedTargetKey{base: base, hostID: hostID}]
+	unverifiedTargets.Unlock()
+	return ok && e.target.Address == addr && e.target.Port == port
+}
+
+func markTargetUnverified(base, hostID, stackName string, tc targetCandidate) {
+	if base == "" || hostID == "" {
+		return
+	}
+	unverifiedTargets.Lock()
+	if unverifiedTargets.byHost == nil {
+		unverifiedTargets.byHost = map[unverifiedTargetKey]unverifiedTargetEntry{}
+	}
+	unverifiedTargets.byHost[unverifiedTargetKey{base: base, hostID: hostID}] = unverifiedTargetEntry{
+		stackName: stackName,
+		target:    tc,
+	}
+	unverifiedTargets.Unlock()
+}
+
+func clearTargetUnverified(base, hostID string) {
+	if base == "" || hostID == "" {
+		return
+	}
+	unverifiedTargets.Lock()
+	delete(unverifiedTargets.byHost, unverifiedTargetKey{base: base, hostID: hostID})
+	unverifiedTargets.Unlock()
+}
+
+func clearStackUnverifiedTargets(stackName string) {
+	if stackName == "" {
+		return
+	}
+	unverifiedTargets.Lock()
+	for k, v := range unverifiedTargets.byHost {
+		if v.stackName == stackName {
+			delete(unverifiedTargets.byHost, k)
+		}
+	}
+	unverifiedTargets.Unlock()
+}
+
+func hasUnverifiedTargets(stackName string) bool {
+	if stackName == "" {
+		return false
+	}
+	unverifiedTargets.Lock()
+	defer unverifiedTargets.Unlock()
+	for _, v := range unverifiedTargets.byHost {
+		if v.stackName == stackName {
+			return true
+		}
+	}
+	return false
+}
+
+func isLoopbackHost(host string) bool {
+	h := normalizeHostHeader(host)
+	if h == "" {
+		return false
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+func isLoopbackOrigin(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return isLoopbackHost(u.Host)
+}
+
+func (s *server) recordOrigin(r *http.Request) {
+	if r == nil || isLocalSocket(r) {
+		return
+	}
+	o := s.trustedRequestOrigin(r)
+	if o == "" {
+		return
+	}
+	host := normalizeHostHeader(r.Host)
+	if host == "" {
+		return
+	}
+	if net.ParseIP(host) != nil && !s.isOwnOrLoopbackIP(host) {
+		return
+	}
+	loopback := isLoopbackHost(host)
+	if loopback {
+		if sh := loadSettings(s.fjordRoot).SelfHTTPS; sh != nil && sh.Enabled && sh.Hostname != "" {
+			return
+		}
+	}
+	s.helloMu.Lock()
+	if !loopback || s.origin == "" || isLoopbackOrigin(s.origin) {
+		s.origin = o
+	}
+	s.helloMu.Unlock()
+}
 
 // hostIPv4s is this host's own IPv4 addresses, loopback left out.
 func hostIPv4s() []string {
@@ -1161,6 +1289,7 @@ func (p *provider) forget(ctx context.Context, key string) error {
 			if _, err := p.call(ctx, "DELETE", "/api/v1/hosts/"+url.PathEscape(h.ID), nil, nil); err != nil {
 				return err
 			}
+			clearTargetUnverified(p.base, h.ID)
 		}
 	}
 	return nil
@@ -1169,6 +1298,7 @@ func (p *provider) forget(ctx context.Context, key string) error {
 // forgetNamesAfterDelete is the delete hook: a deleted app's name goes too.
 // Best effort and in the background; the delete has already succeeded.
 func (s *server) forgetNamesAfterDelete(stackName string) {
+	clearStackUnverifiedTargets(stackName)
 	hadPin := false
 	if stackName != "" && !strings.ContainsAny(stackName, `/\`) {
 		if _, err := os.Stat(filepath.Join(s.fjordRoot, "secrets", "names-"+stackName+".json")); err == nil {
@@ -1349,17 +1479,38 @@ func (s *server) syncTargetsAttempt(ctx context.Context, st *stack.Stack, status
 	return p.syncStackAttempt(ctx, st, status, finalTry)
 }
 
-// syncStack re-points every name of one stack that no longer matches
-// where the app is.
-func (p *provider) syncStack(ctx context.Context, st *stack.Stack, status engine.StackStatus) error {
-	return p.syncStackAttempt(ctx, st, status, true)
+// syncStackIcon pushes or clears a stack's icon on the names provider without
+// probing host ports or altering target addresses. Used when an icon changes
+// while the stack is not running.
+func (s *server) syncStackIcon(st *stack.Stack) {
+	if st == nil {
+		return
+	}
+	stackName := st.Name
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cur := st
+		if s.manager != nil {
+			if fresh, err := s.manager.Get(stackName); err == nil && fresh != nil {
+				cur = fresh
+			}
+		}
+		p, err := s.findProvider(ctx)
+		if err != nil || p == nil {
+			return
+		}
+		if err := p.syncStackIconOnly(ctx, cur); err != nil {
+			log.Printf("[names] %s: %v", stackName, err)
+		}
+	}()
 }
 
-func (p *provider) syncStackAttempt(ctx context.Context, st *stack.Stack, status engine.StackStatus, finalTry bool) error {
+func (p *provider) pinnedHosts(ctx context.Context) ([]providerHost, error) {
 	if p.pin == nil {
 		ps, _, err := p.status(ctx)
 		if err != nil || !ps.Setup.Complete {
-			return err
+			return nil, err
 		}
 	}
 	hosts, err := p.hosts(ctx)
@@ -1367,10 +1518,67 @@ func (p *provider) syncStackAttempt(ctx context.Context, st *stack.Stack, status
 		// Its certificate changed (a new ending, or a reset): status()
 		// sorts the pin out; nobody has to open fjord's page for that.
 		if _, _, err := p.status(ctx); err != nil {
-			return err
+			return nil, err
 		}
 		hosts, err = p.hosts(ctx)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return hosts, nil
+}
+
+func (p *provider) syncStackIconOnly(ctx context.Context, st *stack.Stack) error {
+	hosts, err := p.pinnedHosts(ctx)
+	if err != nil {
+		return err
+	}
+	icon := stackIcon(st)
+	for _, h := range hosts {
+		key, ok := ownKey(h.Ref)
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(key, "/")
+		if name != st.Name {
+			continue
+		}
+		p.sendIcon(ctx, &h, icon)
+	}
+	return nil
+}
+
+func (p *provider) probeSingleTarget(
+	ctx context.Context,
+	key, addr string,
+	port int,
+	finalTry bool,
+	curHTTPS, curUntrusted bool,
+) (https, untrusted, verified bool, err error) {
+	_, pr, tried, code, err := p.probeTarget(ctx, []targetCandidate{{Address: addr, Port: port}})
+	switch {
+	case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
+		return curHTTPS, curUntrusted, true, nil
+	case err != nil:
+		return curHTTPS, curUntrusted, false, fmt.Errorf("%s is at %s:%d now, but probing failed: %v", key, addr, port, err)
+	case !pr.Reachable:
+		if !finalTry {
+			return curHTTPS, curUntrusted, false, fmt.Errorf("%s cannot reach %s", p.Stack, strings.Join(tried, " or "))
+		}
+		return curHTTPS, curUntrusted, false, nil
+	default:
+		return pr.HTTPS, pr.UntrustedCert, true, nil
+	}
+}
+
+// syncStack re-points every name of one stack that no longer matches
+// where the app is.
+func (p *provider) syncStack(ctx context.Context, st *stack.Stack, status engine.StackStatus) error {
+	return p.syncStackAttempt(ctx, st, status, true)
+}
+
+func (p *provider) syncStackAttempt(ctx context.Context, st *stack.Stack, status engine.StackStatus, finalTry bool) error {
+	hosts, err := p.pinnedHosts(ctx)
 	if err != nil {
 		return err
 	}
@@ -1388,11 +1596,15 @@ func (p *provider) syncStackAttempt(ctx context.Context, st *stack.Stack, status
 		// Names made before the provider took icons get one here: this
 		// runs on fjordd's first look at every running stack.
 		p.sendIcon(ctx, &h, icon)
+		if status.State != "" && status.State != "running" {
+			continue
+		}
 		addr, port := currentTarget(st, views, svc, h.Target.Port, ownAddress)
 		if port == 0 {
 			continue
 		}
 		https, untrusted := h.Target.HTTPS, h.Target.AcceptUntrusted
+		probed, verified := false, false
 		if addr == "" {
 			ownIPs := hostIPv4sFn()
 			fallbacks := directorFallbacks(st, views, svc)
@@ -1400,6 +1612,13 @@ func (p *provider) syncStackAttempt(ctx context.Context, st *stack.Stack, status
 			switch {
 			case slices.Contains(ownIPs, h.Target.Address):
 				addr = h.Target.Address
+				if port != h.Target.Port || isTargetUnverified(p.base, h.ID, addr, port) {
+					probed = true
+					https, untrusted, verified, err = p.probeSingleTarget(ctx, key, addr, port, finalTry, https, untrusted)
+					if err != nil {
+						return err
+					}
+				}
 			case slices.Contains(fallbacks, cur):
 				addr, port = cur.Address, cur.Port
 			case !wasFjordManagedAddr(st, h.Target.Address, ownIPs):
@@ -1420,32 +1639,34 @@ func (p *provider) syncStackAttempt(ctx context.Context, st *stack.Stack, status
 					hit, pr, tried, code, err := p.probeTarget(ctx, candidates)
 					switch {
 					case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
+						probed, verified = true, true
 						addr = h.Target.Address
 					case err != nil:
 						return fmt.Errorf("%s is at port %d now, but probing failed: %v", key, port, err)
 					case !pr.Reachable:
 						return fmt.Errorf("%s cannot reach %s", p.Stack, strings.Join(tried, " or "))
 					default:
+						probed, verified = true, true
 						addr, port = hit.Address, hit.Port
 						https, untrusted = pr.HTTPS, pr.UntrustedCert
 					}
 				}
 			}
-		} else if addr != h.Target.Address || port != h.Target.Port {
-			_, pr, tried, code, err := p.probeTarget(ctx, []targetCandidate{{Address: addr, Port: port}})
-			switch {
-			case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
-			case err != nil:
-				return fmt.Errorf("%s is at %s:%d now, but probing failed: %v", key, addr, port, err)
-			case !pr.Reachable:
-				if !finalTry {
-					return fmt.Errorf("%s cannot reach %s", p.Stack, strings.Join(tried, " or "))
-				}
-			default:
-				https, untrusted = pr.HTTPS, pr.UntrustedCert
+		} else if addr != h.Target.Address || port != h.Target.Port || isTargetUnverified(p.base, h.ID, addr, port) {
+			probed = true
+			https, untrusted, verified, err = p.probeSingleTarget(ctx, key, addr, port, finalTry, https, untrusted)
+			if err != nil {
+				return err
 			}
 		}
 		if addr == h.Target.Address && port == h.Target.Port && https == h.Target.HTTPS && untrusted == h.Target.AcceptUntrusted {
+			if probed {
+				if verified {
+					clearTargetUnverified(p.base, h.ID)
+				} else {
+					markTargetUnverified(p.base, h.ID, st.Name, targetCandidate{Address: addr, Port: port})
+				}
+			}
 			continue
 		}
 		h.Target.Address, h.Target.Port = addr, port
@@ -1453,14 +1674,23 @@ func (p *provider) syncStackAttempt(ctx context.Context, st *stack.Stack, status
 		if _, err := p.call(ctx, "PUT", "/api/v1/hosts/"+url.PathEscape(h.ID), h.input(), nil); err != nil {
 			return fmt.Errorf("%s is at %s:%d now, but its name was not updated: %v", key, addr, port, err)
 		}
+		if probed {
+			if verified {
+				clearTargetUnverified(p.base, h.ID)
+			} else {
+				markTargetUnverified(p.base, h.ID, st.Name, targetCandidate{Address: addr, Port: port})
+			}
+		} else {
+			clearTargetUnverified(p.base, h.ID)
+		}
 		log.Printf("[names] %s is at %s:%d now; its name follows", key, addr, port)
 	}
 	return nil
 }
 
 // wasFjordManagedAddr reports whether addr looks like an IP previously owned
-// by a Fjord-managed LAN network or an AppJail jail for st, rather than a
-// hostname (like nas.local) or a hand-edited external address.
+// by this host, a Fjord-managed LAN network, or an AppJail jail for st, rather
+// than a hostname (like nas.local) or a hand-edited external address.
 func wasFjordManagedAddr(st *stack.Stack, addr string, ownIPs []string) bool {
 	ip := net.ParseIP(addr)
 	if ip == nil {
@@ -1470,29 +1700,22 @@ func wasFjordManagedAddr(st *stack.Stack, addr string, ownIPs []string) bool {
 	if ip4 == nil {
 		return false
 	}
-	hasSubnetlessLAN := false
 	for _, n := range hostnet.List() {
-		if !ownAddress(n.Name) {
+		if !ownAddress(n.Name) || n.Subnet == "" {
 			continue
 		}
-		if n.Subnet != "" {
-			if hostnet.InSubnet(addr, n.Subnet) {
-				return true
-			}
-			continue
+		if hostnet.InSubnet(addr, n.Subnet) {
+			return true
 		}
-		hasSubnetlessLAN = true
 	}
-	if hasSubnetlessLAN {
-		for _, s := range hostSubnets() {
-			if s.Contains(ip4) {
-				return true
-			}
+	for _, s := range hostSubnetsFn() {
+		if s.Contains(ip4) {
+			return true
 		}
-		for _, own := range ownIPs {
-			if oip := net.ParseIP(own).To4(); oip != nil && oip[0] == ip4[0] && oip[1] == ip4[1] && oip[2] == ip4[2] {
-				return true
-			}
+	}
+	for _, own := range ownIPs {
+		if oip := net.ParseIP(own).To4(); oip != nil && oip[0] == ip4[0] && oip[1] == ip4[1] && oip[2] == ip4[2] {
+			return true
 		}
 	}
 	return st != nil && st.Director != "" && ip4.IsPrivate()

@@ -75,8 +75,8 @@ func parseBPFFrames(buf []byte, align, minHdr, capOff, hlenOff int, visit func([
 		if off+capOff+4 > len(buf) || off+hlenOff+2 > len(buf) {
 			return false
 		}
-		caplen := int(binary.LittleEndian.Uint32(buf[off+capOff : off+capOff+4]))
-		hdrlen := int(binary.LittleEndian.Uint16(buf[off+hlenOff : off+hlenOff+2]))
+		caplen := int(binary.NativeEndian.Uint32(buf[off+capOff : off+capOff+4]))
+		hdrlen := int(binary.NativeEndian.Uint16(buf[off+hlenOff : off+hlenOff+2]))
 		if hdrlen < minHdr || caplen < 0 || off+hdrlen > len(buf) || caplen > len(buf)-(off+hdrlen) {
 			return false
 		}

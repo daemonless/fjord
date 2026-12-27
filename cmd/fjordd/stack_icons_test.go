@@ -599,3 +599,29 @@ func TestDashboardIconsRefusesHTTPSDowngrade(t *testing.T) {
 		t.Fatal("expected https->http redirect to be rejected")
 	}
 }
+
+func TestSendIconBytesMatchesMaxStackIconBytes(t *testing.T) {
+	f := newFakeProxy(t, "k")
+	f.complete = true
+	p := &provider{
+		Stack:   "proxy",
+		base:    f.srv.URL,
+		key:     "k",
+		pinPath: filepath.Join(t.TempDir(), "pin.json"),
+	}
+	var h providerHost
+	h.ID, h.Name = "h1", "bigicon"
+
+	ctx := context.Background()
+	over := append(append([]byte{}, pngMagicBytes...), bytes.Repeat([]byte{'x'}, maxStackIconBytes)...)
+	p.sendIconBytes(ctx, &h, over)
+	if len(f.icons["h1"]) != 0 {
+		t.Fatalf("oversized icon (%d bytes) should be skipped", len(over))
+	}
+
+	at300KB := append(append([]byte{}, pngMagicBytes...), bytes.Repeat([]byte{'y'}, 300<<10)...)
+	p.sendIconBytes(ctx, &h, at300KB)
+	if !bytes.Equal(f.icons["h1"], at300KB) {
+		t.Fatalf("300 KB icon was not sent: got %d bytes, want %d", len(f.icons["h1"]), len(at300KB))
+	}
+}

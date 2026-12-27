@@ -16,6 +16,8 @@ const (
 	arpProbeInterval = 500 * time.Millisecond
 	arpProbeTotal    = 1000 * time.Millisecond
 	arpReadSlice     = 100 * time.Millisecond
+	bpfReqBufLen     = 4096
+	bpfMaxReadBuf    = 4 << 20
 )
 
 // CanCheck reports whether /dev/bpf can be opened for L2 ARP probing.
@@ -51,6 +53,13 @@ func Answers(ctx context.Context, iface, ip string) (held, checked bool) {
 	}
 	defer syscall.Close(fd)
 
+	// Request a small read buffer before BIOCSETIF so hosts tuned with a large
+	// net.bpf.bufsize (>= 1 MiB) do not fail BIOCGBLEN or over-allocate per probe.
+	blen := uint32(bpfReqBufLen)
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), syscall.BIOCSBLEN, uintptr(unsafe.Pointer(&blen))); errno != 0 {
+		return false, false
+	}
+
 	var ifr [32]byte
 	copy(ifr[:16], iface)
 	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), syscall.BIOCSETIF, uintptr(unsafe.Pointer(&ifr[0]))); errno != 0 {
@@ -84,8 +93,8 @@ func Answers(ctx context.Context, iface, ip string) (held, checked bool) {
 		return false, false
 	}
 
-	var blen uint32
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), syscall.BIOCGBLEN, uintptr(unsafe.Pointer(&blen))); errno != 0 || blen == 0 || blen > syscall.BPF_MAXBUFSIZE {
+	blen = 0
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), syscall.BIOCGBLEN, uintptr(unsafe.Pointer(&blen))); errno != 0 || blen == 0 || blen > bpfMaxReadBuf {
 		return false, false
 	}
 

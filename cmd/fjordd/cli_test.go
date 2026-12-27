@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -487,5 +488,88 @@ func TestCLIAllowHTTPOnlineAndOffline(t *testing.T) {
 	raw, _ := os.ReadFile(settingsPath(corruptRoot))
 	if string(raw) != "{bad json" {
 		t.Fatalf("corrupt settings.json was overwritten: %q", string(raw))
+	}
+}
+
+func TestCLIAllowHTTPTimeoutDoesNotFallbackOffline(t *testing.T) {
+	oldTimeout := allowHTTPSocketTimeout
+	allowHTTPSocketTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { allowHTTPSocketTimeout = oldTimeout })
+
+	sockDir, err := os.MkdirTemp("/tmp", "fjord-cli-timeout-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "fjordd.sock")
+
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unblock := make(chan struct{})
+	var acceptWG sync.WaitGroup
+	acceptWG.Add(1)
+	go func() {
+		defer acceptWG.Done()
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		<-unblock
+	}()
+	t.Cleanup(func() {
+		close(unblock)
+		ln.Close()
+		acceptWG.Wait()
+	})
+
+	root := t.TempDir()
+	if err := saveSettings(root, savedSettings{
+		SelfHTTPS: &SelfHTTPSSettings{
+			Enabled:      true,
+			Name:         "fjord",
+			Hostname:     "fjord.apps.test",
+			HostID:       "h1",
+			RequireHTTPS: true,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("FJORD_SOCKET", sockPath)
+	t.Setenv("FJORD_URL", "")
+	var outBuf, errBuf bytes.Buffer
+	code := runCLI([]string{"fjord", "allow-http", "--data-dir", root}, strings.NewReader(""), &outBuf, &errBuf)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit on live socket timeout; stdout=%q stderr=%q", outBuf.String(), errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "settings.json was not modified") {
+		t.Errorf("stderr = %q, want actionable busy/unreachable message", errBuf.String())
+	}
+	if got := loadSettings(root).SelfHTTPS; got == nil || !got.RequireHTTPS {
+		t.Fatalf("settings.json was mutated despite live socket timeout: %+v", got)
+	}
+
+	// Verify a stale socket (ECONNREFUSED) still falls back to offline editing.
+	staleSock := filepath.Join(sockDir, "stale.sock")
+	staleLn, err := net.Listen("unix", staleSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate fd and close listener? On Unix, net.UnixListener.SetUnlinkOnClose(false) keeps the stale socket file.
+	staleLn.(*net.UnixListener).SetUnlinkOnClose(false)
+	staleLn.Close()
+
+	t.Setenv("FJORD_SOCKET", staleSock)
+	outBuf.Reset()
+	errBuf.Reset()
+	code = runCLI([]string{"fjord", "allow-http", "--data-dir", root}, strings.NewReader(""), &outBuf, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected offline fallback on ECONNREFUSED stale socket; code=%d out=%q err=%q", code, outBuf.String(), errBuf.String())
+	}
+	if got := loadSettings(root).SelfHTTPS; got == nil || got.RequireHTTPS {
+		t.Fatalf("expected RequireHTTPS=false after ECONNREFUSED fallback: %+v", got)
 	}
 }

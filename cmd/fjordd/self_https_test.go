@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/stack"
 )
 
@@ -88,6 +89,7 @@ func setupSelfHTTPSTestServer(t *testing.T, authMode, trustedProxy string) (*ser
 
 func wireFakeProxyForSelfHTTPS(t *testing.T, f *fakeProxy, rejectSelfAddr string) {
 	t.Helper()
+	var mu sync.Mutex
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+f.key {
@@ -121,7 +123,10 @@ func wireFakeProxyForSelfHTTPS(t *testing.T, f *fakeProxy, rejectSelfAddr string
 			return
 		}
 		if r.Method == http.MethodGet {
-			json.NewEncoder(w).Encode(map[string]any{"hosts": f.list})
+			mu.Lock()
+			list := append([]providerHost(nil), f.list...)
+			mu.Unlock()
+			json.NewEncoder(w).Encode(map[string]any{"hosts": list})
 			return
 		}
 		if r.Method == http.MethodPost {
@@ -149,7 +154,9 @@ func wireFakeProxyForSelfHTTPS(t *testing.T, f *fakeProxy, rejectSelfAddr string
 			h.OwnOrigin = in.OwnOrigin
 			h.Target = in.Target
 			h.URL = "https://" + in.Name + ".apps.test"
+			mu.Lock()
 			f.list = append(f.list, h)
+			mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(h)
 			return
@@ -168,15 +175,52 @@ func wireFakeProxyForSelfHTTPS(t *testing.T, f *fakeProxy, rejectSelfAddr string
 				n, _ := r.Body.Read(b)
 				b = b[:n]
 			}
+			mu.Lock()
 			if f.icons == nil {
 				f.icons = map[string][]byte{}
 			}
 			f.icons[id] = b
+			mu.Unlock()
 			json.NewEncoder(w).Encode(map[string]any{"id": id, "icon": "abc.svg"})
 			return
 		}
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/hosts/")
+		if r.Method == http.MethodPut {
+			var in struct {
+				Name      string `json:"name"`
+				Access    string `json:"access"`
+				Ref       string `json:"ref"`
+				OwnOrigin bool   `json:"ownOrigin"`
+				Target    struct {
+					Address         string `json:"address"`
+					Port            int    `json:"port"`
+					HTTPS           bool   `json:"https"`
+					AcceptUntrusted bool   `json:"acceptUntrusted"`
+				} `json:"target"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				w.WriteHeader(400)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for i := range f.list {
+				if f.list[i].ID == id {
+					f.list[i].Name = in.Name
+					f.list[i].Access = in.Access
+					f.list[i].Ref = in.Ref
+					f.list[i].OwnOrigin = in.OwnOrigin
+					f.list[i].Target = in.Target
+					f.list[i].URL = "https://" + in.Name + ".apps.test"
+					json.NewEncoder(w).Encode(f.list[i])
+					return
+				}
+			}
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if r.Method == http.MethodDelete {
-			id := strings.TrimPrefix(r.URL.Path, "/api/v1/hosts/")
+			mu.Lock()
 			f.deleted = append(f.deleted, id)
 			var kept []providerHost
 			for _, h := range f.list {
@@ -185,6 +229,7 @@ func wireFakeProxyForSelfHTTPS(t *testing.T, f *fakeProxy, rejectSelfAddr string
 				}
 			}
 			f.list = kept
+			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -892,5 +937,329 @@ func TestSelfHTTPSStaleProxySyncAfterUnlink(t *testing.T) {
 
 	if srv.auth.hasTrustedProxies() {
 		t.Fatal("stale proxy sync resurrected dynamic trusted proxies after clearSelfHTTPSRuntime")
+	}
+}
+
+func TestSelfHTTPSProxyIPChangeUpdatesDynProxiesAndSettings(t *testing.T) {
+	srv, f, h, tok := setupSelfHTTPSTestServer(t, "password", "")
+	wireFakeProxyForSelfHTTPS(t, f, "")
+	if err := savePinForTest(srv.fjordRoot, f); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	curProxyIP := "10.88.0.50"
+	srv.selfHTTPS.proxyAddrsFn = func(context.Context, *provider) []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return []string{curProxyIP}
+	}
+
+	// Publish and confirm RequireHTTPS while proxy is on 10.88.0.50.
+	w := doReq(h, http.MethodPost, "/api/settings/self-https", "192.168.10.20:3567", `{"name":"fjord"}`, tok, "192.168.10.50", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("publish: %d %s", w.Code, w.Body.String())
+	}
+	w = doReq(h, http.MethodPost, "/api/settings/self-https/require", "192.168.10.20:3567", `{"require":true}`, tok, "192.168.10.50", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("require: %d %s", w.Code, w.Body.String())
+	}
+	w = doReq(h, http.MethodPost, "/api/settings/self-https/confirm", "fjord.apps.test", `{}`, tok, "10.88.0.50", map[string]string{
+		"X-Forwarded-Proto": "https",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", w.Code, w.Body.String())
+	}
+
+	// Unchanged ProxyAddrs must NOT rewrite settings.json unnecessarily.
+	past := time.Now().Add(-10 * time.Second).Truncate(time.Second)
+	if err := os.Chtimes(settingsPath(srv.fjordRoot), past, past); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.syncSelfHTTPS(context.Background()); err != nil {
+		t.Fatalf("syncSelfHTTPS unchanged: %v", err)
+	}
+	fi, err := os.Stat(settingsPath(srv.fjordRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.ModTime().Equal(past) {
+		t.Fatalf("settings.json was rewritten even though ProxyAddrs did not change: mtime=%v want=%v", fi.ModTime(), past)
+	}
+
+	// Verify events.go containerAddrsKey detects internal bridge IP changes.
+	st1 := engine.StackStatus{Containers: []engine.ContainerStatus{{Name: "proxy_1", Addresses: map[string]string{"podman": "10.88.0.50"}}}}
+	st2 := engine.StackStatus{Containers: []engine.ContainerStatus{{Name: "proxy_1", Addresses: map[string]string{"podman": "10.88.0.51"}}}}
+	if containerAddrsKey(st1) == containerAddrsKey(st2) {
+		t.Fatalf("containerAddrsKey failed to detect bridge IP change: %q", containerAddrsKey(st1))
+	}
+
+	// Simulate proxy container restarting onto a new bridge IP 10.88.0.51.
+	mu.Lock()
+	curProxyIP = "10.88.0.51"
+	mu.Unlock()
+	if err := srv.syncSelfHTTPS(context.Background()); err != nil {
+		t.Fatalf("syncSelfHTTPS after proxy IP change: %v", err)
+	}
+
+	// Persisted ProxyAddrs and runtime dynProxies must both reflect 10.88.0.51.
+	disk := loadSettings(srv.fjordRoot).SelfHTTPS
+	if disk == nil || !slices.Equal(disk.ProxyAddrs, []string{"10.88.0.51"}) {
+		t.Fatalf("persisted ProxyAddrs = %+v, want [10.88.0.51]", disk)
+	}
+	// New proxy IP is trusted for HTTPS; old proxy IP is no longer trusted.
+	w = doReq(h, http.MethodGet, "/api/stacks", "fjord.apps.test", "", tok, "10.88.0.51", map[string]string{
+		"X-Forwarded-Proto": "https",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("request from new proxy IP 10.88.0.51: got %d (%s), want 200", w.Code, w.Body.String())
+	}
+	w = doReq(h, http.MethodGet, "/api/stacks", "fjord.apps.test", "", tok, "10.88.0.50", map[string]string{
+		"X-Forwarded-Proto": "https",
+	})
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("request from stale proxy IP 10.88.0.50: got %d, want 403", w.Code)
+	}
+}
+
+func TestSelfHTTPSHostIPChangeRepointsTargetWhileRequireHTTPSActive(t *testing.T) {
+	srv, f, h, tok := setupSelfHTTPSTestServer(t, "password", "")
+	wireFakeProxyForSelfHTTPS(t, f, "")
+	if err := savePinForTest(srv.fjordRoot, f); err != nil {
+		t.Fatal(err)
+	}
+
+	var ipMu sync.Mutex
+	hostIP := "192.168.10.20"
+	hostIPv4sFn = func() []string {
+		ipMu.Lock()
+		defer ipMu.Unlock()
+		return []string{hostIP}
+	}
+
+	// Publish and confirm RequireHTTPS while host LAN IP is 192.168.10.20.
+	w := doReq(h, http.MethodPost, "/api/settings/self-https", "192.168.10.20:3567", `{"name":"fjord"}`, tok, "192.168.10.50", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("publish: %d %s", w.Code, w.Body.String())
+	}
+	w = doReq(h, http.MethodPost, "/api/settings/self-https/require", "192.168.10.20:3567", `{"require":true}`, tok, "192.168.10.50", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("require: %d %s", w.Code, w.Body.String())
+	}
+	w = doReq(h, http.MethodPost, "/api/settings/self-https/confirm", "fjord.apps.test", `{}`, tok, "10.88.0.50", map[string]string{
+		"X-Forwarded-Proto": "https",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", w.Code, w.Body.String())
+	}
+	if !srv.isRequireHTTPSEnforced() {
+		t.Fatal("expected RequireHTTPS active")
+	}
+
+	// Simulate host LAN IP changing via DHCP to 192.168.10.42.
+	ipMu.Lock()
+	hostIP = "192.168.10.42"
+	ipMu.Unlock()
+
+	// Start periodic sync loop and verify it re-points fjord-self and stops cleanly on cancel.
+	ctx, cancel := context.WithCancel(context.Background())
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		srv.runSelfHTTPSSyncLoop(ctx, 15*time.Millisecond)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p := srv.linkedProvider()
+		hosts, err := p.hosts(context.Background())
+		if err == nil && len(hosts) == 1 && hosts[0].Target.Address == "192.168.10.42" && hosts[0].Target.Port == 3567 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-loopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runSelfHTTPSSyncLoop did not stop on context cancel")
+	}
+
+	p := srv.linkedProvider()
+	hosts, err := p.hosts(context.Background())
+	if err != nil {
+		t.Fatalf("hosts: %v", err)
+	}
+	if len(hosts) != 1 || hosts[0].Target.Address != "192.168.10.42" || hosts[0].Target.Port != 3567 || !hosts[0].OwnOrigin {
+		t.Fatalf("fjord-self target was not updated: %+v", hosts)
+	}
+	if !srv.isRequireHTTPSEnforced() {
+		t.Fatal("RequireHTTPS should stay active after host IP sync")
+	}
+}
+
+func TestSelfHTTPSCustomStacksDirRecoveryHint(t *testing.T) {
+	srv, f, h, tok := setupSelfHTTPSTestServer(t, "password", "")
+	wireFakeProxyForSelfHTTPS(t, f, "")
+	if err := savePinForTest(srv.fjordRoot, f); err != nil {
+		t.Fatal(err)
+	}
+
+	w := doReq(h, http.MethodPost, "/api/settings/self-https", "192.168.10.20:3567", `{"name":"fjord"}`, tok, "192.168.10.50", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("publish: %d", w.Code)
+	}
+	w = doReq(h, http.MethodPost, "/api/settings/self-https/require", "192.168.10.20:3567", `{"require":true}`, tok, "192.168.10.50", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("require: %d", w.Code)
+	}
+
+	// Custom stacksDir prints --stacks-dir <dir> in JSON, HTML, and plain text 403 responses.
+	srv.stacksDir = "/srv/custom/stacks"
+	wantCmd := "fjord allow-http --stacks-dir /srv/custom/stacks"
+	if got := srv.allowHTTPCommand(); got != wantCmd {
+		t.Fatalf("allowHTTPCommand = %q, want %q", got, wantCmd)
+	}
+	jsonW := doReq(h, http.MethodGet, "/api/stacks", "192.168.10.20:3567", "", tok, "192.168.10.50", nil)
+	if jsonW.Code != http.StatusForbidden || !strings.Contains(jsonW.Body.String(), wantCmd) {
+		t.Fatalf("JSON 403 missing custom stacks-dir hint: code=%d body=%q", jsonW.Code, jsonW.Body.String())
+	}
+	htmlW := doReq(h, http.MethodGet, "/", "192.168.10.20:3567", "", tok, "192.168.10.50", map[string]string{"Accept": "text/html"})
+	if htmlW.Code != http.StatusForbidden || !strings.Contains(htmlW.Body.String(), "<code>"+wantCmd+"</code>") {
+		t.Fatalf("HTML 403 missing custom stacks-dir hint: code=%d body=%q", htmlW.Code, htmlW.Body.String())
+	}
+	plainW := doReq(h, http.MethodGet, "/", "192.168.10.20:3567", "", tok, "192.168.10.50", nil)
+	if plainW.Code != http.StatusForbidden || !strings.Contains(plainW.Body.String(), wantCmd) {
+		t.Fatalf("plain 403 missing custom stacks-dir hint: code=%d body=%q", plainW.Code, plainW.Body.String())
+	}
+
+	// Default stacksDir omits --stacks-dir.
+	srv.stacksDir = defaultStacksDir
+	if got := srv.allowHTTPCommand(); got != "fjord allow-http" {
+		t.Fatalf("default allowHTTPCommand = %q, want %q", got, "fjord allow-http")
+	}
+	defaultW := doReq(h, http.MethodGet, "/api/stacks", "192.168.10.20:3567", "", tok, "192.168.10.50", nil)
+	if defaultW.Code != http.StatusForbidden || strings.Contains(defaultW.Body.String(), "--stacks-dir") {
+		t.Fatalf("default stacksDir should not include --stacks-dir: %q", defaultW.Body.String())
+	}
+}
+
+func TestResolveProviderAddrsNonHostNetBridgeProxy(t *testing.T) {
+	oldHostIPs := hostIPv4sFn
+	hostIPv4sFn = func() []string { return []string{"192.168.10.20"} }
+	t.Cleanup(func() { hostIPv4sFn = oldHostIPs })
+
+	oldLookup := lookupHostIPsFn
+	lookupHostIPsFn = func(_ context.Context, host string) ([]net.IP, error) {
+		if host == "local-proxy.apps.test" {
+			return []net.IP{net.ParseIP("192.168.10.20")}, nil
+		}
+		return nil, nil
+	}
+	t.Cleanup(func() { lookupHostIPsFn = oldLookup })
+
+	gate, err := newAuthGate(t.TempDir(), ":3567", "password", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{auth: gate}
+
+	// Non-hostnet local reverse proxy stack: base resolves to host LAN IP,
+	// but stackAddrs holds only the container bridge IP. Must trust ONLY the
+	// container IP, never loopback or the host LAN IP.
+	bridgeProvider := &provider{
+		Stack:      "reverse-proxy",
+		base:       "https://local-proxy.apps.test:443",
+		stackAddrs: []string{"10.88.0.15"},
+	}
+	got := srv.resolveProviderAddrs(context.Background(), bridgeProvider)
+	if !slices.Equal(got, []string{"10.88.0.15"}) {
+		t.Fatalf("non-hostnet bridge proxy addrs = %v, want [10.88.0.15]", got)
+	}
+	gate.setDynamicProxies(got)
+
+	// Spoofed X-Forwarded-For from loopback or host LAN IP must be ignored.
+	for _, peer := range []string{"127.0.0.1:4444", "192.168.10.20:4444"} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = peer
+		r.Header.Set("X-Forwarded-For", "198.51.100.7")
+		wantPeer, _, _ := net.SplitHostPort(peer)
+		if addr := gate.clientAddr(r); addr != wantPeer {
+			t.Fatalf("peer %s spoofed clientAddr=%q, want %q", peer, addr, wantPeer)
+		}
+	}
+	// Real proxy container IP IS trusted.
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "10.88.0.15:4444"
+	r.Header.Set("X-Forwarded-For", "192.168.10.77")
+	if addr := gate.clientAddr(r); addr != "192.168.10.77" {
+		t.Fatalf("proxy container clientAddr=%q, want 192.168.10.77", addr)
+	}
+
+	// Host-networked local stack (providerEndpoint populates loopback + host IPs) keeps them.
+	hostNetProvider := &provider{
+		Stack:      "reverse-proxy",
+		base:       "https://192.168.10.20:8443",
+		stackAddrs: []string{"127.0.0.1", "::1", "192.168.10.20"},
+	}
+	gotHost := srv.resolveProviderAddrs(context.Background(), hostNetProvider)
+	for _, want := range []string{"127.0.0.1", "::1", "192.168.10.20"} {
+		if !slices.Contains(gotHost, want) {
+			t.Fatalf("hostnet local proxy missing %s: %v", want, gotHost)
+		}
+	}
+}
+
+func TestTrustedRequestOriginRejectsSocketAndForeignIP(t *testing.T) {
+	oldHostIPs := hostIPv4sFn
+	hostIPv4sFn = func() []string { return []string{"192.168.10.20"} }
+	t.Cleanup(func() { hostIPv4sFn = oldHostIPs })
+
+	gate, err := newAuthGate(t.TempDir(), ":3567", "password", "10.88.0.50")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{auth: gate}
+
+	// Local Unix socket (fjordd.sock) must always return "".
+	sockReq := httptest.NewRequest(http.MethodGet, "/api/names", nil)
+	sockReq.Host = "localhost"
+	sockReq = sockReq.WithContext(withLocalSocket(sockReq.Context()))
+	if got := srv.trustedRequestOrigin(sockReq); got != "" {
+		t.Fatalf("fjordd.sock trustedRequestOrigin = %q, want empty", got)
+	}
+
+	// Foreign IPv4, IPv6, and IPv4-mapped Host headers must return "".
+	for _, foreignHost := range []string{"1.2.3.4:3567", "1.2.3.4", "[2001:db8::1]:3567", "[::ffff:1.2.3.4]:3567"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/names", nil)
+		req.Host = foreignHost
+		req.RemoteAddr = "192.168.10.50:5555"
+		if got := srv.trustedRequestOrigin(req); got != "" {
+			t.Fatalf("foreign Host %q trustedRequestOrigin = %q, want empty", foreignHost, got)
+		}
+	}
+
+	// Own LAN IP and loopback IPs are accepted.
+	ownReq := httptest.NewRequest(http.MethodGet, "/api/names", nil)
+	ownReq.Host = "192.168.10.20:3567"
+	ownReq.RemoteAddr = "192.168.10.50:5555"
+	if got := srv.trustedRequestOrigin(ownReq); got != "http://192.168.10.20:3567" {
+		t.Fatalf("own IP trustedRequestOrigin = %q, want http://192.168.10.20:3567", got)
+	}
+
+	loReq := httptest.NewRequest(http.MethodGet, "/api/names", nil)
+	loReq.Host = "127.0.0.1:3567"
+	loReq.RemoteAddr = "127.0.0.1:5555"
+	if got := srv.trustedRequestOrigin(loReq); got != "http://127.0.0.1:3567" {
+		t.Fatalf("loopback IP trustedRequestOrigin = %q, want http://127.0.0.1:3567", got)
+	}
+
+	// Named host behind trusted HTTPS proxy returns https origin.
+	httpsReq := httptest.NewRequest(http.MethodGet, "/api/names", nil)
+	httpsReq.Host = "fjord.apps.test"
+	httpsReq.RemoteAddr = "10.88.0.50:5555"
+	httpsReq.Header.Set("X-Forwarded-Proto", "https")
+	if got := srv.trustedRequestOrigin(httpsReq); got != "https://fjord.apps.test" {
+		t.Fatalf("trusted HTTPS host trustedRequestOrigin = %q, want https://fjord.apps.test", got)
 	}
 }

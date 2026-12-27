@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -31,5 +32,40 @@ func TestLoadSettingsMigratesLegacyKeys(t *testing.T) {
 		if strings.Contains(string(b), old) {
 			t.Fatalf("legacy key %s survived a save: %s", old, b)
 		}
+	}
+}
+
+func TestUpdateSettingsCreatesFlockAndSerializes(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "nested-root")
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := updateSettings(root, func(st *savedSettings) {
+			st.DefaultEngine = "podman"
+		}); err != nil {
+			t.Errorf("update DefaultEngine: %v", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if err := updateSettings(root, func(st *savedSettings) {
+			st.Timezone = "UTC"
+		}); err != nil {
+			t.Errorf("update Timezone: %v", err)
+		}
+	}()
+	wg.Wait()
+
+	got := loadSettings(root)
+	if got.DefaultEngine != "podman" || got.Timezone != "UTC" {
+		t.Fatalf("concurrent updateSettings lost a field: %+v", got)
+	}
+	fi, err := os.Stat(settingsPath(root) + ".lock")
+	if err != nil {
+		t.Fatalf("settings.json.lock missing: %v", err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("settings.json.lock mode = %o, want 0600", fi.Mode().Perm())
 	}
 }
