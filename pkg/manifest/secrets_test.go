@@ -166,3 +166,58 @@ x-fjord:
 		t.Error("two calls generated the same base64 secret")
 	}
 }
+
+// `format: password` produces a 20-char password guaranteed to include
+// lowercase, uppercase, digit, and safe symbol characters, and takes
+// precedence over the default alphanumeric loginSecret when attached to
+// login.password.
+func TestMakeUpSecretsPasswordFormat(t *testing.T) {
+	m, err := Parse(`services:
+  app:
+    image: x
+x-fjord:
+  info:
+    id: app
+  login:
+    user: admin
+    password: ${ADMIN_PASSWORD}
+  variables:
+    - name: ADMIN_PASSWORD
+      type: secret
+      format: password
+    - name: API_PASSWORD
+      type: secret
+      format: password
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Variables[0].Format != "password" {
+		t.Fatalf("parsed Format = %q, want password", m.Variables[0].Format)
+	}
+
+	seen := map[string]bool{}
+	for i := 0; i < 64; i++ {
+		vals := map[string]string{}
+		m.MakeUpSecrets(vals)
+		for _, k := range []string{"ADMIN_PASSWORD", "API_PASSWORD"} {
+			p := vals[k]
+			if len(p) != 20 {
+				t.Fatalf("%s len = %d, want 20 (%q)", k, len(p), p)
+			}
+			if strings.Trim(p, passwordAll) != "" {
+				t.Fatalf("%s has unexpected chars: %q", k, p)
+			}
+			if !strings.ContainsAny(p, passwordLower) ||
+				!strings.ContainsAny(p, passwordUpper) ||
+				!strings.ContainsAny(p, passwordDigit) ||
+				!strings.ContainsAny(p, passwordSymbol) {
+				t.Fatalf("%s missing required character class: %q", k, p)
+			}
+			if seen[p] {
+				t.Fatalf("duplicate password generated: %q", p)
+			}
+			seen[p] = true
+		}
+	}
+}
