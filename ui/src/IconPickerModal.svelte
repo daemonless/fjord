@@ -6,13 +6,17 @@
   import { catalogIconItems, initial, loadAppIcons, tile } from './appIcons';
   import {
     MAX_ICON_BYTES,
+    OS_ICONS,
     arrayBufferToBase64,
+    browseDashboardIcons,
     buildOsIconSvg,
     dashboardIconPreviewUrl,
+    featuredDashboardIcons,
     filterCatalogIcons,
     filterDashboardIcons,
     filterOsIcons,
     iconExtensionForFile,
+    suggestDashboardIcons,
     svgToBase64,
     type CatalogIconItem,
     type DashboardIconItem,
@@ -34,6 +38,10 @@
   }>();
 
   let query = '';
+  let activeTab: 'all' | 'catalog' | 'os' | 'dashboard' = 'all';
+  let catalogLimit = 48;
+  let dashboardLimit = 48;
+  let listEl: HTMLDivElement | null = null;
   let loadingDashboard = true;
   let dashboardLoadError = '';
   let dashboardItems: DashboardIconItem[] = [];
@@ -43,6 +51,13 @@
   let brokenThumbs: Record<string, boolean> = {};
   let fileInput: HTMLInputElement | null = null;
   let prevFocus: HTMLElement | null = null;
+
+  function selectTab(next: 'all' | 'catalog' | 'os' | 'dashboard') {
+    activeTab = next;
+    if (next === 'catalog') catalogLimit = 48;
+    if (next === 'dashboard') dashboardLimit = 48;
+    if (listEl) listEl.scrollTop = 0;
+  }
 
   onMount(async () => {
     if (typeof document !== 'undefined') {
@@ -64,9 +79,21 @@
     if (prevFocus?.isConnected) prevFocus.focus();
   });
 
-  $: filteredCatalog = filterCatalogIcons($catalogIconItems, query, catalogAppId, 24, catalogOrigin);
+  $: trimmedQuery = query.trim();
+  $: allCatalogMatches = filterCatalogIcons($catalogIconItems, query, catalogAppId, Number.MAX_SAFE_INTEGER, catalogOrigin);
+  $: filteredCatalog = allCatalogMatches.slice(0, activeTab === 'all' && !trimmedQuery ? 18 : catalogLimit);
   $: filteredOs = filterOsIcons(query);
-  $: filteredDashboard = filterDashboardIcons(dashboardItems, query, 48);
+  $: suggestedDashboard = !trimmedQuery ? suggestDashboardIcons(dashboardItems, stackDisplayName || stackName, 6) : [];
+  $: featuredDashboard = !trimmedQuery ? featuredDashboardIcons(dashboardItems, 12) : [];
+  $: allDashboardMatches = trimmedQuery ? filterDashboardIcons(dashboardItems, query, Number.MAX_SAFE_INTEGER) : [];
+  $: filteredDashboard = trimmedQuery
+    ? allDashboardMatches.slice(0, dashboardLimit)
+    : browseDashboardIcons(dashboardItems, dashboardLimit);
+  $: hasAnySearchResult =
+    (activeTab === 'all' && (filteredCatalog.length > 0 || filteredOs.length > 0 || filteredDashboard.length > 0)) ||
+    (activeTab === 'catalog' && filteredCatalog.length > 0) ||
+    (activeTab === 'os' && filteredOs.length > 0) ||
+    (activeTab === 'dashboard' && filteredDashboard.length > 0);
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
@@ -222,7 +249,7 @@
           autofocus
           type="search"
           bind:value={query}
-          placeholder="Search icons"
+          placeholder="Search catalog, OS, and dashboard icons…"
           aria-label="Search icons"
           class="w-full bg-fjord-inset border border-fjord-border rounded-lg pl-9 pr-3 py-2 text-sm text-fjord-fg-body placeholder:text-fjord-fg-faint focus:outline-none focus:border-fjord-accent"
         />
@@ -244,117 +271,303 @@
       </button>
     </div>
 
+    <!-- Category filter tabs so every icon source is browsable without guessing search terms -->
+    <div class="flex flex-wrap items-center gap-1.5 mb-3 shrink-0" role="tablist" aria-label="Icon categories">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'all'}
+        on:click={() => selectTab('all')}
+        class="px-3 py-1 rounded-full text-xs font-medium transition-colors {activeTab === 'all'
+          ? 'bg-fjord-accent text-white'
+          : 'bg-fjord-bg border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg'}"
+      >
+        All
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'catalog'}
+        on:click={() => selectTab('catalog')}
+        class="px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 {activeTab === 'catalog'
+          ? 'bg-fjord-accent text-white'
+          : 'bg-fjord-bg border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg'}"
+      >
+        Catalog
+        <span class="text-[10px] opacity-75">{allCatalogMatches.length}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'os'}
+        on:click={() => selectTab('os')}
+        class="px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 {activeTab === 'os'
+          ? 'bg-fjord-accent text-white'
+          : 'bg-fjord-bg border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg'}"
+      >
+        OS
+        <span class="text-[10px] opacity-75">{trimmedQuery ? filteredOs.length : OS_ICONS.length}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === 'dashboard'}
+        on:click={() => selectTab('dashboard')}
+        class="px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 {activeTab === 'dashboard'
+          ? 'bg-fjord-accent text-white'
+          : 'bg-fjord-bg border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg'}"
+      >
+        Dashboard Icons
+        {#if !loadingDashboard && !dashboardLoadError}
+          <span class="text-[10px] opacity-75">{trimmedQuery ? allDashboardMatches.length : dashboardItems.length}</span>
+        {/if}
+      </button>
+    </div>
+
     {#if errorMsg}
       <div class="mb-3 px-3 py-2 rounded-lg bg-fjord-danger/10 border border-fjord-danger/30 text-xs text-fjord-danger shrink-0">
         {errorMsg}
       </div>
     {/if}
 
-    <div class="flex-1 overflow-y-auto space-y-5 pr-1 pb-4 min-h-48">
-      {#if filteredCatalog.length > 0}
-        <section>
-          <h4 class="text-xs font-semibold uppercase tracking-wide text-fjord-fg-muted mb-2">Catalog</h4>
-          <div class="grid grid-cols-4 sm:grid-cols-6 gap-2">
-            {#each filteredCatalog as item (item.id + ':' + (item.catalog || ''))}
-              {@const thumbKey = item.id + ':' + (item.catalog || '')}
-              <button
-                type="button"
-                disabled={saving}
-                on:click={() => pickCatalog(item)}
-                title={item.name}
-                class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-fjord-bg border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors disabled:opacity-40"
-              >
-                {#if !brokenCatalogThumbs[thumbKey]}
-                  <span class="icon-plate w-9 h-9 rounded-md flex items-center justify-center">
-                    <img
-                      src={item.icon}
-                      alt=""
-                      loading="lazy"
-                      draggable="false"
-                      on:error={() => (brokenCatalogThumbs = { ...brokenCatalogThumbs, [thumbKey]: true })}
-                      class="w-7 h-7 object-contain"
-                    />
-                  </span>
-                {:else}
-                  <span class="w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold tracking-tight text-white" style="background:{tile(item.name)}">
-                    {initial(item.name)}
-                  </span>
-                {/if}
-                <span class="w-full text-[11px] leading-tight text-fjord-fg-secondary line-clamp-2 text-center min-h-[28px] flex items-center justify-center">{item.name}</span>
-              </button>
-            {/each}
-          </div>
-        </section>
-      {/if}
-
-      {#if filteredOs.length > 0}
-        <section>
-          <h4 class="text-xs font-semibold uppercase tracking-wide text-fjord-fg-muted mb-2">OS Icons</h4>
-          <div class="grid grid-cols-4 sm:grid-cols-6 gap-2">
-            {#each filteredOs as item (item.id)}
-              <button
-                type="button"
-                disabled={saving}
-                on:click={() => pickOs(item)}
-                title={item.name}
-                class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-fjord-bg border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors disabled:opacity-40"
-              >
-                <span class="icon-plate w-9 h-9 rounded-md flex items-center justify-center">
-                  <svg viewBox="0 0 24 24" class="w-6 h-6" fill={item.color} aria-hidden="true">
-                    <path d={DISTRO_PATHS[item.id]} />
-                  </svg>
-                </span>
-                <span class="w-full text-[11px] leading-tight text-fjord-fg-secondary line-clamp-2 text-center min-h-[28px] flex items-center justify-center">{item.name}</span>
-              </button>
-            {/each}
-          </div>
-        </section>
-      {/if}
-
-      <section>
-        <h4 class="text-xs font-semibold uppercase tracking-wide text-fjord-fg-muted mb-2">Dashboard Icons</h4>
-        {#if loadingDashboard}
-          <div class="flex items-center gap-2 text-xs text-fjord-fg-dim py-2">
-            <Spinner size={14} /> Loading icon index…
-          </div>
-        {:else if dashboardLoadError}
-          <p class="text-xs text-fjord-fg-dim">{dashboardLoadError}</p>
-        {:else if !query.trim()}
-          <p class="text-xs text-fjord-fg-dim py-2">Type to search {dashboardItems.length} icons.</p>
-        {:else if filteredDashboard.length === 0}
-          <p class="text-xs text-fjord-fg-dim py-2">No dashboard icons match that search.</p>
-        {:else}
-          <div class="grid grid-cols-4 sm:grid-cols-6 gap-2">
-            {#each filteredDashboard as item (item.slug)}
-              <button
-                type="button"
-                disabled={saving}
-                on:click={() => pickDashboard(item)}
-                title={item.slug}
-                class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-fjord-bg border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors disabled:opacity-40"
-              >
-                {#if !brokenThumbs[item.slug]}
-                  <span class="icon-plate w-9 h-9 rounded-md flex items-center justify-center">
-                    <img
-                      src={dashboardIconPreviewUrl(item)}
-                      alt=""
-                      loading="lazy"
-                      draggable="false"
-                      on:error={() => (brokenThumbs = { ...brokenThumbs, [item.slug]: true })}
-                      class="w-7 h-7 object-contain"
-                    />
-                  </span>
-                {:else}
-                  <span class="w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold tracking-tight text-white" style="background:{tile(item.slug)}">
-                    {initial(item.slug)}
-                  </span>
-                {/if}
-                <span class="w-full text-[11px] text-fjord-fg-secondary truncate text-center">{item.slug}</span>
-              </button>
-            {/each}
-          </div>
+    <div bind:this={listEl} class="flex-1 overflow-y-auto space-y-5 pr-1 pb-4 min-h-48">
+      {#if trimmedQuery && !hasAnySearchResult && !loadingDashboard}
+        <div class="py-8 text-center">
+          <p class="text-sm text-fjord-fg-dim mb-2">No icons match "{trimmedQuery}".</p>
+          <button
+            type="button"
+            on:click={() => (query = '')}
+            class="px-3 py-1.5 rounded-lg text-xs font-medium border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:bg-fjord-bg transition-colors"
+          >
+            Clear search
+          </button>
+        </div>
+      {:else}
+        {#if !trimmedQuery && (activeTab === 'all' || activeTab === 'dashboard') && suggestedDashboard.length > 0}
+          <section>
+            <h4 class="text-xs font-semibold uppercase tracking-wide text-fjord-fg-muted mb-2">Suggested for {stackDisplayName}</h4>
+            <div class="grid grid-cols-4 sm:grid-cols-6 gap-2">
+              {#each suggestedDashboard as item (item.slug)}
+                <button
+                  type="button"
+                  disabled={saving}
+                  on:click={() => pickDashboard(item)}
+                  title={item.slug}
+                  class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-fjord-bg border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors disabled:opacity-40"
+                >
+                  {#if !brokenThumbs[item.slug]}
+                    <span class="icon-plate w-9 h-9 rounded-md flex items-center justify-center">
+                      <img
+                        src={dashboardIconPreviewUrl(item)}
+                        alt=""
+                        loading="lazy"
+                        draggable="false"
+                        on:error={() => (brokenThumbs = { ...brokenThumbs, [item.slug]: true })}
+                        class="w-7 h-7 object-contain"
+                      />
+                    </span>
+                  {:else}
+                    <span class="w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold tracking-tight text-white" style="background:{tile(item.slug)}">
+                      {initial(item.slug)}
+                    </span>
+                  {/if}
+                  <span class="w-full text-[11px] text-fjord-fg-secondary truncate text-center">{item.slug}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
         {/if}
-      </section>
+
+        {#if (activeTab === 'all' || activeTab === 'catalog') && filteredCatalog.length > 0}
+          <section>
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <h4 class="text-xs font-semibold uppercase tracking-wide text-fjord-fg-muted">Catalog</h4>
+              {#if activeTab === 'all' && allCatalogMatches.length > filteredCatalog.length}
+                <button
+                  type="button"
+                  on:click={() => selectTab('catalog')}
+                  class="text-xs font-medium text-fjord-accent hover:underline"
+                >
+                  Browse all {allCatalogMatches.length}
+                </button>
+              {/if}
+            </div>
+            <div class="grid grid-cols-4 sm:grid-cols-6 gap-2">
+              {#each filteredCatalog as item (item.id + ':' + (item.catalog || ''))}
+                {@const thumbKey = item.id + ':' + (item.catalog || '')}
+                <button
+                  type="button"
+                  disabled={saving}
+                  on:click={() => pickCatalog(item)}
+                  title={item.name}
+                  class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-fjord-bg border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors disabled:opacity-40"
+                >
+                  {#if !brokenCatalogThumbs[thumbKey]}
+                    <span class="icon-plate w-9 h-9 rounded-md flex items-center justify-center">
+                      <img
+                        src={item.icon}
+                        alt=""
+                        loading="lazy"
+                        draggable="false"
+                        on:error={() => (brokenCatalogThumbs = { ...brokenCatalogThumbs, [thumbKey]: true })}
+                        class="w-7 h-7 object-contain"
+                      />
+                    </span>
+                  {:else}
+                    <span class="w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold tracking-tight text-white" style="background:{tile(item.name)}">
+                      {initial(item.name)}
+                    </span>
+                  {/if}
+                  <span class="w-full text-[11px] leading-tight text-fjord-fg-secondary line-clamp-2 text-center min-h-[28px] flex items-center justify-center">{item.name}</span>
+                </button>
+              {/each}
+            </div>
+            {#if activeTab === 'catalog' && allCatalogMatches.length > filteredCatalog.length}
+              <div class="mt-3 text-center">
+                <button
+                  type="button"
+                  on:click={() => (catalogLimit += 48)}
+                  class="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-fjord-border bg-fjord-bg text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent transition-colors"
+                >
+                  Load more ({allCatalogMatches.length - filteredCatalog.length} remaining)
+                </button>
+              </div>
+            {/if}
+          </section>
+        {/if}
+
+        {#if (activeTab === 'all' || activeTab === 'os') && filteredOs.length > 0}
+          <section>
+            <h4 class="text-xs font-semibold uppercase tracking-wide text-fjord-fg-muted mb-2">OS Icons</h4>
+            <div class="grid grid-cols-4 sm:grid-cols-6 gap-2">
+              {#each filteredOs as item (item.id)}
+                <button
+                  type="button"
+                  disabled={saving}
+                  on:click={() => pickOs(item)}
+                  title={item.name}
+                  class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-fjord-bg border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors disabled:opacity-40"
+                >
+                  <span class="icon-plate w-9 h-9 rounded-md flex items-center justify-center">
+                    <svg viewBox="0 0 24 24" class="w-6 h-6" fill={item.color} aria-hidden="true">
+                      <path d={DISTRO_PATHS[item.id]} />
+                    </svg>
+                  </span>
+                  <span class="w-full text-[11px] leading-tight text-fjord-fg-secondary line-clamp-2 text-center min-h-[28px] flex items-center justify-center">{item.name}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
+        {/if}
+
+        {#if activeTab === 'all' || activeTab === 'dashboard'}
+          <section>
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <h4 class="text-xs font-semibold uppercase tracking-wide text-fjord-fg-muted">Dashboard Icons</h4>
+              {#if activeTab === 'all' && !trimmedQuery && !loadingDashboard && !dashboardLoadError && dashboardItems.length > 0}
+                <button
+                  type="button"
+                  on:click={() => selectTab('dashboard')}
+                  class="text-xs font-medium text-fjord-accent hover:underline"
+                >
+                  Browse all {dashboardItems.length}
+                </button>
+              {/if}
+            </div>
+            {#if loadingDashboard}
+              <div class="flex items-center gap-2 text-xs text-fjord-fg-dim py-2">
+                <Spinner size={14} /> Loading icon index…
+              </div>
+            {:else if dashboardLoadError}
+              <p class="text-xs text-fjord-fg-dim">{dashboardLoadError}</p>
+            {:else if activeTab === 'all' && !trimmedQuery}
+              <div class="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                {#each featuredDashboard as item (item.slug)}
+                  <button
+                    type="button"
+                    disabled={saving}
+                    on:click={() => pickDashboard(item)}
+                    title={item.slug}
+                    class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-fjord-bg border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors disabled:opacity-40"
+                  >
+                    {#if !brokenThumbs[item.slug]}
+                      <span class="icon-plate w-9 h-9 rounded-md flex items-center justify-center">
+                        <img
+                          src={dashboardIconPreviewUrl(item)}
+                          alt=""
+                          loading="lazy"
+                          draggable="false"
+                          on:error={() => (brokenThumbs = { ...brokenThumbs, [item.slug]: true })}
+                          class="w-7 h-7 object-contain"
+                        />
+                      </span>
+                    {:else}
+                      <span class="w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold tracking-tight text-white" style="background:{tile(item.slug)}">
+                        {initial(item.slug)}
+                      </span>
+                    {/if}
+                    <span class="w-full text-[11px] text-fjord-fg-secondary truncate text-center">{item.slug}</span>
+                  </button>
+                {/each}
+              </div>
+              {#if dashboardItems.length > featuredDashboard.length}
+                <div class="mt-3 text-center">
+                  <button
+                    type="button"
+                    on:click={() => selectTab('dashboard')}
+                    class="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-fjord-border bg-fjord-bg text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent transition-colors"
+                  >
+                    Browse all {dashboardItems.length} dashboard icons
+                  </button>
+                </div>
+              {/if}
+            {:else if filteredDashboard.length === 0}
+              <p class="text-xs text-fjord-fg-dim py-2">No dashboard icons match that search.</p>
+            {:else}
+              <div class="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                {#each filteredDashboard as item (item.slug)}
+                  <button
+                    type="button"
+                    disabled={saving}
+                    on:click={() => pickDashboard(item)}
+                    title={item.slug}
+                    class="flex flex-col items-center gap-1.5 p-2 rounded-lg bg-fjord-bg border border-fjord-border hover:border-fjord-accent focus-visible:border-fjord-accent transition-colors disabled:opacity-40"
+                  >
+                    {#if !brokenThumbs[item.slug]}
+                      <span class="icon-plate w-9 h-9 rounded-md flex items-center justify-center">
+                        <img
+                          src={dashboardIconPreviewUrl(item)}
+                          alt=""
+                          loading="lazy"
+                          draggable="false"
+                          on:error={() => (brokenThumbs = { ...brokenThumbs, [item.slug]: true })}
+                          class="w-7 h-7 object-contain"
+                        />
+                      </span>
+                    {:else}
+                      <span class="w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold tracking-tight text-white" style="background:{tile(item.slug)}">
+                        {initial(item.slug)}
+                      </span>
+                    {/if}
+                    <span class="w-full text-[11px] text-fjord-fg-secondary truncate text-center">{item.slug}</span>
+                  </button>
+                {/each}
+              </div>
+              {#if (trimmedQuery ? allDashboardMatches.length : dashboardItems.length) > filteredDashboard.length}
+                <div class="mt-3 text-center">
+                  <button
+                    type="button"
+                    on:click={() => (dashboardLimit += 48)}
+                    class="px-3.5 py-1.5 rounded-lg text-xs font-medium border border-fjord-border bg-fjord-bg text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-accent transition-colors"
+                  >
+                    Load more ({(trimmedQuery ? allDashboardMatches.length : dashboardItems.length) - filteredDashboard.length} remaining)
+                  </button>
+                </div>
+              {/if}
+            {/if}
+          </section>
+        {/if}
+      {/if}
     </div>
 
     <div class="flex items-center justify-between gap-3 mt-5 pt-4 border-t border-fjord-border shrink-0">

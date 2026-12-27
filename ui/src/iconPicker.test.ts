@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  browseDashboardIcons,
   dashboardIconPreviewUrl,
+  featuredDashboardIcons,
   filterCatalogIcons,
   filterDashboardIcons,
   iconExtensionForFile,
+  suggestDashboardIcons,
   type CatalogIconItem,
   type DashboardIconItem,
 } from './iconPicker';
@@ -61,5 +64,31 @@ describe('iconPicker helpers', () => {
     expect(iconExtensionForFile('logo.SVG', '')).toBe('svg');
     expect(iconExtensionForFile('logo', 'image/png')).toBe('png');
     expect(iconExtensionForFile('logo.jpg', 'image/jpeg')).toBe('');
+  });
+
+  it('suggests matching dashboard icons from the stack name and skips generic suffixes', () => {
+    const items: DashboardIconItem[] = [
+      { slug: 'birdnet-go', ext: 'png' },
+      { slug: 'birdnet-pi', ext: 'png' },
+      { slug: 'golang', ext: 'svg' },
+      { slug: 'plex', ext: 'svg' },
+    ];
+    expect(suggestDashboardIcons(items, 'birdnet-go').map((x) => x.slug)).toEqual([
+      'birdnet-go',
+      'birdnet-pi',
+    ]);
+    expect(suggestDashboardIcons(items, 'my-plex-4k').map((x) => x.slug)).toEqual(['plex']);
+    expect(suggestDashboardIcons(items, 'app')).toEqual([]);
+  });
+
+  it('returns popular featured icons first and browses alphabetically with limit', () => {
+    const items: DashboardIconItem[] = [
+      { slug: 'zeta', ext: 'svg' },
+      { slug: 'alpha', ext: 'svg' },
+      { slug: 'jellyfin', ext: 'svg' },
+      { slug: 'plex', ext: 'svg' },
+    ];
+    expect(featuredDashboardIcons(items, 3).map((x) => x.slug)).toEqual(['plex', 'jellyfin', 'alpha']);
+    expect(browseDashboardIcons(items, 2).map((x) => x.slug)).toEqual(['alpha', 'jellyfin']);
   });
 });

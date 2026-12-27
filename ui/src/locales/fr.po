@@ -196,6 +196,7 @@ msgstr "Adopter"
 #: src/AppStore.svelte
 #: src/BottomDrawer.svelte
 #: src/HistoryList.svelte
+#: src/IconPickerModal.svelte
 #: src/NamesPrompt.svelte
 #: src/Sidebar.svelte
 msgid "All"
@@ -7824,7 +7825,6 @@ msgid "Choose icon for {0}"
 msgstr "Choisir une icône pour {0}"
 
 #: src/IconPickerModal.svelte
-#: src/IconPickerModal.svelte
 msgid "Search icons"
 msgstr "Rechercher des icônes"
 
@@ -7839,11 +7839,6 @@ msgstr "Icônes système"
 #: src/IconPickerModal.svelte
 msgid "<0/> Loading icon index…"
 msgstr "<0/> Chargement de l'index des icônes…"
-
-#. 0: dashboardItems.length
-#: src/IconPickerModal.svelte
-msgid "Type to search {0} icons."
-msgstr "Tapez pour rechercher parmi {0} icônes."
 
 #: src/IconPickerModal.svelte
 msgid "No dashboard icons match that search."
@@ -9167,3 +9162,56 @@ msgstr "Chaque dossier dans vos emplacements de données d'application est utili
 #: src/System.svelte
 msgid "Leftover app data"
 msgstr "Données d'applications restantes"
+
+#: src/IconPickerModal.svelte
+msgid "Search catalog, OS, and dashboard icons…"
+msgstr "Rechercher dans le catalogue, les OS et les icônes…"
+
+#: src/IconPickerModal.svelte
+msgid "Icon categories"
+msgstr "Catégories d'icônes"
+
+#: src/IconPickerModal.svelte
+msgid "Catalog <0/>"
+msgstr "Catalogue <0/>"
+
+#: src/IconPickerModal.svelte
+msgid "OS <0/>"
+msgstr "OS <0/>"
+
+#: src/IconPickerModal.svelte
+msgid "Dashboard Icons <0/>"
+msgstr "Icônes Dashboard <0/>"
+
+#. 0: trimmedQuery
+#: src/IconPickerModal.svelte
+msgid "No icons match \"{0}\"."
+msgstr "Aucune icône ne correspond à « {0} »."
+
+#: src/IconPickerModal.svelte
+msgid "Clear search"
+msgstr "Effacer la recherche"
+
+#. 0: stackDisplayName
+#: src/IconPickerModal.svelte
+msgid "Suggested for {0}"
+msgstr "Suggéré pour {0}"
+
+#. 0: allCatalogMatches.length
+#. 0: dashboardItems.length
+#: src/IconPickerModal.svelte
+#: src/IconPickerModal.svelte
+msgid "Browse all {0}"
+msgstr "Tout parcourir ({0})"
+
+#. 0: allCatalogMatches.length - filteredCatalog.length
+#. 0: (trimmedQuery ? allDashboardMatches.length \\: dashboardItems.length) - filteredDashboard.length
+#: src/IconPickerModal.svelte
+#: src/IconPickerModal.svelte
+msgid "Load more ({0} remaining)"
+msgstr "Charger plus ({0} restantes)"
+
+#. 0: dashboardItems.length
+#: src/IconPickerModal.svelte
+msgid "Browse all {0} dashboard icons"
+msgstr "Parcourir les {0} icônes Dashboard"

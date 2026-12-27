@@ -133,6 +133,87 @@ export function filterDashboardIcons(
   return scored.slice(0, limit).map((s) => s.item);
 }
 
+const GENERIC_NAME_TOKENS = new Set([
+  'app', 'apps', 'server', 'service', 'stack', 'web', 'ui', 'api', 'db',
+  'go', 'py', 'js', 'ts', 'rs', 'io', 'net', 'dev', 'prod', 'test', 'new',
+  'my', 'the', 'home', 'lan', '4k', 'hd',
+]);
+
+// Suggest dashboard icons matching a stack's name (e.g. "birdnet-go" ->
+// birdnet-go, birdnet-pi) so users see relevant choices before typing.
+export function suggestDashboardIcons(
+  items: DashboardIconItem[],
+  stackName: string,
+  limit = 6,
+): DashboardIconItem[] {
+  const full = stackName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (!full || !items.length) return [];
+
+  const queries: string[] = [full];
+  for (const part of full.split('-')) {
+    if (part.length >= 3 && !GENERIC_NAME_TOKENS.has(part) && !queries.includes(part)) {
+      queries.push(part);
+    }
+  }
+
+  const best = new Map<string, { item: DashboardIconItem; rank: number }>();
+  for (let qi = 0; qi < queries.length; qi++) {
+    const q = queries[qi];
+    for (const item of items) {
+      const r = dashboardMatchRank(item, q);
+      if (r < 0) continue;
+      // Prefer full-name matches over split-token matches.
+      const score = qi * 10 + r;
+      const prev = best.get(item.slug);
+      if (!prev || score < prev.rank) best.set(item.slug, { item, rank: score });
+    }
+  }
+
+  return [...best.values()]
+    .sort((a, b) => a.rank - b.rank || a.item.slug.localeCompare(b.item.slug))
+    .slice(0, limit)
+    .map((x) => x.item);
+}
+
+const POPULAR_DASHBOARD_SLUGS = [
+  'home-assistant', 'plex', 'jellyfin', 'immich', 'nextcloud', 'grafana',
+  'sonarr', 'radarr', 'pihole', 'adguard-home', 'caddy', 'nginx',
+  'postgresql', 'redis', 'gitea', 'forgejo', 'vaultwarden', 'uptime-kuma',
+  'syncthing', 'tailscale', 'wireguard', 'prometheus', 'docker', 'freebsd',
+];
+
+// Featured preview for the "All" view (popular self-hosted slugs first, then
+// alphabetical fallback) so users see recognizable icons immediately.
+export function featuredDashboardIcons(items: DashboardIconItem[], limit = 12): DashboardIconItem[] {
+  if (!items.length) return [];
+  const bySlug = new Map(items.map((it) => [it.slug, it]));
+  const out: DashboardIconItem[] = [];
+  const seen = new Set<string>();
+  for (const slug of POPULAR_DASHBOARD_SLUGS) {
+    const it = bySlug.get(slug);
+    if (it && !seen.has(it.slug)) {
+      out.push(it);
+      seen.add(it.slug);
+      if (out.length >= limit) return out;
+    }
+  }
+  const sorted = items.slice().sort((a, b) => a.slug.localeCompare(b.slug));
+  for (const it of sorted) {
+    if (!seen.has(it.slug)) {
+      out.push(it);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+export function browseDashboardIcons(items: DashboardIconItem[], limit = 48): DashboardIconItem[] {
+  return items
+    .slice()
+    .sort((a, b) => a.slug.localeCompare(b.slug))
+    .slice(0, limit);
+}
+
 function dashboardMatchRank(item: DashboardIconItem, q: string): number {
   const slug = item.slug.toLowerCase();
   if (slug === q) return 0;
