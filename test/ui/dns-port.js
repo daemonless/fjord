@@ -19,6 +19,12 @@ const note = (id, ok, msg) => console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${msg}
   try {
     await openPage(page, BASE + '/?t=' + Date.now() + '#/setup');
     await sleep(2500);
+    const cont = page.getByRole('button', { name: /^Continue/ });
+    if (await cont.isVisible().catch(() => false)) {
+      await cont.click();
+      await page.waitForFunction(() => /Everything fjord checked \([1-9]\d*\)/.test(document.body.innerText), null, { timeout: 30000 }).catch(() => {});
+      await sleep(500);
+    }
     const body = await page.locator('body').innerText();
     const yourTurn = /Your turn/.test(body) ? body.split('Your turn')[1].split(/Recheck|Check again/)[0] : '';
     await page.screenshot({ path: `/out/dns-port-${STEP}.png`, fullPage: true });

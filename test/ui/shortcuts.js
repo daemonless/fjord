@@ -40,7 +40,7 @@ const note = (id, ok, msg) => console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${msg}
   note('keys typed in a field are text', /#\/store$/.test(page.url()) && (await page.locator('#app-search').inputValue()) === 'g s', `url ${page.url().replace(/.*#/, '#')}, field "${await page.locator('#app-search').inputValue()}"`);
   await page.locator('#app-search').fill('');
   await page.keyboard.press('Escape');
-  await page.locator('body').click({ position: { x: 700, y: 900 } });
+  await page.locator('#app-search').blur();
   await page.keyboard.press('g');
   await page.keyboard.press('s');
   await sleep(1200);
