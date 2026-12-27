@@ -1,15 +1,14 @@
 package engine
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"os"
-	"os/exec"
-	"runtime"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 // LoginShellCmd returns a POSIX /bin/sh invocation that looks up the current
@@ -60,7 +59,7 @@ export SHELL="$sh_bin"
 if [ -n "$user_name" ] && [ -z "${USER:-}" ]; then
 	export USER="$user_name" LOGNAME="$user_name"
 fi
-if [ -n "$home_dir" ] && [ -z "${HOME:-}" -o "${HOME:-}" = "/" ]; then
+if [ -n "$home_dir" ] && { [ -z "${HOME:-}" ] || [ "${HOME:-}" = "/" ]; }; then
 	export HOME="$home_dir"
 fi
 if [ "$(pwd 2>/dev/null)" = "/" ] && [ -n "$home_dir" ] && [ -d "$home_dir" ]; then
@@ -78,28 +77,22 @@ func NewShellEnv() string {
 	return "FJORD_SHELL=" + hex.EncodeToString(b[:])
 }
 
-// ReapShellByEnv kills any process on a FreeBSD host (optionally scoped to
-// jail) whose environment or command carries shellEnv. Background jobs started
+// ReapShellByEnv kills any process (optionally scoped to jail on FreeBSD)
+// whose environment or command carries shellEnv. Background jobs started
 // from a web shell survive the shell's own exit and hold the jail or podman
 // exec session open until reaped.
 func ReapShellByEnv(shellEnv, jail string) {
-	if shellEnv == "" || runtime.GOOS != "freebsd" {
+	ReapShellByEnvForPID(shellEnv, jail, 0)
+}
+
+// ReapShellByEnvForPID kills any process whose environment carries shellEnv.
+// On FreeBSD it scopes ps to jail when non-empty; on Linux it scopes /proc
+// scanning to pid's PID namespace when pid > 1 and readable.
+func ReapShellByEnvForPID(shellEnv, jail string, pid int) {
+	if shellEnv == "" {
 		return
 	}
-	args := []string{"-ax", "-e", "-o", "pid=", "-o", "command="}
-	if jail != "" {
-		args = []string{"-ax", "-e", "-J", jail, "-o", "pid=", "-o", "command="}
-	}
-	out, err := exec.Command("/bin/ps", args...).Output()
-	if err != nil {
-		return
-	}
-	self := os.Getpid()
-	for _, pid := range PidsWithEnv(string(out), shellEnv) {
-		if pid != self {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	}
+	reapShellByEnv(shellEnv, jail, pid)
 }
 
 // PidsWithEnv parses `ps -ax -e -o pid= -o command=` output and returns every
@@ -120,6 +113,47 @@ func PidsWithEnv(psOut, shellEnv string) []int {
 		}
 		for _, tok := range fields[1:] {
 			if tok == shellEnv {
+				pids = append(pids, pid)
+				break
+			}
+		}
+	}
+	return pids
+}
+
+// procPidsWithEnv scans procRoot/[0-9]*/environ for processes (> 1) carrying
+// the exact NUL-delimited shellEnv entry. When matchNS is non-empty, only
+// processes whose <procRoot>/<pid>/ns/pid symlink target equals matchNS match.
+func procPidsWithEnv(procRoot, shellEnv, matchNS string) []int {
+	if procRoot == "" || shellEnv == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil
+	}
+	want := []byte(shellEnv)
+	var pids []int
+	for _, ent := range entries {
+		if !ent.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(ent.Name())
+		if err != nil || pid <= 1 {
+			continue
+		}
+		if matchNS != "" {
+			ns, nerr := os.Readlink(filepath.Join(procRoot, ent.Name(), "ns", "pid"))
+			if nerr != nil || ns != matchNS {
+				continue
+			}
+		}
+		raw, rerr := os.ReadFile(filepath.Join(procRoot, ent.Name(), "environ"))
+		if rerr != nil {
+			continue
+		}
+		for _, kv := range bytes.Split(raw, []byte{0}) {
+			if bytes.Equal(kv, want) {
 				pids = append(pids, pid)
 				break
 			}

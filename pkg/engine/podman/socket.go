@@ -62,18 +62,34 @@ type httpDoer interface {
 }
 
 // socketClient wraps *http.Client to strip Go net/http's dummy "http://d/..."
-// URL prefix from Unix-socket request errors. When the caller already set a
-// deadline on req.Context() (for example handleLeftovers's 60s budget while a
-// pull or image scan holds Podman's storage lock), noTimeout lets that context
-// deadline govern instead of cutting the call off at Client.Timeout (10s).
+// URL prefix from Unix-socket request errors. Fast libpod queries always keep
+// Client.Timeout (10s) even under long workflow contexts; genuinely slow calls
+// must opt into noTimeout explicitly via withLongSocketTimeout(ctx).
 type socketClient struct {
 	*http.Client
 	noTimeout *http.Client
 }
 
+type longSocketTimeoutKey struct{}
+
+// withLongSocketTimeout opts a request context into socketClient.noTimeout so
+// genuinely slow libpod RPCs (such as full-host mount scans) are governed by
+// ctx's deadline instead of the default 10s fast-query timeout.
+func withLongSocketTimeout(ctx context.Context) context.Context {
+	return context.WithValue(ctx, longSocketTimeoutKey{}, true)
+}
+
+func useLongSocketTimeout(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(longSocketTimeoutKey{}).(bool)
+	return v
+}
+
 func (c *socketClient) Do(req *http.Request) (*http.Response, error) {
 	hc := c.Client
-	if _, ok := req.Context().Deadline(); ok && c.noTimeout != nil {
+	if _, ok := req.Context().Deadline(); ok && useLongSocketTimeout(req.Context()) && c.noTimeout != nil {
 		hc = c.noTimeout
 	}
 	resp, err := hc.Do(req)

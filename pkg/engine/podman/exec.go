@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,7 +66,11 @@ func (s *apiExecSession) Close() error {
 // on FreeBSD (jails share PID numbering) -- so a one-shot detached `kill -9`
 // exec in the same container ends the session.
 func (s *apiExecSession) reap(ctx context.Context) {
-	defer engine.ReapShellByEnv(s.shellEnv, "")
+	jail := ""
+	pid := 0
+	defer func() {
+		engine.ReapShellByEnvForPID(s.shellEnv, jail, pid)
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/exec/"+url.PathEscape(s.execID)+"/json", nil)
 	if err != nil {
 		return
@@ -77,11 +82,22 @@ func (s *apiExecSession) reap(ctx context.Context) {
 	data, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	var st struct {
-		Running bool
-		Pid     int
+		Running     bool
+		Pid         int
+		ContainerID string
 	}
-	if json.Unmarshal(data, &st) != nil || !st.Running || st.Pid <= 1 {
+	if json.Unmarshal(data, &st) != nil {
 		return
+	}
+	jail = strings.TrimSpace(st.ContainerID)
+	pid = st.Pid
+	if !st.Running || st.Pid <= 1 {
+		return
+	}
+	// On Linux, reap matching processes in st.Pid's PID namespace before
+	// killing st.Pid while /proc/<pid>/ns/pid is still readable.
+	if runtime.GOOS == "linux" {
+		engine.ReapShellByEnvForPID(s.shellEnv, jail, st.Pid)
 	}
 	// The Pid libpod reports is a HOST pid. fjordd runs as root on the host,
 	// so kill it directly -- right on FreeBSD (jails share the host's pid
@@ -177,8 +193,10 @@ func runsArgv0(pid int, argv0 string) bool {
 }
 
 func (s *apiExecSession) Resize(cols, rows int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	u := fmt.Sprintf("http://d/v4.0.0/libpod/exec/%s/resize?h=%d&w=%d", url.PathEscape(s.execID), rows, cols)
-	req, err := http.NewRequest(http.MethodPost, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, nil)
 	if err != nil {
 		return err
 	}
@@ -186,14 +204,20 @@ func (s *apiExecSession) Resize(cols, rows int) error {
 	if err != nil {
 		return err
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	return nil
 }
+
+const execHandshakeTimeout = 30 * time.Second
 
 // Exec opens an interactive shell via the libpod exec API: create an exec
 // instance on the container, then start it over a raw-dialed socket connection
 // that hijacks into a bidirectional TTY stream.
 func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.ExecSession, error) {
+	handshakeCtx, cancel := context.WithTimeout(ctx, execHandshakeTimeout)
+	defer cancel()
+
 	cmd := opts.Cmd
 	if len(cmd) == 0 {
 		cmd = engine.LoginShellCmd()
@@ -213,7 +237,7 @@ func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.Exe
 		"Env":          []string{"TERM=xterm-256color", shellEnv},
 	})
 	createURL := "http://d/v4.0.0/libpod/containers/" + url.PathEscape(opts.Container) + "/exec"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, createURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(handshakeCtx, http.MethodPost, createURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -233,15 +257,25 @@ func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.Exe
 	}
 
 	// 2. start it over a raw connection that hijacks into the TTY stream.
-	conn, err := net.Dial("unix", b.sock)
+	// Bound dial and HTTP upgrade with handshakeCtx (30s or earlier ctx
+	// deadline), then clear the deadline once upgraded for interactive I/O.
+	var d net.Dialer
+	conn, err := d.DialContext(handshakeCtx, "unix", b.sock)
 	if err != nil {
 		return nil, fmt.Errorf("dial socket: %w", err)
 	}
+	if dl, ok := handshakeCtx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	stopCancel := context.AfterFunc(handshakeCtx, func() {
+		_ = conn.SetDeadline(time.Now())
+	})
 	startBody := []byte(`{"Tty":true}`)
 	fmt.Fprintf(conn,
 		"POST /v4.0.0/libpod/exec/%s/start HTTP/1.1\r\nHost: d\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: %d\r\n\r\n",
 		created.Id, len(startBody))
 	if _, err := conn.Write(startBody); err != nil {
+		stopCancel()
 		conn.Close()
 		return nil, fmt.Errorf("exec start: %w", err)
 	}
@@ -251,22 +285,36 @@ func (b *Backend) Exec(ctx context.Context, opts engine.ExecOptions) (engine.Exe
 	rd := bufio.NewReader(conn)
 	statusLine, err := rd.ReadString('\n')
 	if err != nil {
+		stopCancel()
 		conn.Close()
 		return nil, fmt.Errorf("exec start: reading status: %w", err)
 	}
 	if code := statusCode(statusLine); code >= 400 {
+		stopCancel()
 		conn.Close()
 		return nil, fmt.Errorf("exec start: %s", strings.TrimSpace(statusLine))
 	}
 	for {
 		line, err := rd.ReadString('\n')
 		if err != nil {
+			stopCancel()
 			conn.Close()
 			return nil, fmt.Errorf("exec start: reading headers: %w", err)
 		}
 		if line == "\r\n" || line == "\n" {
 			break
 		}
+	}
+	if !stopCancel() || handshakeCtx.Err() != nil {
+		conn.Close()
+		if err := handshakeCtx.Err(); err != nil {
+			return nil, fmt.Errorf("exec start: %w", err)
+		}
+		return nil, fmt.Errorf("exec start: canceled")
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("exec start: clear deadline: %w", err)
 	}
 
 	return &apiExecSession{

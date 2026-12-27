@@ -11,6 +11,13 @@
   import { initial, tile } from './appIcons';
   import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import { detectJailDistro } from './jailDistro';
+  import {
+    BUILT_IN_JAIL_NETS,
+    filterAttachableNetworks,
+    planEngineNetworkSync,
+    resolveNetworkAfterSwitch,
+    type JailNetItem,
+  } from './jailNetworks';
   import type { PendingIconSelection } from './iconPicker';
   import { invalidateJailBases, peekJailBases, preloadJailBases } from './jailBases';
   import { offeredMountOptions } from './mountOptions';
@@ -31,7 +38,7 @@
     os?: string[];
     keep_alive?: boolean;
   };
-  type NetItem = { name: string; driver?: string; private?: boolean };
+  type NetItem = JailNetItem;
   type EngineChoice = {
     name: string;
     available: boolean;
@@ -437,7 +444,7 @@
   let errorMsg = '';
   let output = '';
 
-  const builtInNets = new Set(['bridge', 'host', 'none']);
+  const builtInNets = BUILT_IN_JAIL_NETS;
 
   $: if (isDirectorEngine && (network === 'host' || network === 'none')) {
     network = 'bridge';
@@ -483,6 +490,8 @@
   let basesSeq = 0;
   let loadedOciBasesFor = '';
   let loadedNetsFor = '';
+  let lastSyncedHostNets: NetItem[] | null = null;
+  let netSyncSeq = 0;
   let loadedReleasesFor = '';
 
   // Fast path (~2 ms from cached catalog.json, or 0 ms when already warm in
@@ -526,43 +535,49 @@
     }
   }
 
-  async function loadNetworksFor(eng: string) {
-    if (!eng || loadedNetsFor === eng) return;
+  async function syncNetworksFor(eng: string, defEng: string, hostNets: NetItem[]) {
+    const plan = planEngineNetworkSync({ loadedNetsFor, lastSyncedHostNets }, eng, defEng, hostNets);
+    if (plan.action === 'noop') return;
+    const seq = ++netSyncSeq;
     loadedNetsFor = eng;
-    if (eng === activeDefaultEngine && hostNetworks.length > 0) {
-      networks = hostNetworks.filter((n) => !n.private && !builtInNets.has(n.name) && n.name !== 'podman');
+    if (plan.action === 'use-host') {
+      lastSyncedHostNets = hostNets;
+      networks = plan.networks;
       applyDefaultNet(eng);
       return;
     }
     try {
       const nr = await fetch(`/api/networks?engine=${encodeURIComponent(eng)}`);
-      if (loadedNetsFor !== eng) return;
+      if (seq !== netSyncSeq || loadedNetsFor !== eng) return;
       if (nr.ok) {
         const list: NetItem[] = await nr.json();
-        networks = list.filter((n) => !n.private && !builtInNets.has(n.name) && n.name !== 'podman');
+        networks = filterAttachableNetworks(list);
       } else {
         networks = [];
       }
-      if (!builtInNets.has(network) && !networks.some((n) => n.name === network)) {
-        network = 'bridge';
-      }
       applyDefaultNet(eng);
     } catch {
-      if (loadedNetsFor === eng) networks = [];
+      if (seq === netSyncSeq && loadedNetsFor === eng) {
+        networks = [];
+        applyDefaultNet(eng);
+      }
     }
   }
 
   function applyDefaultNet(eng: string) {
-    if (userPickedNet) return;
-    const want = defaultFor[eng] || '';
-    if (want && (builtInNets.has(want) || networks.some((n) => n.name === want))) {
-      if (isDirectorEngine && (want === 'host' || want === 'none')) {
-        network = 'bridge';
-      } else {
-        network = want;
-      }
-    } else {
-      network = 'bridge';
+    const prevNet = network;
+    const resolved = resolveNetworkAfterSwitch({
+      engine: eng,
+      currentNetwork: network,
+      availableNetworks: networks,
+      defaultFor,
+      userPickedNet,
+      isDirectorEngine,
+    });
+    network = resolved.network;
+    userPickedNet = resolved.userPickedNet;
+    if (network !== prevNet) {
+      staticIP = '';
     }
   }
 
@@ -698,12 +713,8 @@
   $: if (isFreeBSD && nativeReleaseEngine?.name && nativeReleaseEngine.name !== loadedReleasesFor) {
     loadNativeReleases(nativeReleaseEngine.name);
   }
-  $: if (effectiveEngine === activeDefaultEngine && hostNetworks.length > 0 && networks.length === 0) {
-    networks = hostNetworks.filter((n) => !n.private && !builtInNets.has(n.name) && n.name !== 'podman');
-    applyDefaultNet(effectiveEngine);
-  }
-  $: if (effectiveEngine && effectiveEngine !== activeDefaultEngine && effectiveEngine !== loadedNetsFor) {
-    loadNetworksFor(effectiveEngine);
+  $: if (effectiveEngine) {
+    syncNetworksFor(effectiveEngine, activeDefaultEngine, hostNetworks);
   }
   $: if (isFreeBSD && linuxDisabled && !linuxSettings) {
     refreshLinuxSettings();
@@ -760,6 +771,7 @@
             packages: parsedPackages,
             webPort: Number.isFinite(portNum) && portNum > 0 ? portNum : 0,
             start: startAfterCreate ? undefined : false,
+            ...(pendingIcon ? { icon: pendingIcon.request } : {}),
           }),
         },
         isFreeBSD
@@ -785,20 +797,6 @@
       if (hasErrorLine(output)) {
         errorMsg = `${isFreeBSD ? 'Jail' : 'Container'} creation failed. Check the output below.`;
       } else {
-        if (pendingIcon) {
-          try {
-            const ir = await fetch(`/api/stacks/${encodeURIComponent(cleanName)}/icon`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(pendingIcon.request),
-            });
-            if (!ir.ok) {
-              toast('Created, but could not save the chosen icon.', { kind: 'error' });
-            }
-          } catch {
-            toast('Created, but could not save the chosen icon.', { kind: 'error' });
-          }
-        }
         dispatch('created', { name: cleanName, start: startAfterCreate });
       }
     } catch (e) {

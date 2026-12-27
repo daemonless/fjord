@@ -14,6 +14,7 @@ import (
 // checked against: a folder no fjord stack uses can still be the live data of
 // a container someone runs by hand or from Ansible (jupiter's /containers).
 func (b *Backend) HostMounts(ctx context.Context) ([]string, error) {
+	ctx = withLongSocketTimeout(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/containers/json?all=true", nil)
 	if err != nil {
 		return nil, err

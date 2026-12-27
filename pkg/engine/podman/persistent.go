@@ -35,6 +35,8 @@ var (
 	validMACRe       = regexp.MustCompile(`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$`)
 )
 
+const jailCommitLabel = "io.daemonless.fjord.jail-commit"
+
 func isPersistentJail(s *stack.Stack) bool {
 	return s != nil && s.State != nil && s.State.PersistentJail
 }
@@ -547,11 +549,17 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		}
 	}
 
+	wantAllowFlags, aerr := engine.ComposeAllowFlags(svc.Annotations)
+	if aerr != nil {
+		return aerr
+	}
+
 	inspectOut, err := exec.CommandContext(ctx, "podman", podmanFastArgs("inspect", name)...).Output()
 	if err != nil {
 		return fmt.Errorf("inspect container %s: %w", name, err)
 	}
 	var inspected []struct {
+		Image string `json:"Image"`
 		State struct {
 			Running bool `json:"Running"`
 		} `json:"State"`
@@ -588,6 +596,31 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 	cur := inspected[0]
 	wasRunning := cur.State.Running
 	curMode := strings.TrimSpace(cur.HostConfig.NetworkMode)
+
+	curAllow := map[string]bool{}
+	for k, v := range cur.Config.Annotations {
+		if !strings.HasPrefix(k, "org.freebsd.jail.allow.") {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "", "false", "0", "no":
+			continue
+		}
+		curAllow[strings.TrimPrefix(k, "org.freebsd.jail.")] = true
+	}
+	wantAllow := map[string]bool{}
+	for _, flag := range wantAllowFlags {
+		wantAllow[flag] = true
+	}
+	allowChanged := len(curAllow) != len(wantAllow)
+	if !allowChanged {
+		for k := range wantAllow {
+			if !curAllow[k] {
+				allowChanged = true
+				break
+			}
+		}
+	}
 
 	curMounts := map[string]bool{}
 	for _, m := range cur.Mounts {
@@ -707,7 +740,7 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		return nil
 	}
 
-	if !mountsChanged && !portsChanged && !modeNeedsRecreate {
+	if !mountsChanged && !portsChanged && !modeNeedsRecreate && !allowChanged {
 		var prevNames []string
 		for netKey := range cur.NetworkSettings.Networks {
 			if validPodmanNetRe.MatchString(netKey) {
@@ -756,16 +789,16 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		return nil
 	}
 
-	// Commit-and-recreate path: preserves 100% of the container's writable layer,
-	// runtime Cmd (e.g. keep-alive sleep loop), and FreeBSD allow.* annotations
-	// while applying mount, port, or host/none network mode changes, with
+	// Commit-and-recreate path: preserves 100% of the container's writable layer
+	// and runtime Cmd (e.g. keep-alive sleep loop) while applying mount, port,
+	// allow.* annotation, or host/none network mode changes from Compose, with
 	// automatic rollback if podman create fails.
 	oldCmd := cur.Config.Cmd
-	oldAnns := cur.Config.Annotations
 
 	tmpImg := fmt.Sprintf("localhost/fjord-jail-save-%s:tmp", strings.ToLower(name))
-	fmt.Fprintf(out, "$ podman commit %s %s\n", name, tmpImg)
-	cm := localPodmanCmd(ctx, "commit", name, tmpImg)
+	commitChange := "LABEL " + jailCommitLabel + "=true"
+	fmt.Fprintf(out, "$ podman commit --change %q %s %s\n", commitChange, name, tmpImg)
+	cm := localPodmanCmd(ctx, "commit", "--change", commitChange, name, tmpImg)
 	cm.Stdout = out
 	cm.Stderr = out
 	if err := cm.Run(); err != nil {
@@ -802,17 +835,11 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		"--label", "io.daemonless.fjord.persistent=true",
 		"--restart", wantRestart,
 	}
-	// Copy only org.freebsd.jail.allow.* annotations so org.freebsd.jail.vnet=new
-	// from an earlier bridge container never breaks --network host on FreeBSD.
-	var allowKeys []string
-	for k := range oldAnns {
-		if strings.HasPrefix(k, "org.freebsd.jail.allow.") {
-			allowKeys = append(allowKeys, k)
-		}
-	}
-	sort.Strings(allowKeys)
-	for _, k := range allowKeys {
-		args = append(args, "--annotation", k+"="+oldAnns[k])
+	// Apply org.freebsd.jail.allow.* annotations directly from Compose on disk
+	// so edits to allow.* take effect and org.freebsd.jail.vnet=new from an
+	// earlier bridge container never breaks --network host on FreeBSD.
+	for _, flag := range wantAllowFlags {
+		args = append(args, "--annotation", "org.freebsd.jail."+flag+"=true")
 	}
 
 	switch mode {
@@ -880,10 +907,12 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 			}
 		}
 	}
-	// New container is ready; drop the staged previous container and untag tmpImg
-	// (the new container holds the committed image layer by ID).
+	// New container is ready; drop the staged previous container, untag tmpImg
+	// (the new container holds the committed image layer by ID), and prune the
+	// previous untagged jail-commit image if nothing still references it.
 	_ = localPodmanCmd(context.Background(), "rm", "-f", prevName).Run()
 	_ = localPodmanCmd(context.Background(), "untag", tmpImg).Run()
+	cleanupPreviousJailCommitImage(cur.Image)
 
 	if shouldStart {
 		if err := startPodmanContainer(ctx, name, out); err != nil {
@@ -891,6 +920,58 @@ func (b *Backend) ApplyJailConfig(ctx context.Context, s *stack.Stack, out io.Wr
 		}
 	}
 	return nil
+}
+
+// cleanupPreviousJailCommitImage removes prevImage when it carries fjord's
+// jail-commit label and has zero remaining containers referencing it, so
+// repeated ApplyJailConfig edits do not accumulate multi-GB untagged images.
+func cleanupPreviousJailCommitImage(prevImage string) {
+	prevImage = strings.TrimSpace(prevImage)
+	if prevImage == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	out, err := localPodmanCmd(ctx, "image", "inspect", prevImage).Output()
+	if err != nil {
+		return
+	}
+	var imgs []struct {
+		ID     string            `json:"Id"`
+		Labels map[string]string `json:"Labels"`
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	if json.Unmarshal(out, &imgs) != nil || len(imgs) == 0 {
+		return
+	}
+	lbl := imgs[0].Labels[jailCommitLabel]
+	if lbl == "" {
+		lbl = imgs[0].Config.Labels[jailCommitLabel]
+	}
+	if !strings.EqualFold(strings.TrimSpace(lbl), "true") {
+		return
+	}
+	normPrev := strings.TrimPrefix(strings.ToLower(prevImage), "sha256:")
+	normID := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(imgs[0].ID)), "sha256:")
+
+	psOut, err := localPodmanCmd(ctx, "ps", "-a", "--format", "{{.ImageID}}").Output()
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(psOut), "\n") {
+		id := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(line)), "sha256:")
+		if id == "" {
+			continue
+		}
+		if id == normPrev || (normID != "" && (id == normID || strings.HasPrefix(normID, id) || strings.HasPrefix(id, normID))) ||
+			strings.HasPrefix(normPrev, id) || strings.HasPrefix(id, normPrev) {
+			return
+		}
+	}
+	_ = localPodmanCmd(ctx, "rmi", prevImage).Run()
 }
 
 const podmanLocalPATH = "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
@@ -1064,47 +1145,143 @@ type podmanGraphDriver struct {
 // and how many bytes have been written to it.
 func (b *Backend) JailStorage(ctx context.Context, name string) (*engine.JailStorage, error) {
 	return engine.CachedJailStorage("podman:"+name, func() (*engine.JailStorage, error) {
-		gd, err := b.inspectGraphDriver(ctx, name)
+		gd, ctrID, err := b.inspectGraphDriver(ctx, name)
 		if err != nil {
 			return nil, err
 		}
 		st := resolvePodmanGraphStorage(ctx, gd, engine.ZFSUsage)
 		if st != nil && st.Driver == "vfs" && st.Path == "" {
-			populateVFSStorage(ctx, name, st)
+			populateVFSStorage(b.resolveVFSGraphRoot(ctx), name, ctrID, st)
 		}
 		return st, nil
 	})
 }
 
-// populateVFSStorage fills Path, WritableBytes, and TotalBytes for Podman's
-// vfs driver, which leaves GraphDriver.Data null in inspect JSON on FreeBSD.
-func populateVFSStorage(ctx context.Context, name string, st *engine.JailStorage) {
-	// `podman mount` is local-only and refuses --remote, so bypass podmanFastArgs.
-	if out, err := exec.CommandContext(ctx, "podman", "mount", name).Output(); err == nil {
-		st.Path = strings.TrimSpace(string(out))
+// populateVFSStorage resolves Path, WritableBytes, and TotalBytes read-only
+// from <graphroot>/vfs-containers/containers.json -> <graphroot>/vfs/dir/<layer>
+// without mutating mount state via `podman mount` or taking Podman's storage
+// lock via `podman inspect --size`.
+func populateVFSStorage(graphRoot, name, ctrID string, st *engine.JailStorage) {
+	dir := vfsContainerDir(graphRoot, name, ctrID)
+	if dir == "" {
+		return
 	}
-	if out, err := exec.CommandContext(ctx, "podman", podmanFastArgs("inspect", "--size", "--format", "{{.SizeRw}} {{.SizeRootFs}}", name)...).Output(); err == nil {
-		fields := strings.Fields(string(out))
-		if len(fields) == 2 {
-			var rw, rootfs int64
-			if _, err := fmt.Sscanf(fields[0], "%d", &rw); err == nil && rw >= 0 {
-				st.WritableBytes = rw
-			}
-			if _, err := fmt.Sscanf(fields[1], "%d", &rootfs); err == nil && rootfs >= 0 {
-				st.TotalBytes = rootfs
-			}
-			return
-		}
-	}
-	if st.Path != "" {
-		n, more := engine.BoundedDirSize(st.Path, jailStorageSizeBudget, "")
-		st.WritableBytes = n
-		st.WritableMore = more
-		st.TotalBytes = n
-	}
+	st.Path = dir
+	n, more := engine.BoundedDirSize(dir, jailStorageSizeBudget, "")
+	st.WritableBytes = n
+	st.WritableMore = more
+	st.TotalBytes = n
 }
 
-func (b *Backend) inspectGraphDriver(ctx context.Context, name string) (podmanGraphDriver, error) {
+func vfsContainerDir(graphRoot, name, ctrID string) string {
+	graphRoot = strings.TrimSpace(graphRoot)
+	if graphRoot == "" {
+		return ""
+	}
+	dir := filepath.Join(graphRoot, "vfs-containers")
+	for _, fn := range []string{"volatile-containers.json", "containers.json"} {
+		raw, err := os.ReadFile(filepath.Join(dir, fn))
+		if err != nil {
+			continue
+		}
+		var items []struct {
+			ID    string   `json:"id"`
+			Names []string `json:"names"`
+			Layer string   `json:"layer"`
+		}
+		if json.Unmarshal(raw, &items) != nil {
+			continue
+		}
+		for _, it := range items {
+			layer := strings.TrimSpace(it.Layer)
+			if layer == "" || filepath.Base(layer) != layer || layer == "." || layer == ".." {
+				continue
+			}
+			if ctrID != "" && it.ID == ctrID {
+				return filepath.Join(graphRoot, "vfs", "dir", layer)
+			}
+			for _, n := range it.Names {
+				if n == name {
+					return filepath.Join(graphRoot, "vfs", "dir", layer)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (b *Backend) resolveVFSGraphRoot(ctx context.Context) string {
+	client := b.http
+	if client == nil {
+		client = sharedSocketClient()
+	}
+	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/info", nil); err == nil {
+		if resp, doErr := client.Do(req); doErr == nil {
+			var info struct {
+				Store struct {
+					GraphRoot string `json:"graphRoot"`
+				} `json:"store"`
+			}
+			if resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&info) == nil && strings.TrimSpace(info.Store.GraphRoot) != "" {
+				resp.Body.Close()
+				return filepath.Clean(info.Store.GraphRoot)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}
+	return podmanStorageGraphRoot()
+}
+
+func podmanStorageGraphRoot() string {
+	for _, cfg := range []string{
+		"/usr/local/etc/containers/storage.conf",
+		"/etc/containers/storage.conf",
+		"/usr/local/share/containers/storage.conf",
+		"/usr/share/containers/storage.conf",
+	} {
+		data, err := os.ReadFile(cfg)
+		if err != nil {
+			continue
+		}
+		if gr := parseStorageConfGraphRoot(string(data)); gr != "" {
+			return gr
+		}
+	}
+	if runtime.GOOS == "freebsd" {
+		return "/var/db/containers/storage"
+	}
+	return "/var/lib/containers/storage"
+}
+
+func parseStorageConfGraphRoot(raw string) string {
+	section := ""
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			continue
+		}
+		k, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if idx := strings.Index(val, "#"); idx >= 0 {
+			val = val[:idx]
+		}
+		k = strings.ToLower(strings.TrimSpace(k))
+		val = strings.Trim(strings.TrimSpace(val), `"'`)
+		if section == "storage" && k == "graphroot" && val != "" {
+			return filepath.Clean(val)
+		}
+	}
+	return ""
+}
+
+func (b *Backend) inspectGraphDriver(ctx context.Context, name string) (podmanGraphDriver, string, error) {
 	client := b.http
 	if client == nil {
 		client = sharedSocketClient()
@@ -1117,10 +1294,11 @@ func (b *Backend) inspectGraphDriver(ctx context.Context, name string) (podmanGr
 			defer resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				var body struct {
+					ID          string            `json:"Id"`
 					GraphDriver podmanGraphDriver `json:"GraphDriver"`
 				}
 				if json.NewDecoder(resp.Body).Decode(&body) == nil && body.GraphDriver.Name != "" {
-					return body.GraphDriver, nil
+					return body.GraphDriver, strings.TrimSpace(body.ID), nil
 				}
 			}
 			_, _ = io.Copy(io.Discard, resp.Body)
@@ -1128,15 +1306,16 @@ func (b *Backend) inspectGraphDriver(ctx context.Context, name string) (podmanGr
 	}
 	out, err := exec.CommandContext(ctx, "podman", podmanFastArgs("inspect", name)...).Output()
 	if err != nil {
-		return podmanGraphDriver{}, err
+		return podmanGraphDriver{}, "", err
 	}
 	var arr []struct {
+		ID          string            `json:"Id"`
 		GraphDriver podmanGraphDriver `json:"GraphDriver"`
 	}
 	if err := json.Unmarshal(out, &arr); err != nil || len(arr) == 0 {
-		return podmanGraphDriver{}, fmt.Errorf("decode podman inspect %s", name)
+		return podmanGraphDriver{}, "", fmt.Errorf("decode podman inspect %s", name)
 	}
-	return arr[0].GraphDriver, nil
+	return arr[0].GraphDriver, strings.TrimSpace(arr[0].ID), nil
 }
 
 type zfsUsageFn func(ctx context.Context, target string) (dataset string, used int64, refer int64, mountpoint string, ok bool)

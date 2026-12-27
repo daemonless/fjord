@@ -1,6 +1,9 @@
 package appjail
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -49,5 +52,51 @@ func TestExecArgs(t *testing.T) {
 				t.Fatalf("execArgs() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestUseOCIExecWithRootUserAndEmptyEnv(t *testing.T) {
+	jailBase := t.TempDir()
+	jailPath := filepath.Join(jailBase, "jail")
+	ociDir := filepath.Join(jailBase, "conf", "boot", "oci")
+	if err := os.MkdirAll(filepath.Join(ociDir, "env"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(jailPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ociDir, "user"), []byte("0:0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho \"1 " + jailPath + "\"\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "appjail"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+":/bin:/usr/bin")
+
+	if !useOCIExec(context.Background(), "linuxjail", nil) {
+		t.Fatal("useOCIExec should return true when conf/boot/oci exists even for 0:0 with empty env")
+	}
+
+	// Removing conf/boot/oci falls back to false for interactive shells.
+	if err := os.RemoveAll(ociDir); err != nil {
+		t.Fatal(err)
+	}
+	if useOCIExec(context.Background(), "linuxjail", nil) {
+		t.Fatal("useOCIExec should return false when conf/boot/oci is absent")
+	}
+}
+
+func TestExecRespectsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b := NewBackend()
+	if _, err := b.Exec(ctx, engine.ExecOptions{Container: "anyjail"}); err == nil {
+		t.Fatal("expected Exec to fail immediately on canceled context")
 	}
 }

@@ -8,6 +8,7 @@
   import Editor from './Editor.svelte';
   import BottomDrawer from './BottomDrawer.svelte';
   import ChangeVersionModal from './ChangeVersionModal.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import IconPickerModal from './IconPickerModal.svelte';
   import type { PendingIconSelection } from './iconPicker';
   import RestartPolicy from './RestartPolicy.svelte';
@@ -1010,6 +1011,9 @@
     }
   }
   const failedWhen = (at: string) => isoDateTime(at);
+  $: hasPendingJailRecreate =
+    isPersistentJail &&
+    ((stack.state?.pending_services?.length ?? 0) > 0 || !!needsApply[stack.name]);
   $: pendingApply = !!stack && (stack.state?.pending_services?.length ?? 0) > 0 &&
     ['running', 'partial'].includes(statusLabel(stack.status));
 
@@ -1017,7 +1021,10 @@
   let checkedPodmanSnapsFor = '';
   $: {
     const isPodmanJail = isPersistentJail && (stack.state?.engine || stack.engine || defaultEngine) === 'podman';
-    const key = isPodmanJail && (showNeedsApply || showUnsavedBanner) ? `${stack.name}:${historyBump}` : '';
+    const key =
+      isPodmanJail && (showNeedsApply || showUnsavedBanner || hasPendingJailRecreate || isDirty)
+        ? `${stack.name}:${historyBump}`
+        : '';
     if (!key) {
       podmanHasRootfsSnaps = false;
       checkedPodmanSnapsFor = '';
@@ -1032,6 +1039,46 @@
           }
         })
         .catch(() => {});
+    }
+  }
+
+  let pendingRootfsConfirm: { kind: 'save-and-apply' | 'up'; stack: string } | null = null;
+  $: if (pendingRootfsConfirm && stack?.name !== pendingRootfsConfirm.stack) {
+    pendingRootfsConfirm = null;
+  }
+
+  function requestSaveAndApply() {
+    if (podmanHasRootfsSnaps && stack) {
+      pendingRootfsConfirm = { kind: 'save-and-apply', stack: stack.name };
+      return;
+    }
+    onSaveAndApply();
+  }
+
+  function requestApplyUp() {
+    if (podmanHasRootfsSnaps && stack) {
+      pendingRootfsConfirm = { kind: 'up', stack: stack.name };
+      return;
+    }
+    onUp(stack.name);
+  }
+
+  function requestStartUp() {
+    if (podmanHasRootfsSnaps && hasPendingJailRecreate && stack) {
+      pendingRootfsConfirm = { kind: 'up', stack: stack.name };
+      return;
+    }
+    onUp(stack.name);
+  }
+
+  function confirmRootfsRecreate() {
+    const req = pendingRootfsConfirm;
+    pendingRootfsConfirm = null;
+    if (!req || !stack || stack.name !== req.stack) return;
+    if (req.kind === 'save-and-apply') {
+      onSaveAndApply();
+    } else {
+      onUp(req.stack);
     }
   }
 </script>
@@ -1205,7 +1252,7 @@
     {/if}
     {#if canStart}
     <button
-      on:click={() => onUp(stack.name)}
+      on:click={requestStartUp}
       disabled={busyNow}
       title={busyReason || undefined}
       class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-success/80 hover:text-white transition-colors disabled:opacity-40"
@@ -1675,7 +1722,7 @@
               <button
                 type="button"
                 data-save-and-apply
-                on:click={() => onSaveAndApply()}
+                on:click={requestSaveAndApply}
                 disabled={saving || busyNow}
                 title={busyReason || undefined}
                 class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/40 hover:bg-fjord-warning/25 transition-colors disabled:opacity-40"
@@ -1713,7 +1760,7 @@
           <svelte:fragment slot="actions">
             <button
               type="button"
-              on:click={() => onUp(stack.name)}
+              on:click={requestApplyUp}
               disabled={busyNow}
               title={busyReason || undefined}
               class="px-2.5 py-1 rounded-md text-xs font-medium bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/40 hover:bg-fjord-warning/25 transition-colors disabled:opacity-40"
@@ -2010,7 +2057,7 @@
             <button
               type="button"
               data-save-and-apply
-              on:click={() => onSaveAndApply()}
+              on:click={requestSaveAndApply}
               disabled={saving || busyNow}
               title={busyReason || 'Save changes and apply them to the running services'}
               class="bg-fjord-warning/15 text-fjord-warning border border-fjord-warning/40 hover:bg-fjord-warning/25 text-sm font-medium py-1 px-3.5 rounded-lg transition-colors disabled:opacity-40"
@@ -2530,5 +2577,16 @@
     start={addSource || '/containers'}
     on:select={(e) => { addSource = e.detail; pickingMount = false; }}
     on:close={() => (pickingMount = false)}
+  />
+{/if}
+
+{#if pendingRootfsConfirm}
+  <ConfirmDialog
+    title="Replace rootfs snapshots?"
+    message="Applying these changes recreates the container layer. Files inside / stay intact, but earlier rootfs snapshots (including pinned ones) will be replaced by a fresh restore point."
+    confirmLabel={pendingRootfsConfirm.kind === 'save-and-apply' ? 'Save & Apply' : 'Apply Changes'}
+    danger={true}
+    on:confirm={confirmRootfsRecreate}
+    on:cancel={() => (pendingRootfsConfirm = null)}
   />
 {/if}

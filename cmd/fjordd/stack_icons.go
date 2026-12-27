@@ -111,6 +111,110 @@ type stackIconRequest struct {
 	Data    string `json:"data"`
 }
 
+type resolvedStackIcon struct {
+	ext  string
+	data []byte
+}
+
+type stackIconError struct {
+	status int
+	msg    string
+}
+
+func (e *stackIconError) Error() string { return e.msg }
+
+func (s *server) resolveStackIcon(ctx context.Context, req stackIconRequest) (*resolvedStackIcon, *stackIconError) {
+	var ext string
+	var data []byte
+	switch req.Source {
+	case "catalog":
+		srcPath := ""
+		if s.cat != nil {
+			// Prefer the exact /catalog/... icon URL shown in the picker so
+			// coalesced multi-catalog icons match what was clicked.
+			if req.Icon != "" {
+				srcPath = s.cat.ResolveLocalIconPath(req.Icon)
+			}
+			if srcPath == "" && req.AppID != "" {
+				srcPath = s.cat.AppIconPathFor(req.Catalog, req.AppID)
+			}
+		}
+		if srcPath == "" {
+			return nil, &stackIconError{status: http.StatusNotFound, msg: "catalog icon not found"}
+		}
+		f, err := os.Open(srcPath)
+		if err != nil {
+			return nil, &stackIconError{status: http.StatusNotFound, msg: "catalog icon not found"}
+		}
+		if fi, err := f.Stat(); err != nil || fi.IsDir() {
+			_ = f.Close()
+			return nil, &stackIconError{status: http.StatusNotFound, msg: "catalog icon not found"}
+		}
+		data, err = io.ReadAll(io.LimitReader(f, maxStackIconBytes+1))
+		_ = f.Close()
+		if err != nil {
+			return nil, &stackIconError{status: http.StatusInternalServerError, msg: "failed to read catalog icon"}
+		}
+		if len(data) > maxStackIconBytes {
+			return nil, &stackIconError{status: http.StatusRequestEntityTooLarge, msg: "icon exceeds 512 KB limit"}
+		}
+		ext = strings.ToLower(strings.TrimPrefix(filepath.Ext(srcPath), "."))
+	case "dashboard-icons":
+		allowedExt, ok := dashboardIconAllowlist[req.Slug]
+		if !ok {
+			return nil, &stackIconError{status: http.StatusBadRequest, msg: "unknown dashboard icon"}
+		}
+		fetchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		iconURL := strings.TrimRight(dashboardIconsBaseURL, "/") + "/" + allowedExt + "/" + url.PathEscape(req.Slug) + "." + allowedExt
+		httpReq, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, iconURL, nil)
+		if err != nil {
+			return nil, &stackIconError{status: http.StatusInternalServerError, msg: "invalid icon URL"}
+		}
+		resp, err := dashboardIconsHTTPClient.Do(httpReq)
+		if err != nil {
+			log.Printf("stack icons: download %s failed: %v", req.Slug, err)
+			return nil, &stackIconError{status: http.StatusBadGateway, msg: "Could not download icon from dashboard-icons. Check internet access, or upload an SVG or PNG file."}
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, &stackIconError{status: http.StatusBadGateway, msg: fmt.Sprintf("dashboard icon fetch returned %s", resp.Status)}
+		}
+		if resp.ContentLength > maxStackIconBytes {
+			return nil, &stackIconError{status: http.StatusRequestEntityTooLarge, msg: "icon exceeds 512 KB limit"}
+		}
+		data, err = io.ReadAll(io.LimitReader(resp.Body, maxStackIconBytes+1))
+		if err != nil {
+			return nil, &stackIconError{status: http.StatusBadGateway, msg: "failed to read dashboard icon"}
+		}
+		if len(data) > maxStackIconBytes {
+			return nil, &stackIconError{status: http.StatusRequestEntityTooLarge, msg: "icon exceeds 512 KB limit"}
+		}
+		ext = allowedExt
+	case "upload":
+		ext = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.Ext), "."))
+		raw := strings.TrimSpace(req.Data)
+		if raw == "" {
+			return nil, &stackIconError{status: http.StatusBadRequest, msg: "empty icon upload"}
+		}
+		decoded, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil {
+			return nil, &stackIconError{status: http.StatusBadRequest, msg: "invalid base64 icon data"}
+		}
+		if len(decoded) > maxStackIconBytes {
+			return nil, &stackIconError{status: http.StatusRequestEntityTooLarge, msg: "icon exceeds 512 KB limit"}
+		}
+		data = decoded
+	default:
+		return nil, &stackIconError{status: http.StatusBadRequest, msg: "unsupported icon source"}
+	}
+
+	if err := validateStackIcon(ext, data); err != nil {
+		return nil, &stackIconError{status: http.StatusBadRequest, msg: err.Error()}
+	}
+	return &resolvedStackIcon{ext: ext, data: data}, nil
+}
+
 // stackIconPut sets a stack's custom or catalog icon via PUT /api/stacks/<name>/icon.
 func (s *server) stackIconPut(w http.ResponseWriter, r *http.Request, name string) {
 	st, err := s.manager.Get(name)
@@ -129,110 +233,12 @@ func (s *server) stackIconPut(w http.ResponseWriter, r *http.Request, name strin
 		return
 	}
 
-	var ext string
-	var data []byte
-	switch req.Source {
-	case "catalog":
-		srcPath := ""
-		// Prefer the exact /catalog/... icon URL shown in the picker so
-		// coalesced multi-catalog icons match what was clicked.
-		if req.Icon != "" {
-			srcPath = s.cat.ResolveLocalIconPath(req.Icon)
-		}
-		if srcPath == "" && req.AppID != "" {
-			srcPath = s.cat.AppIconPathFor(req.Catalog, req.AppID)
-		}
-		if srcPath == "" {
-			http.Error(w, "catalog icon not found", http.StatusNotFound)
-			return
-		}
-		f, err := os.Open(srcPath)
-		if err != nil {
-			http.Error(w, "catalog icon not found", http.StatusNotFound)
-			return
-		}
-		if fi, err := f.Stat(); err != nil || fi.IsDir() {
-			_ = f.Close()
-			http.Error(w, "catalog icon not found", http.StatusNotFound)
-			return
-		}
-		data, err = io.ReadAll(io.LimitReader(f, maxStackIconBytes+1))
-		_ = f.Close()
-		if err != nil {
-			http.Error(w, "failed to read catalog icon", http.StatusInternalServerError)
-			return
-		}
-		if len(data) > maxStackIconBytes {
-			http.Error(w, "icon exceeds 512 KB limit", http.StatusRequestEntityTooLarge)
-			return
-		}
-		ext = strings.ToLower(strings.TrimPrefix(filepath.Ext(srcPath), "."))
-	case "dashboard-icons":
-		allowedExt, ok := dashboardIconAllowlist[req.Slug]
-		if !ok {
-			http.Error(w, "unknown dashboard icon", http.StatusBadRequest)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-		iconURL := strings.TrimRight(dashboardIconsBaseURL, "/") + "/" + allowedExt + "/" + url.PathEscape(req.Slug) + "." + allowedExt
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, iconURL, nil)
-		if err != nil {
-			http.Error(w, "invalid icon URL", http.StatusInternalServerError)
-			return
-		}
-		resp, err := dashboardIconsHTTPClient.Do(httpReq)
-		if err != nil {
-			log.Printf("stack icons: download %s failed: %v", req.Slug, err)
-			http.Error(w, "Could not download icon from dashboard-icons. Check internet access, or upload an SVG or PNG file.", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			http.Error(w, fmt.Sprintf("dashboard icon fetch returned %s", resp.Status), http.StatusBadGateway)
-			return
-		}
-		if resp.ContentLength > maxStackIconBytes {
-			http.Error(w, "icon exceeds 512 KB limit", http.StatusRequestEntityTooLarge)
-			return
-		}
-		data, err = io.ReadAll(io.LimitReader(resp.Body, maxStackIconBytes+1))
-		if err != nil {
-			http.Error(w, "failed to read dashboard icon", http.StatusBadGateway)
-			return
-		}
-		if len(data) > maxStackIconBytes {
-			http.Error(w, "icon exceeds 512 KB limit", http.StatusRequestEntityTooLarge)
-			return
-		}
-		ext = allowedExt
-	case "upload":
-		ext = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.Ext), "."))
-		raw := strings.TrimSpace(req.Data)
-		if raw == "" {
-			http.Error(w, "empty icon upload", http.StatusBadRequest)
-			return
-		}
-		decoded, err := base64.StdEncoding.DecodeString(raw)
-		if err != nil {
-			http.Error(w, "invalid base64 icon data", http.StatusBadRequest)
-			return
-		}
-		if len(decoded) > maxStackIconBytes {
-			http.Error(w, "icon exceeds 512 KB limit", http.StatusRequestEntityTooLarge)
-			return
-		}
-		data = decoded
-	default:
-		http.Error(w, "unsupported icon source", http.StatusBadRequest)
+	resolved, iconErr := s.resolveStackIcon(r.Context(), req)
+	if iconErr != nil {
+		http.Error(w, iconErr.msg, iconErr.status)
 		return
 	}
-
-	if err := validateStackIcon(ext, data); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if _, err := writeStackIcon(st.Dir, ext, data); err != nil {
+	if _, err := writeStackIcon(st.Dir, resolved.ext, resolved.data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

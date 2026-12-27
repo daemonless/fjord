@@ -1,14 +1,22 @@
 package appjail
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/hostnet"
+	"github.com/daemonless/fjord/pkg/stack"
 )
 
 func TestBuildJailTemplateBodyIncludesAllowAndHooks(t *testing.T) {
@@ -69,15 +77,15 @@ rcctl sshd stopped
 	if len(got) != 3 {
 		t.Fatalf("len = %d, want 3: %+v", len(got), got)
 	}
-	// Sorted: cron, mosquitto, sshd (rcd takes precedence over rcctl for sshd).
+	// Sorted: cron, mosquitto, sshd (rcctl takes precedence over rcd for sshd).
 	if got[0].Name != "cron" || got[0].Running || got[0].Enabled {
 		t.Fatalf("cron = %+v", got[0])
 	}
 	if got[1].Name != "mosquitto" || !got[1].Running || !got[1].Enabled {
 		t.Fatalf("mosquitto = %+v", got[1])
 	}
-	if got[2].Name != "sshd" || !got[2].Running || !got[2].Enabled {
-		t.Fatalf("sshd = %+v", got[2])
+	if got[2].Name != "sshd" || got[2].Running || !got[2].Enabled {
+		t.Fatalf("sshd = %+v, want rcctl precedence (Running=false, Enabled=true)", got[2])
 	}
 }
 
@@ -171,9 +179,13 @@ ip4.addr: ajnet|10.0.0.2/24
 ip4.addr+: ajnet2|10.0.1.2/24
 exec.prestart: "appjail network attach -b lanbridge epair:devbox"
 exec.prestart+: "/var/db/fjord/appjail-net/devbox.sh prestart"
+exec.prestart+: "appjail nat on jail \"${name}\""
+exec.prestart+: "appjail expose on \"${name}\""
 exec.poststart: "/var/db/fjord/appjail-net/devbox.sh poststart"
 exec.poststop: "appjail network detach -b lanbridge -id epair:devbox"
 exec.poststop+= "appjail network detach -b lanbridge -id epair:devbox1"
+exec.poststop+: "appjail nat off jail \"${name}\""
+exec.poststop+: "appjail expose off \"${name}\""
 exec.start: "/bin/sh /etc/rc"
 `
 	kept := strings.Join(stripAppJailTemplateNetworking(tpl), "\n")
@@ -182,7 +194,7 @@ exec.start: "/bin/sh /etc/rc"
 			t.Fatalf("kept missing %q:\n%s", want, kept)
 		}
 	}
-	for _, gone := range []string{"vnet", "ip4.addr", "appjail network", "appjail-net/"} {
+	for _, gone := range []string{"vnet", "ip4.addr", "appjail network", "appjail nat", "appjail expose", "appjail-net/"} {
 		if strings.Contains(kept, gone) {
 			t.Fatalf("kept still contains %q:\n%s", gone, kept)
 		}
@@ -282,5 +294,397 @@ func TestEnsureSafeJailMountTargetsAndAllowFlags(t *testing.T) {
 	}
 	if err := ensureSafeJailMountTargets(jailRoot, []string{"/regular"}); !errors.Is(err, engine.ErrInvalidInput) {
 		t.Fatalf("file target: err = %v, want ErrInvalidInput", err)
+	}
+}
+
+func TestApplyJailConfigStagesBeforeStopAndRollsBack(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FJORD_STACKS_DIR", filepath.Join(root, "stacks"))
+
+	jailBase := filepath.Join(root, "jails", "devbox")
+	jailRoot := filepath.Join(jailBase, "jail")
+	confDir := filepath.Join(jailBase, "conf")
+	if err := os.MkdirAll(jailRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(confDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origTpl := "persist\nallow.mlock\nmount.devfs\nvnet\nexec.prestart: \"/old/helper prestart\"\n"
+	tplPath := filepath.Join(confDir, "template.conf")
+	if err := os.WriteFile(tplPath, []byte(origTpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-existing DHCP helper + lease that must survive a failed DHCP stage or post-stop rollback.
+	helperDir := appjailNetHelperDir()
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldSh := filepath.Join(helperDir, "devbox.sh")
+	oldLease := filepath.Join(helperDir, "devbox.lease")
+	if err := os.WriteFile(oldSh, []byte("#!/bin/sh\n# old helper\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldLease, []byte("IP=192.168.86.10\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(root, "appjail.log")
+	appjailScript := `#!/bin/sh
+echo "AJ:$*" >> ` + logFile + `
+case "$*" in
+  "jail get -I -- devbox path")
+    echo "` + jailRoot + `"
+    exit 0
+    ;;
+  "status -q devbox")
+    exit 0
+    ;;
+  "fstab jail devbox list -HIpt device mountpoint type options")
+    echo "/mnt/old /old nullfs rw"
+    exit 0
+    ;;
+  "fstab jail devbox list -HIpt nro type")
+    echo "0 nullfs"
+    exit 0
+    ;;
+  "fstab jail devbox compile")
+    if [ "${FAIL_COMPILE:-0}" = "1" ]; then
+      echo "compile boom" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
+  "network reserve -j devbox -n ajnet -a forceauto")
+    echo "10.0.0.12"
+    exit 0
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "appjail"), []byte(appjailScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+":/bin:/usr/bin")
+
+	origEpairFn := epairNetForFn
+	origLeaseFn := acquireBridgeLeaseFn
+	t.Cleanup(func() {
+		epairNetForFn = origEpairFn
+		acquireBridgeLeaseFn = origLeaseFn
+	})
+	epairNetForFn = func(netName string) (hostnet.Network, bool) {
+		if netName == "lan86" {
+			return hostnet.Network{Name: "lan86", Type: "epair", Bridge: "bridge0"}, true
+		}
+		return hostnet.Network{}, false
+	}
+
+	// 1. DHCP lease failure aborts BEFORE stopping the jail or deleting old helpers/template.
+	acquireBridgeLeaseFn = func(context.Context, string, string, string, io.Writer) (bridgeLease, error) {
+		return bridgeLease{}, errors.New("no DHCP server answered")
+	}
+	stDHCP := &stack.Stack{
+		Name: "devbox",
+		Compose: `services:
+  devbox:
+    image: 15.2-RELEASE
+    networks:
+      - lan86
+networks:
+  lan86:
+    external: true
+`,
+		State: &stack.State{PersistentJail: true},
+	}
+	var out bytes.Buffer
+	b := NewBackend()
+	if err := b.ApplyJailConfig(context.Background(), stDHCP, &out); err == nil || !strings.Contains(err.Error(), "no DHCP server") {
+		t.Fatalf("expected DHCP failure, got %v", err)
+	}
+	logRaw, _ := os.ReadFile(logFile)
+	if strings.Contains(string(logRaw), "AJ:stop devbox") {
+		t.Fatalf("jail must NOT be stopped when DHCP staging fails:\n%s", string(logRaw))
+	}
+	if gotSh, err := os.ReadFile(oldSh); err != nil || !strings.Contains(string(gotSh), "old helper") {
+		t.Fatalf("old helper was altered or deleted on DHCP failure: err=%v body=%q", err, string(gotSh))
+	}
+	if gotTpl, err := os.ReadFile(tplPath); err != nil || string(gotTpl) != origTpl {
+		t.Fatalf("template.conf was altered on DHCP failure: err=%v body=%q", err, string(gotTpl))
+	}
+
+	// 2. Post-stop failure (fstab compile) restores template.conf, fstab, helpers, and restarts the running jail.
+	_ = os.WriteFile(logFile, nil, 0o644)
+	t.Setenv("FAIL_COMPILE", "1")
+	stVnet := &stack.Stack{
+		Name: "devbox",
+		Compose: `services:
+  devbox:
+    image: 15.2-RELEASE
+    networks:
+      - ajnet
+networks:
+  ajnet:
+    external: true
+`,
+		State: &stack.State{PersistentJail: true},
+	}
+	out.Reset()
+	if err := b.ApplyJailConfig(context.Background(), stVnet, &out); err == nil || !strings.Contains(err.Error(), "compile fstab") {
+		t.Fatalf("expected compile fstab failure, got %v", err)
+	}
+	log2, _ := os.ReadFile(logFile)
+	s2 := string(log2)
+	if !strings.Contains(s2, "AJ:stop devbox") || !strings.Contains(s2, "AJ:start devbox") {
+		t.Fatalf("expected running jail to be restarted on post-stop rollback:\n%s", s2)
+	}
+	if !strings.Contains(s2, "AJ:fstab jail devbox set -d /mnt/old -m /old -t nullfs -o rw") {
+		t.Fatalf("expected previous fstab entry to be restored on rollback:\n%s", s2)
+	}
+	if gotSh, err := os.ReadFile(oldSh); err != nil || !strings.Contains(string(gotSh), "old helper") {
+		t.Fatalf("old helper not restored on rollback: err=%v body=%q", err, string(gotSh))
+	}
+	if gotLease, err := os.ReadFile(oldLease); err != nil || string(gotLease) != "IP=192.168.86.10\n" {
+		t.Fatalf("old lease not restored on rollback: err=%v body=%q", err, string(gotLease))
+	}
+	if gotTpl, err := os.ReadFile(tplPath); err != nil || string(gotTpl) != origTpl {
+		t.Fatalf("template.conf not restored on rollback: err=%v body=%q", err, string(gotTpl))
+	}
+}
+
+func TestApplyJailConfigPortsNatAllowAndPersistentStatusPorts(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FJORD_STACKS_DIR", filepath.Join(root, "stacks"))
+
+	jailBase := filepath.Join(root, "jails", "webjail")
+	jailRoot := filepath.Join(jailBase, "jail")
+	confDir := filepath.Join(jailBase, "conf")
+	if err := os.MkdirAll(jailRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(confDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Starts on epair with stale allow.sysvipc.
+	origTpl := "persist\nallow.sysvipc\nmount.devfs\nvnet\nvnet.interface: \"sb_webjail\"\nexec.prestart: \"appjail network attach -b bridge0 epair:webjail\"\n"
+	tplPath := filepath.Join(confDir, "template.conf")
+	if err := os.WriteFile(tplPath, []byte(origTpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(root, "appjail.log")
+	appjailScript := `#!/bin/sh
+echo "AJ:$*" >> ` + logFile + `
+case "$*" in
+  "jail get -I -- webjail path")
+    echo "` + jailRoot + `"
+    exit 0
+    ;;
+  "jail get -I -- webjail network_ip4")
+    echo "10.0.0.22"
+    exit 0
+    ;;
+  "status -q webjail")
+    exit 0
+    ;;
+  "network reserve -j webjail -n ajnet -a forceauto")
+    echo "10.0.0.22"
+    exit 0
+    ;;
+  "nat list jail -HIpt webjail network")
+    exit 0
+    ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "appjail"), []byte(appjailScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+":/bin:/usr/bin")
+
+	origEpairFn := epairNetForFn
+	t.Cleanup(func() { epairNetForFn = origEpairFn })
+	epairNetForFn = func(string) (hostnet.Network, bool) { return hostnet.Network{}, false }
+
+	st := &stack.Stack{
+		Name: "webjail",
+		Compose: `services:
+  webjail:
+    image: 15.2-RELEASE
+    annotations:
+      org.freebsd.jail.allow.mlock: "true"
+      org.freebsd.jail.allow.raw_sockets: "true"
+    ports:
+      - "8080:80/tcp"
+      - "5353:5353/udp"
+    networks:
+      - ajnet
+networks:
+  ajnet:
+    external: true
+`,
+		State: &stack.State{PersistentJail: true},
+	}
+
+	var out bytes.Buffer
+	b := NewBackend()
+	if err := b.ApplyJailConfig(context.Background(), st, &out); err != nil {
+		t.Fatalf("ApplyJailConfig failed: %v\n%s", err, out.String())
+	}
+
+	tplBytes, err := os.ReadFile(tplPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tplText := string(tplBytes)
+	for _, want := range []string{
+		"allow.mlock\n",
+		"allow.raw_sockets\n",
+		`appjail nat on jail \"${name}\"`,
+		`appjail nat off jail \"${name}\"`,
+		`appjail expose on \"${name}\"`,
+		`appjail expose off \"${name}\"`,
+	} {
+		if !strings.Contains(tplText, want) {
+			t.Fatalf("updated template.conf missing %q:\n%s", want, tplText)
+		}
+	}
+	if strings.Contains(tplText, "allow.sysvipc") {
+		t.Fatalf("updated template.conf still contains removed allow.sysvipc:\n%s", tplText)
+	}
+
+	callsRaw, _ := os.ReadFile(logFile)
+	calls := string(callsRaw)
+	for _, wantCall := range []string{
+		"AJ:nat add jail -n ajnet -- webjail",
+		"AJ:expose remove all webjail",
+		"AJ:expose set -k ajnet -p 8080:80 -t -- webjail",
+		"AJ:expose set -k ajnet -p 5353:5353 -u -- webjail",
+	} {
+		if !strings.Contains(calls, wantCall) {
+			t.Fatalf("missing expected appjail call %q:\n%s", wantCall, calls)
+		}
+	}
+
+	status := persistentStatus(context.Background(), st)
+	if len(status.Containers) != 1 || len(status.Containers[0].Ports) != 2 {
+		t.Fatalf("expected 2 ports in persistentStatus, got: %+v", status)
+	}
+	p0, p1 := status.Containers[0].Ports[0], status.Containers[0].Ports[1]
+	if p0.HostPort != 8080 || p0.ContainerPort != 80 || p1.HostPort != 5353 || p1.Protocol != "udp" {
+		t.Fatalf("unexpected persistentStatus ports: %+v", status.Containers[0].Ports)
+	}
+}
+
+func TestReleasesReturnsImmediatelyWhenRemoteStalls(t *testing.T) {
+	unblock := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-unblock:
+		case <-r.Context().Done():
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`<a href="14.2-RELEASE/">14.2-RELEASE/</a>`))
+	}))
+
+	fakeBin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appjailScript := "#!/bin/sh\necho 'ARCH VERSION NAME'\necho 'amd64 15.1-RELEASE default'\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "appjail"), []byte(appjailScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+":/bin:/usr/bin")
+
+	remoteReleasesMu.Lock()
+	origURL := remoteReleasesBaseURL
+	origClient := remoteReleasesClient
+	origCached := remoteReleasesCached
+	origFetched := remoteReleasesFetched
+	origErrAt := remoteReleasesErrAt
+	remoteReleasesBaseURL = srv.URL
+	remoteReleasesClient = srv.Client()
+	remoteReleasesCached = nil
+	remoteReleasesFetched = time.Time{}
+	remoteReleasesErrAt = time.Time{}
+	remoteReleasesMu.Unlock()
+	invalidateReleasesCache()
+
+	t.Cleanup(func() {
+		select {
+		case <-unblock:
+		default:
+			close(unblock)
+		}
+		remoteReleasesMu.Lock()
+		done := remoteReleasesDone
+		remoteReleasesMu.Unlock()
+		if done != nil {
+			<-done
+		}
+		srv.Close()
+		remoteReleasesMu.Lock()
+		remoteReleasesBaseURL = origURL
+		remoteReleasesClient = origClient
+		remoteReleasesCached = origCached
+		remoteReleasesFetched = origFetched
+		remoteReleasesErrAt = origErrAt
+		remoteReleasesMu.Unlock()
+		invalidateReleasesCache()
+	})
+
+	b := NewBackend()
+	start := time.Now()
+	rels, err := b.Releases(context.Background())
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Releases failed: %v", err)
+	}
+	if elapsed >= 50*time.Millisecond {
+		t.Fatalf("Releases blocked for %v while remote stalled, want <50ms", elapsed)
+	}
+	foundLocal := false
+	for _, r := range rels {
+		if r.Version == "15.1-RELEASE" && r.Fetched {
+			foundLocal = true
+		}
+	}
+	if !foundLocal {
+		t.Fatalf("expected local fetched 15.1-RELEASE immediately, got: %+v", rels)
+	}
+
+	// Unblock remote server and wait for singleflight background refresh.
+	close(unblock)
+	remoteReleasesMu.Lock()
+	done := remoteReleasesDone
+	remoteReleasesMu.Unlock()
+	if done == nil {
+		t.Fatal("expected singleflight background refresh to start")
+	}
+	<-done
+
+	relsAfter, err := b.Releases(context.Background())
+	if err != nil {
+		t.Fatalf("Releases after refresh failed: %v", err)
+	}
+	foundRemote := false
+	for _, r := range relsAfter {
+		if r.Version == "14.2-RELEASE" && !r.Fetched {
+			foundRemote = true
+		}
+	}
+	if !foundRemote {
+		t.Fatalf("expected refreshed remote 14.2-RELEASE, got: %+v", relsAfter)
 	}
 }

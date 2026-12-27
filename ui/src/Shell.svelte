@@ -283,17 +283,6 @@
     const prev = ws;
     ws = null;
     prev?.close();
-    try {
-      await fetchWithStepUp(
-        `/api/stacks/${encodeURIComponent(stack)}/shells/${encodeURIComponent(id)}`,
-        { method: 'DELETE' },
-        'Confirm your password to close this shell.',
-      );
-    } catch (e) {
-      if (e instanceof Error && e.message === STEP_UP_CANCELLED) return;
-      toast('Could not close shell', { kind: 'error' });
-    }
-    if (destroyed || currentId !== id) return;
     const rem = (await refreshShells()).filter((s) => s.id !== id);
     if (destroyed || currentId !== id) return;
     if (rem.length > 0) {

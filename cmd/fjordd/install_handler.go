@@ -222,6 +222,8 @@ type installRequest struct {
 	Start *bool `json:"start,omitempty"`
 	// GPU enables host DRM render-node passthrough for apps declaring x-fjord.hardware.gpu.
 	GPU *bool `json:"gpu,omitempty"`
+	// Icon optionally persists a custom icon chosen in the wizard atomically on install.
+	Icon *stackIconRequest `json:"icon,omitempty"`
 }
 
 // handleInstall installs a catalog app end-to-end: resolve wizard input,
@@ -779,6 +781,15 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var resolvedIcon *resolvedStackIcon
+	if req.Icon != nil {
+		var iconErr *stackIconError
+		resolvedIcon, iconErr = s.resolveStackIcon(r.Context(), *req.Icon)
+		if iconErr != nil {
+			http.Error(w, iconErr.msg, iconErr.status)
+			return
+		}
+	}
 	// Only now, as the folders are made: a refusal above moves nothing.
 	asideNote := ""
 	if req.FreshData {
@@ -898,7 +909,14 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		GPU:                gpuCfg,
 		GPUEnabled:         gpuEnabled,
 	}
-	copyStackIcon(st.Dir, s.cat.AppIconPathFor(req.Catalog, req.AppID)) // keep the icon with the stack
+	if resolvedIcon != nil {
+		if _, err := writeStackIcon(st.Dir, resolvedIcon.ext, resolvedIcon.data); err != nil {
+			log.Printf("install %s: persist icon: %v", id, err)
+		}
+	} else if s.cat != nil {
+		copyStackIcon(st.Dir, s.cat.AppIconPathFor(req.Catalog, req.AppID)) // keep the icon with the stack
+	}
+	st.Icon, st.IconRev = stack.IconInfo(st.Dir)
 	if err := s.manager.SaveState(id, st.State); err != nil {
 		log.Printf("install %s: persist state: %v", id, err)
 	}

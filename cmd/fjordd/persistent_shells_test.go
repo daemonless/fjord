@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -70,8 +71,9 @@ func (p *pipeExecSession) Close() error {
 
 type pipeExecBackend struct {
 	engine.Backend
-	mu       sync.Mutex
-	sessions []*pipeExecSession
+	mu        sync.Mutex
+	sessions  []*pipeExecSession
+	deadlines []time.Time
 }
 
 func (b *pipeExecBackend) Status(context.Context, *stack.Stack) (engine.StackStatus, error) {
@@ -83,10 +85,13 @@ func (b *pipeExecBackend) Status(context.Context, *stack.Stack) (engine.StackSta
 	}, nil
 }
 
-func (b *pipeExecBackend) Exec(context.Context, engine.ExecOptions) (engine.ExecSession, error) {
+func (b *pipeExecBackend) Exec(ctx context.Context, _ engine.ExecOptions) (engine.ExecSession, error) {
 	s := newPipeExecSession()
 	b.mu.Lock()
 	b.sessions = append(b.sessions, s)
+	if dl, ok := ctx.Deadline(); ok {
+		b.deadlines = append(b.deadlines, dl)
+	}
 	b.mu.Unlock()
 	return s, nil
 }
@@ -341,7 +346,7 @@ func TestIdleDetachedPersistentShellReaperAndStackTeardown(t *testing.T) {
 	t.Cleanup(func() { closeShellsForStack("idlebox") })
 
 	s1 := newPipeExecSession()
-	ps, reattached, err := pShells.acquire("idlebox", "idlebox", "", false, "", "", func() (engine.ExecSession, error) {
+	ps, reattached, err := pShells.acquire("idlebox", "idlebox", "", false, "", "", func(context.Context) (engine.ExecSession, error) {
 		return s1, nil
 	})
 	if err != nil || reattached {
@@ -363,7 +368,7 @@ func TestIdleDetachedPersistentShellReaperAndStackTeardown(t *testing.T) {
 
 	// Stack teardown closes active persistent shells immediately.
 	s2 := newPipeExecSession()
-	_, _, err = pShells.acquire("idlebox", "idlebox", "", false, "", "", func() (engine.ExecSession, error) {
+	_, _, err = pShells.acquire("idlebox", "idlebox", "", false, "", "", func(context.Context) (engine.ExecSession, error) {
 		return s2, nil
 	})
 	if err != nil {
@@ -372,5 +377,252 @@ func TestIdleDetachedPersistentShellReaperAndStackTeardown(t *testing.T) {
 	closeShellsForStack("idlebox")
 	if !s2.closed.Load() {
 		t.Fatal("closeShellsForStack did not close persistent shell")
+	}
+}
+
+func TestPendingShellTeardownWaitsForInFlightOpen(t *testing.T) {
+	hub := &persistentShellHub{byID: map[string]*persistentShell{}, stopCh: make(chan struct{})}
+
+	started := make(chan struct{})
+	releaseOpen := make(chan struct{})
+	sess := newPipeExecSession()
+	var ctxCanceled atomic.Bool
+
+	acquireDone := make(chan error, 1)
+	go func() {
+		_, _, err := hub.acquire("pendingstack", "box", "", false, "", "sess-1", func(ctx context.Context) (engine.ExecSession, error) {
+			close(started)
+			<-ctx.Done()
+			ctxCanceled.Store(true)
+			<-releaseOpen
+			return sess, nil
+		})
+		acquireDone <- err
+	}()
+
+	<-started
+
+	teardownDone := make(chan struct{})
+	go func() {
+		hub.closeForStack("pendingstack")
+		close(teardownDone)
+	}()
+
+	// closeForStack must cancel openCtx and wait until acquire closes sess.
+	select {
+	case <-teardownDone:
+		t.Fatal("closeForStack returned before in-flight openFn finished and closed sess")
+	case <-time.After(60 * time.Millisecond):
+	}
+	if !ctxCanceled.Load() {
+		t.Fatal("closeForStack did not cancel pending placeholder context")
+	}
+
+	close(releaseOpen)
+
+	select {
+	case <-teardownDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("closeForStack did not finish after openFn unblocked")
+	}
+	if !sess.closed.Load() {
+		t.Fatal("sess was not closed before closeForStack returned")
+	}
+	if err := <-acquireDone; err == nil {
+		t.Fatal("expected acquire error after teardown, got nil")
+	}
+
+	// Verify closeForSessions and closeAll also cancel and wait on pending placeholders.
+	for _, tc := range []struct {
+		name  string
+		close func()
+	}{
+		{"closeForSessions", func() { hub.closeForSessions([]string{"sess-revoke"}) }},
+		{"closeAll", func() { hub.closeAll() }},
+	} {
+		st := make(chan struct{})
+		rel := make(chan struct{})
+		s := newPipeExecSession()
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := hub.acquire("s-"+tc.name, "box", "", false, "", "sess-revoke", func(ctx context.Context) (engine.ExecSession, error) {
+				close(st)
+				<-ctx.Done()
+				<-rel
+				return s, nil
+			})
+			done <- err
+		}()
+		<-st
+		td := make(chan struct{})
+		go func() {
+			tc.close()
+			close(td)
+		}()
+		select {
+		case <-td:
+			t.Fatalf("%s returned before pending openFn closed sess", tc.name)
+		case <-time.After(40 * time.Millisecond):
+		}
+		close(rel)
+		select {
+		case <-td:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s did not return after openFn unblocked", tc.name)
+		}
+		if !s.closed.Load() {
+			t.Fatalf("%s returned before sess.Close completed", tc.name)
+		}
+		<-done
+	}
+}
+
+func TestPersistentShellDeadWantIDReturnsExitedAndDoesNotHijack(t *testing.T) {
+	t.Cleanup(func() { closeShellsForStack("box") })
+
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	if err := mgr.Save(&stack.Stack{
+		Name:    "box",
+		Compose: "services:\n  box:\n    image: busybox:latest\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("box", &stack.State{SchemaVersion: 1, Engine: "podman", DesiredState: "running"}); err != nil {
+		t.Fatal(err)
+	}
+
+	execBe := &pipeExecBackend{Backend: engine.Unavailable("podman")}
+	srv := &server{
+		manager:   mgr,
+		fjordRoot: root,
+		hist:      history.New(root),
+		defEngine: "podman",
+		backends:  map[string]engine.Backend{"podman": execBe},
+		events:    newEventHub(),
+		live:      newLiveStatus(),
+	}
+	mux := http.NewServeMux()
+	srv.routes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	dial := func(query string) *websocket.Conn {
+		t.Helper()
+		wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/stacks/box/exec?" + query
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {ts.URL}})
+		if err != nil {
+			t.Fatalf("WS dial %s: %v", query, err)
+		}
+		return conn
+	}
+
+	// Open Shell #1.
+	ws1 := dial("container=box&persist=1")
+	defer ws1.Close()
+	_, rawMeta1, err := ws1.ReadMessage()
+	if err != nil {
+		t.Fatalf("read meta1: %v", err)
+	}
+	var meta1 struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rawMeta1, &meta1); err != nil || meta1.ID == "" {
+		t.Fatalf("unexpected meta1: %s", rawMeta1)
+	}
+
+	// Verify startup handshake context carried a bounded deadline (~30s).
+	execBe.mu.Lock()
+	if len(execBe.deadlines) != 1 {
+		execBe.mu.Unlock()
+		t.Fatalf("expected 1 startup deadline recorded, got %d", len(execBe.deadlines))
+	}
+	rem := time.Until(execBe.deadlines[0])
+	execBe.mu.Unlock()
+	if rem <= 0 || rem > shellStartTimeout+time.Second {
+		t.Fatalf("startup deadline remaining = %v, want (0, %v]", rem, shellStartTimeout)
+	}
+
+	// Reconnecting with a missing/exited id MUST close with 4003 instead of
+	// hijacking Shell #1 or spawning a second shell.
+	wsDead := dial("container=box&persist=1&id=deadbeef1234")
+	defer wsDead.Close()
+	_, _, err = wsDead.ReadMessage()
+	ce, ok := err.(*websocket.CloseError)
+	if !ok || ce.Code != closeShellExited {
+		t.Fatalf("dead wantID close err = %v (type %T), want CloseError %d", err, err, closeShellExited)
+	}
+
+	execBe.mu.Lock()
+	sessCount := len(execBe.sessions)
+	execBe.mu.Unlock()
+	if sessCount != 1 {
+		t.Fatalf("exec sessions = %d, want 1 (must not spawn a new shell on dead wantID)", sessCount)
+	}
+
+	// Direct hub check for typed errShellExited.
+	_, _, err = pShells.acquire("box", "box", "deadbeef1234", false, "", "", func(context.Context) (engine.ExecSession, error) {
+		t.Fatal("openFn must not be called for dead wantID")
+		return nil, nil
+	})
+	if !errors.Is(err, errShellExited) {
+		t.Fatalf("acquire(dead wantID) err = %v, want errShellExited", err)
+	}
+}
+
+func TestPersistentShellConcurrentInitialConnectsDeduplicate(t *testing.T) {
+	hub := &persistentShellHub{byID: map[string]*persistentShell{}, stopCh: make(chan struct{})}
+	defer hub.closeForStack("dedup")
+
+	openStarted := make(chan struct{})
+	releaseOpen := make(chan struct{})
+	var openCalls atomic.Int32
+	sess := newPipeExecSession()
+
+	type res struct {
+		ps         *persistentShell
+		reattached bool
+		err        error
+	}
+	ch1 := make(chan res, 1)
+	ch2 := make(chan res, 1)
+
+	go func() {
+		ps, re, err := hub.acquire("dedup", "box", "", false, "", "", func(context.Context) (engine.ExecSession, error) {
+			openCalls.Add(1)
+			close(openStarted)
+			<-releaseOpen
+			return sess, nil
+		})
+		ch1 <- res{ps, re, err}
+	}()
+
+	<-openStarted
+
+	go func() {
+		ps, re, err := hub.acquire("dedup", "box", "", false, "", "", func(context.Context) (engine.ExecSession, error) {
+			openCalls.Add(1)
+			return newPipeExecSession(), nil
+		})
+		ch2 <- res{ps, re, err}
+	}()
+
+	// Give caller 2 time to block on placeholder.ready.
+	time.Sleep(40 * time.Millisecond)
+	close(releaseOpen)
+
+	r1 := <-ch1
+	r2 := <-ch2
+	if r1.err != nil || r2.err != nil {
+		t.Fatalf("concurrent acquire errors: r1=%v r2=%v", r1.err, r2.err)
+	}
+	if openCalls.Load() != 1 {
+		t.Fatalf("openFn called %d times, want 1", openCalls.Load())
+	}
+	if r1.ps != r2.ps || r1.ps.num != 1 {
+		t.Fatalf("expected both callers to share shell #1, got %+v and %+v", r1.ps, r2.ps)
+	}
+	if r1.reattached || !r2.reattached {
+		t.Fatalf("expected r1.reattached=false and r2.reattached=true, got %v and %v", r1.reattached, r2.reattached)
 	}
 }

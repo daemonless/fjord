@@ -7462,6 +7462,7 @@ msgid "Save changes and apply them to the running services"
 msgstr "Enregistrer les modifications et les appliquer aux services en cours"
 
 #: src/StackDetail.svelte
+#: src/StackDetail.svelte
 msgid "Save & Apply"
 msgstr "Enregistrer et appliquer"
 
@@ -7908,13 +7909,6 @@ msgstr "{0}({1}{2} persistants<0/>)"
 
 #: src/App.svelte
 #: src/App.svelte
-msgid "Installed, but could not save the chosen icon."
-msgstr "Installé, mais impossible d'enregistrer l'icône choisie."
-
-#: src/App.svelte
-#: src/App.svelte
-#: src/CreateJail.svelte
-#: src/CreateJail.svelte
 msgid "Created, but could not save the chosen icon."
 msgstr "Créé, mais impossible d'enregistrer l'icône choisie."
 
@@ -8077,11 +8071,9 @@ msgid "Opened shell"
 msgstr "Shell ouvert"
 
 #: src/Shell.svelte
-#: src/Shell.svelte
 msgid "Confirm your password to close this shell."
 msgstr "Confirmez votre mot de passe pour fermer ce shell."
 
-#: src/Shell.svelte
 #: src/Shell.svelte
 msgid "Could not close shell"
 msgstr "Impossible de fermer le shell"
@@ -9051,3 +9043,15 @@ msgstr "Nouveau volume"
 #: src/App.svelte
 msgid "Save conflict"
 msgstr "Conflit d'enregistrement"
+
+#: src/StackDetail.svelte
+msgid "Replace rootfs snapshots?"
+msgstr "Remplacer les instantanés du système de fichiers racine ?"
+
+#: src/StackDetail.svelte
+msgid "Applying these changes recreates the container layer. Files inside / stay intact, but earlier rootfs snapshots (including pinned ones) will be replaced by a fresh restore point."
+msgstr "L'application de ces modifications recrée la couche du conteneur. Les fichiers dans / restent intacts, mais les instantanés précédents (y compris ceux épinglés) seront remplacés par un nouveau point de restauration."
+
+#: src/StackDetail.svelte
+msgid "Apply Changes"
+msgstr "Appliquer les modifications"

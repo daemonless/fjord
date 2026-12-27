@@ -78,7 +78,7 @@ cmd_provision() {
 cmd_pkg_list() {
 	if command -v pkg >/dev/null 2>&1; then
 		if pkg -N >/dev/null 2>&1; then
-			out=$(pkg query -e '%a = 0 && %n !~ FreeBSD-*' '%n %v' 2>/dev/null || pkg query '%n %v' 2>/dev/null || :)
+			out=$(pkg query '%a %n %v' 2>/dev/null | awk '$1 == 0 && $2 !~ /^FreeBSD-/ { print $2, $3 }' || :)
 			if [ -x /sbin/rcd ]; then
 				printf '%s\n' "$out" | awk '$1 != "dsu" && NF > 0'
 			else
@@ -174,7 +174,7 @@ cmd_pkg_remove() {
 		exit 2
 	fi
 	case "$target" in
-		pkg|apt|dpkg|dnf|microdnf|rpm|apk-tools|pacman|zypper|xbps|ca_root_nss|ca-certificates|ca-certificates-bundle|ca-certificates-mozilla)
+		FreeBSD-*|pkg|apt|dpkg|dnf|microdnf|rpm|apk-tools|pacman|zypper|xbps|ca_root_nss|ca-certificates|ca-certificates-bundle|ca-certificates-mozilla)
 			printf '[error] refusing to remove core system package %s\n' "$target" >&2
 			exit 2
 			;;
@@ -328,13 +328,16 @@ cmd_svc_list() {
 	fi
 	if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
 		systemctl list-unit-files --type=service --no-legend --no-pager 2>/dev/null |
-			awk '$2 == "enabled" || $2 == "disabled" { sub(/\.service$/, "", $1); if ($1 !~ /@$/ && $1 !~ /^(systemd-|dbus|getty|console-getty|container-getty|user-runtime-dir|kmod|udev)/) print $1, $2 }' |
+			awk '$2 == "enabled" || $2 == "disabled" || $2 == "generated" || $2 == "enabled-runtime" { sub(/\.service$/, "", $1); if ($1 !~ /@$/ && $1 !~ /^(systemd-|dbus|getty|console-getty|container-getty|user-runtime-dir|kmod|udev)/) print $1, $2 }' |
 			while read -r s ustate; do
 				[ -n "$s" ] || continue
 				st=stopped
 				systemctl is-active --quiet "${s}.service" 2>/dev/null && st=running
 				en=NO
-				[ "$ustate" = "enabled" ] && en=YES
+				case "$ustate" in
+					enabled|enabled-runtime) en=YES ;;
+					generated) systemctl is-enabled --quiet "${s}.service" 2>/dev/null && en=YES ;;
+				esac
 				printf 'rcd %s %s %s\n' "$s" "$st" "$en"
 			done
 		return 0
@@ -373,7 +376,7 @@ cmd_svc_list() {
 			[ -x "$f" ] && [ -f "$f" ] || continue
 			s=$(basename "$f")
 			case "$s" in
-				README|skeleton|rc|rcS|halt|reboot|single|killprocs|sendsigs|umount*|hwclock*|procps|kmod|mount*|checkroot*|checkfs*|bootlogs|motd| brightness|urandom|networking) continue ;;
+				README|skeleton|rc|rcS|halt|reboot|single|killprocs|sendsigs|umount*|hwclock*|procps|kmod|mount*|checkroot*|checkfs*|bootlogs|motd|brightness|urandom|networking) continue ;;
 			esac
 			st=stopped
 			"$f" status >/dev/null 2>&1 && st=running
@@ -391,22 +394,31 @@ cmd_svc_control() {
 		printf '[error] service name and action are required\n' >&2
 		exit 2
 	fi
+	_r="${FJORD_GUEST_ROOT:-}"
+	tmp=$(mktemp /tmp/fjord-svc.XXXXXX 2>/dev/null || printf '/tmp/fjord-svc.%s' "$$")
+	rc=0
 	if rcctl_manages "$svc"; then
-		rcctl "$act" "$svc"
-	elif [ -f /etc/rc.subr ] && [ -x /usr/sbin/service ]; then
-		/usr/sbin/service "$svc" "one${act}"
+		rcctl "$act" "$svc" >"$tmp" 2>&1 </dev/null || rc=$?
+	elif [ -f "${_r}/etc/rc.subr" ] && [ -x "${_r}/usr/sbin/service" ]; then
+		"${_r}/usr/sbin/service" "$svc" "one${act}" >"$tmp" 2>&1 </dev/null || rc=$?
 	elif [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-		systemctl "$act" "${svc}.service"
-	elif command -v rc-service >/dev/null 2>&1 && [ -x "/etc/init.d/$svc" ]; then
-		rc-service "$svc" "$act"
-	elif command -v sv >/dev/null 2>&1 && [ -d "/etc/sv/$svc" ]; then
-		sv "$act" "$svc"
-	elif [ -x "/etc/init.d/$svc" ]; then
-		"/etc/init.d/$svc" "$act"
+		systemctl "$act" "${svc}.service" >"$tmp" 2>&1 </dev/null || rc=$?
+	elif command -v rc-service >/dev/null 2>&1 && [ -x "${_r}/etc/init.d/$svc" ]; then
+		rc-service "$svc" "$act" >"$tmp" 2>&1 </dev/null || rc=$?
+	elif command -v sv >/dev/null 2>&1 && [ -d "${_r}/etc/sv/$svc" ]; then
+		sv "$act" "$svc" >"$tmp" 2>&1 </dev/null || rc=$?
+	elif [ -x "${_r}/etc/init.d/$svc" ]; then
+		"${_r}/etc/init.d/$svc" "$act" >"$tmp" 2>&1 </dev/null || rc=$?
 	else
+		rm -f "$tmp"
 		printf '[error] No supported service manager found for %s.\n' "$svc" >&2
 		exit 127
 	fi
+	if [ -f "$tmp" ]; then
+		cat "$tmp"
+		rm -f "$tmp"
+	fi
+	return "$rc"
 }
 
 cmd_svc_enable() {
@@ -416,6 +428,7 @@ cmd_svc_enable() {
 		printf '[error] service name is required\n' >&2
 		exit 2
 	fi
+	_r="${FJORD_GUEST_ROOT:-}"
 	if rcctl_manages "$svc"; then
 		if [ "$val" = "YES" ]; then
 			rcctl enable "$svc"
@@ -424,24 +437,24 @@ cmd_svc_enable() {
 		fi
 		return 0
 	fi
-	if [ -f /etc/rc.subr ] && [ -x /usr/sbin/service ]; then
+	if [ -f "${_r}/etc/rc.subr" ] && [ -x "${_r}/usr/sbin/service" ]; then
 		rv=$(freebsd_rcvar "$svc" || :)
 		if [ -z "$rv" ]; then
 			printf '[error] service %s has no rcvar\n' "$svc" >&2
 			exit 2
 		fi
-		if command -v sysrc >/dev/null 2>&1; then
+		if [ -z "$_r" ] && command -v sysrc >/dev/null 2>&1; then
 			sysrc "${rv}=${val}"
 		else
-			tmp="/etc/rc.conf.fjord.$$"
-			awk -F= -v k="$rv" '$1 != k { print }' /etc/rc.conf > "$tmp" 2>/dev/null || :
+			tmp="${_r}/etc/rc.conf.fjord.$$"
+			awk -F= -v k="$rv" '$1 != k { print }' "${_r}/etc/rc.conf" > "$tmp" 2>/dev/null || :
 			printf '%s="%s"\n' "$rv" "$val" >> "$tmp"
-			cat "$tmp" > /etc/rc.conf
+			cat "$tmp" > "${_r}/etc/rc.conf"
 			rm -f "$tmp"
 		fi
 		return 0
 	fi
-	if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+	if [ -d "${_r}/run/systemd/system" ] && command -v systemctl >/dev/null 2>&1; then
 		if [ "$val" = "YES" ]; then
 			systemctl enable "${svc}.service"
 		else
@@ -449,7 +462,7 @@ cmd_svc_enable() {
 		fi
 		return 0
 	fi
-	if command -v rc-update >/dev/null 2>&1 && [ -x "/etc/init.d/$svc" ]; then
+	if command -v rc-update >/dev/null 2>&1 && [ -x "${_r}/etc/init.d/$svc" ]; then
 		if [ "$val" = "YES" ]; then
 			rc-update add "$svc" default
 		else
@@ -457,22 +470,26 @@ cmd_svc_enable() {
 		fi
 		return 0
 	fi
-	if command -v sv >/dev/null 2>&1 && [ -d "/etc/sv/$svc" ]; then
+	if command -v sv >/dev/null 2>&1 && [ -d "${_r}/etc/sv/$svc" ]; then
 		if [ "$val" = "YES" ]; then
-			mkdir -p /var/service
-			ln -snf "/etc/sv/$svc" "/var/service/$svc"
+			mkdir -p "${_r}/var/service"
+			ln -snf "${_r}/etc/sv/$svc" "${_r}/var/service/$svc"
 		else
-			rm -f "/var/service/$svc"
+			rm -f "${_r}/var/service/$svc"
 		fi
 		return 0
 	fi
-	if command -v update-rc.d >/dev/null 2>&1 && [ -x "/etc/init.d/$svc" ]; then
+	if command -v update-rc.d >/dev/null 2>&1 && [ -x "${_r}/etc/init.d/$svc" ]; then
 		if [ "$val" = "YES" ]; then
 			update-rc.d "$svc" enable
 		else
 			update-rc.d "$svc" disable
 		fi
 		return 0
+	fi
+	if command -v systemctl >/dev/null 2>&1 && [ ! -d "${_r}/run/systemd/system" ]; then
+		printf '[error] Cannot enable %s at boot: systemd is not running as PID 1 in this container.\n' "$svc" >&2
+		exit 1
 	fi
 	printf '[error] Cannot configure boot startup for %s in this container (no active init system).\n' "$svc" >&2
 	exit 127

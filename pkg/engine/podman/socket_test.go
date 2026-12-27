@@ -81,13 +81,22 @@ func TestSocketClientHonorsLongerContextDeadline(t *testing.T) {
 		t.Fatal("expected Client.Timeout when request context has no deadline")
 	}
 
-	// With an explicit longer context deadline, noTimeout lets it complete.
-	ctxLong, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// A long workflow context deadline (e.g. 10m) without withLongSocketTimeout
+	// must still enforce Client.Timeout on fast socket queries.
+	ctxWorkflow, cancelWorkflow := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancelWorkflow()
+	reqWorkflow, _ := http.NewRequestWithContext(ctxWorkflow, http.MethodGet, "http://d/v4.0.0/libpod/_ping", nil)
+	if _, err := c.Do(reqWorkflow); err == nil {
+		t.Fatal("expected Client.Timeout for unmarked 10m workflow context")
+	}
+
+	// With withLongSocketTimeout, the caller's deadline governs instead.
+	ctxLong, cancel := context.WithTimeout(withLongSocketTimeout(context.Background()), 2*time.Second)
 	defer cancel()
 	reqLong, _ := http.NewRequestWithContext(ctxLong, http.MethodGet, "http://d/v4.0.0/libpod/_ping", nil)
 	resp, err := c.Do(reqLong)
 	if err != nil {
-		t.Fatalf("expected longer context deadline to succeed, got: %v", err)
+		t.Fatalf("expected marked longer context deadline to succeed, got: %v", err)
 	}
 	resp.Body.Close()
 }

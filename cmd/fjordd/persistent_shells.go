@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -23,10 +25,16 @@ const (
 	maxPersistentShellsTotal = 24
 	maxShellNameRunes        = 32
 	detachedShellTTL         = 4 * time.Hour
+	shellStartTimeout        = 30 * time.Second
 
 	// WebSocket close codes in the application range (4000-4999).
 	closeShellExited = 4003 // shell process inside the container exited (e.g. ^D / exit)
 	closeShellClosed = 4004 // shell explicitly closed via Close shell or stack stop
+)
+
+var (
+	errShellExited          = errors.New("shell session has exited")
+	pendingShellWaitTimeout = 5 * time.Second
 )
 
 // shellRing is a bounded scrollback buffer that trims at UTF-8 rune boundaries
@@ -120,6 +128,10 @@ type persistentShell struct {
 	closeOnce    sync.Once
 	resizeMu     sync.Mutex
 	pending      bool
+	ready        chan struct{}
+	cancel       context.CancelFunc
+	resolved     *persistentShell
+	resolveErr   error
 
 	mu          sync.Mutex
 	name        string
@@ -228,12 +240,63 @@ func (h *persistentShellHub) list(stackName, container string) []persistentShell
 	return out
 }
 
+// waitPendingShells cancels all in-flight pending shell handshakes and waits
+// for each placeholder's ready channel to close (meaning openFn has either
+// finished and installed ps or aborted and closed sess), bounded by timeout.
+func waitPendingShells(pending []*persistentShell, timeout time.Duration) {
+	if len(pending) == 0 {
+		return
+	}
+	for _, p := range pending {
+		if p.cancel != nil {
+			p.cancel()
+		}
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for _, p := range pending {
+		if p.ready == nil {
+			continue
+		}
+		select {
+		case <-p.ready:
+		case <-timer.C:
+			return
+		}
+	}
+}
+
+// attachPending waits for a pending placeholder to finish opening and returns
+// the installed shell if it is still alive.
+func attachPending(p *persistentShell) (*persistentShell, bool, error) {
+	if p.ready != nil {
+		<-p.ready
+	}
+	if resolved := p.resolved; resolved != nil {
+		resolved.mu.Lock()
+		alive := !resolved.exited
+		resolved.mu.Unlock()
+		if alive {
+			return resolved, true, nil
+		}
+		return nil, false, errShellExited
+	}
+	if p.resolveErr != nil {
+		return nil, false, p.resolveErr
+	}
+	return nil, false, errShellExited
+}
+
 // acquire finds an existing persistent shell (by id, or the first active shell
 // on stack/container when forceNew is false) or spawns a new one via openFn.
-func (h *persistentShellHub) acquire(stackName, container, wantID string, forceNew bool, initialName, ownerSession string, openFn func() (engine.ExecSession, error)) (*persistentShell, bool, error) {
+func (h *persistentShellHub) acquire(stackName, container, wantID string, forceNew bool, initialName, ownerSession string, openFn func(ctx context.Context) (engine.ExecSession, error)) (*persistentShell, bool, error) {
 	h.mu.Lock()
-	if wantID != "" {
-		if ps, ok := h.byID[wantID]; ok && !ps.pending && ps.stack == stackName && ps.container == container {
+	if wantID != "" && !forceNew {
+		if ps, ok := h.byID[wantID]; ok && ps.stack == stackName && ps.container == container {
+			if ps.pending {
+				h.mu.Unlock()
+				return attachPending(ps)
+			}
 			ps.mu.Lock()
 			alive := !ps.exited
 			ps.mu.Unlock()
@@ -242,11 +305,20 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 				return ps, true, nil
 			}
 		}
+		h.mu.Unlock()
+		return nil, false, errShellExited
 	}
 	if !forceNew {
 		var best *persistentShell
+		var pendingBest *persistentShell
 		for _, ps := range h.byID {
-			if ps.pending || ps.stack != stackName || ps.container != container {
+			if ps.stack != stackName || ps.container != container {
+				continue
+			}
+			if ps.pending {
+				if pendingBest == nil || ps.num < pendingBest.num {
+					pendingBest = ps
+				}
 				continue
 			}
 			ps.mu.Lock()
@@ -259,6 +331,10 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 		if best != nil {
 			h.mu.Unlock()
 			return best, true, nil
+		}
+		if pendingBest != nil {
+			h.mu.Unlock()
+			return attachPending(pendingBest)
 		}
 	}
 
@@ -288,6 +364,7 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 		cleanName = cleanShellName(initialName)
 	}
 	id := newShellID()
+	openCtx, cancel := context.WithCancel(context.Background())
 	placeholder := &persistentShell{
 		id:           id,
 		num:          num,
@@ -296,16 +373,32 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 		container:    container,
 		ownerSession: ownerSession,
 		pending:      true,
+		ready:        make(chan struct{}),
+		cancel:       cancel,
 	}
 	h.byID[id] = placeholder
 	h.mu.Unlock()
 
-	sess, err := openFn()
+	readyClosed := false
+	finishReady := func() {
+		if !readyClosed {
+			readyClosed = true
+			close(placeholder.ready)
+		}
+	}
+	defer func() {
+		cancel()
+		finishReady()
+	}()
+
+	sess, err := openFn(openCtx)
 	if err != nil {
 		h.mu.Lock()
 		if h.byID[id] == placeholder {
 			delete(h.byID, id)
 		}
+		placeholder.resolveErr = err
+		finishReady()
 		h.mu.Unlock()
 		return nil, false, err
 	}
@@ -331,9 +424,13 @@ func (h *persistentShellHub) acquire(stackName, container, wantID string, forceN
 	if h.byID[id] != placeholder {
 		h.mu.Unlock()
 		_ = sess.Close()
-		return nil, false, fmt.Errorf("shell session cancelled before attach")
+		placeholder.resolveErr = fmt.Errorf("shell session canceled before attach")
+		finishReady()
+		return nil, false, placeholder.resolveErr
 	}
 	h.byID[ps.id] = ps
+	placeholder.resolved = ps
+	finishReady()
 	h.mu.Unlock()
 
 	go ps.readLoop(h)
@@ -398,7 +495,9 @@ func (h *persistentShellHub) closeByID(stackName, id string) bool {
 	delete(h.byID, id)
 	pending := ps.pending
 	h.mu.Unlock()
-	if !pending {
+	if pending {
+		waitPendingShells([]*persistentShell{ps}, pendingShellWaitTimeout)
+	} else {
 		ps.terminate(true)
 	}
 	return true
@@ -410,15 +509,23 @@ func (h *persistentShellHub) closeForStack(stackName string) {
 	}
 	h.mu.Lock()
 	var targets []*persistentShell
+	var pendingTargets []*persistentShell
 	for id, ps := range h.byID {
 		if ps.stack == stackName {
 			delete(h.byID, id)
-			if !ps.pending {
+			if ps.pending {
+				pendingTargets = append(pendingTargets, ps)
+			} else {
 				targets = append(targets, ps)
 			}
 		}
 	}
 	h.mu.Unlock()
+	for _, p := range pendingTargets {
+		if p.cancel != nil {
+			p.cancel()
+		}
+	}
 	var wg sync.WaitGroup
 	for _, ps := range targets {
 		wg.Add(1)
@@ -426,6 +533,13 @@ func (h *persistentShellHub) closeForStack(stackName string) {
 			defer wg.Done()
 			p.terminate(true)
 		}(ps)
+	}
+	if len(pendingTargets) > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			waitPendingShells(pendingTargets, pendingShellWaitTimeout)
+		}()
 	}
 	wg.Wait()
 }
@@ -442,11 +556,14 @@ func (h *persistentShellHub) closeForSessions(sessionIDs []string) {
 	}
 	h.mu.Lock()
 	var killShells []*persistentShell
+	var pendingTargets []*persistentShell
 	var inspectShells []*persistentShell
 	for id, ps := range h.byID {
 		if ps.ownerSession != "" && revoked[ps.ownerSession] {
 			delete(h.byID, id)
-			if !ps.pending {
+			if ps.pending {
+				pendingTargets = append(pendingTargets, ps)
+			} else {
 				killShells = append(killShells, ps)
 			}
 		} else if !ps.pending {
@@ -461,18 +578,23 @@ func (h *persistentShellHub) closeForSessions(sessionIDs []string) {
 	for _, ps := range inspectShells {
 		ps.disconnectSessions(revoked)
 	}
+	waitPendingShells(pendingTargets, pendingShellWaitTimeout)
 }
 
 func (h *persistentShellHub) closeAll() []*persistentShell {
 	h.mu.Lock()
 	all := make([]*persistentShell, 0, len(h.byID))
+	var pendingTargets []*persistentShell
 	for id, ps := range h.byID {
 		delete(h.byID, id)
-		if !ps.pending {
+		if ps.pending {
+			pendingTargets = append(pendingTargets, ps)
+		} else {
 			all = append(all, ps)
 		}
 	}
 	h.mu.Unlock()
+	waitPendingShells(pendingTargets, pendingShellWaitTimeout)
 	return all
 }
 

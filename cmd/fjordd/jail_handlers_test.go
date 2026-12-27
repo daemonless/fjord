@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -169,10 +170,13 @@ func TestHandleJailCreateSecurityValidationAndComposeTruth(t *testing.T) {
 	if st.State == nil || !st.State.PersistentJail || st.State.UpdatePolicy != "off" {
 		t.Fatalf("unexpected state: %+v", st.State)
 	}
-	for _, want := range []string{"web_port: 8080", "org.freebsd.jail.allow.mlock: \"true\"", `platform: "` + wantPlat + `"`, `:/data:ro"`} {
+	for _, want := range []string{`web_port: "8080"`, "org.freebsd.jail.allow.mlock: \"true\"", `platform: "` + wantPlat + `"`, `:/data:ro"`} {
 		if !strings.Contains(st.Compose, want) {
 			t.Fatalf("compose missing %q:\n%s", want, st.Compose)
 		}
+	}
+	if gotPort := webPortHint(st); gotPort != 8080 {
+		t.Fatalf("webPortHint(st) = %d, want 8080", gotPort)
 	}
 }
 
@@ -305,5 +309,127 @@ func TestHandleJailCreateStartFlag(t *testing.T) {
 	}
 	if len(specs) != 2 || specs[0].NoStart || !specs[1].NoStart {
 		t.Fatalf("specs NoStart = %+v, want [false, true]", specs)
+	}
+}
+
+func TestHandleJailCreateWebPortHintConflictAndFailureHistory(t *testing.T) {
+	createCalls := 0
+	var createErr error
+	be := &fakePersistentBackend{
+		planTestBackend: planTestBackend{caps: engine.Capabilities{PersistentJails: true}},
+		createFn: func(_ context.Context, _ engine.PersistentJailSpec, _ io.Writer) error {
+			createCalls++
+			return createErr
+		},
+	}
+	srv := newTestJailServer(t, be)
+	srv.hostOSOverride = "linux"
+
+	// 1. Host-networked jail with WebPort writes flat x-fjord.web_port readable by webPortHint.
+	req1 := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(`{"name":"hostweb","release":"alpine:3.21","network":"host","webPort":18080}`))
+	rec1 := httptest.NewRecorder()
+	srv.handleJailCreate(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("hostweb create status = %d: %s", rec1.Code, rec1.Body.String())
+	}
+	st1, err := srv.manager.Get("hostweb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := webPortHint(st1); got != 18080 {
+		t.Fatalf("webPortHint(hostweb) = %d, want 18080 (compose:\n%s)", got, st1.Compose)
+	}
+
+	// 2. Bridge and host-networked jails claiming a WebPort already used by a running stack return 409 pre-flight before CreateJail runs.
+	if err := srv.manager.Save(&stack.Stack{
+		Name:    "existing-web",
+		Compose: "services:\n  app:\n    image: alpine:3.21\n    ports:\n      - \"18081:80\"\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.manager.SaveState("existing-web", &stack.State{SchemaVersion: 1, Engine: "podman", DesiredState: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	callsBefore := createCalls
+	for _, body := range []string{
+		`{"name":"clashbox","release":"alpine:3.21","webPort":18081}`,
+		`{"name":"clashhost","release":"alpine:3.21","network":"host","webPort":18081}`,
+	} {
+		req2 := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(body))
+		rec2 := httptest.NewRecorder()
+		srv.handleJailCreate(rec2, req2)
+		if rec2.Code != http.StatusConflict {
+			t.Fatalf("port conflict create (%s) status = %d, want 409 (body=%q)", body, rec2.Code, rec2.Body.String())
+		}
+	}
+	if createCalls != callsBefore {
+		t.Fatalf("CreateJail was called despite port conflict (calls=%d)", createCalls)
+	}
+
+	// 3. CreateJail failure records a failed install entry in History.
+	createErr = errors.New("pull manifest denied")
+	req3 := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(`{"name":"failbox","release":"alpine:3.21"}`))
+	rec3 := httptest.NewRecorder()
+	srv.handleJailCreate(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("streaming failure status = %d, want 200", rec3.Code)
+	}
+	entries := srv.hist.Stack("failbox", 10)
+	if len(entries) != 1 || entries[0].Action != history.Install || entries[0].Result != history.Failed || !strings.Contains(entries[0].Message, "pull manifest denied") {
+		t.Fatalf("unexpected history entries for failbox: %+v", entries)
+	}
+}
+
+func TestHandleJailCreateAtomicCustomIcon(t *testing.T) {
+	iconSeenDuringCreate := false
+	createCalls := 0
+	var srv *server
+	be := &fakePersistentBackend{
+		planTestBackend: planTestBackend{caps: engine.Capabilities{PersistentJails: true}},
+		createFn: func(_ context.Context, spec engine.PersistentJailSpec, _ io.Writer) error {
+			createCalls++
+			if st, err := srv.manager.Get(spec.Name); err == nil && st.Icon == "icon.svg" {
+				iconSeenDuringCreate = true
+			}
+			return nil
+		},
+	}
+	srv = newTestJailServer(t, be)
+	srv.hostOSOverride = "linux"
+
+	// Invalid SVG icon is rejected pre-flight before saving stack or calling CreateJail.
+	badSVG := base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))
+	badReq := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(`{"name":"badicon","release":"alpine:3.21","icon":{"source":"upload","ext":"svg","data":"`+badSVG+`"}}`))
+	badRec := httptest.NewRecorder()
+	srv.handleJailCreate(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid icon status = %d, want 400 (body=%q)", badRec.Code, badRec.Body.String())
+	}
+	if createCalls != 0 {
+		t.Fatalf("CreateJail called %d times on invalid icon, want 0", createCalls)
+	}
+	if _, err := srv.manager.Get("badicon"); err == nil {
+		t.Fatal("stack directory should not exist after invalid icon rejection")
+	}
+
+	// Valid SVG icon is persisted in st.Dir before CreateJail runs.
+	goodSVG := `<svg xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6"/></svg>`
+	goodB64 := base64.StdEncoding.EncodeToString([]byte(goodSVG))
+	goodReq := httptest.NewRequest(http.MethodPost, "/api/jails/create", strings.NewReader(`{"name":"goodicon","release":"alpine:3.21","icon":{"source":"upload","ext":"svg","data":"`+goodB64+`"}}`))
+	goodRec := httptest.NewRecorder()
+	srv.handleJailCreate(goodRec, goodReq)
+	if goodRec.Code != http.StatusOK {
+		t.Fatalf("valid icon create status = %d: %s", goodRec.Code, goodRec.Body.String())
+	}
+	if !iconSeenDuringCreate {
+		t.Fatal("custom icon was not persisted before CreateJail ran")
+	}
+	st, err := srv.manager.Get("goodicon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(st.Dir, "icon.svg"))
+	if err != nil || string(gotBytes) != goodSVG {
+		t.Fatalf("saved icon = %q (%v), want %q", string(gotBytes), err, goodSVG)
 	}
 }
