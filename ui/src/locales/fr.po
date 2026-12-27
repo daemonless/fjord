@@ -9047,3 +9047,7 @@ msgstr "Aucun volume"
 #: src/Volumes.svelte
 msgid "New volume"
 msgstr "Nouveau volume"
+
+#: src/App.svelte
+msgid "Save conflict"
+msgstr "Conflit d'enregistrement"
