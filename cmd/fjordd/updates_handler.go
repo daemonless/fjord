@@ -426,10 +426,16 @@ func (s *server) retagForUpdate(name, service, tag string) error {
 		defer cancel()
 		return s.directorSetTag(ctx, st, service, tag, false)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if why := s.noBuildForRetagOn(ctx, st.Compose, service, tag, st.EngineName()); why != "" {
+		return fmt.Errorf("%s", why)
+	}
 	newCompose, newEnv, err := retag(st.Compose, st.Env, service, tag)
 	if err != nil {
 		return err
 	}
+	newCompose = s.ensureLinuxPlatforms(ctx, newCompose, envMap(newEnv), st.EngineName())
 	_, err = s.manager.Update(name, func(fresh *stack.Stack) error {
 		fresh.Compose, fresh.Env = newCompose, newEnv
 		var only []string

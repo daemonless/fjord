@@ -38,6 +38,10 @@ const LocalID = "local"
 // are hidden from the store instead of failing at install time.
 const SupportedCatalogVersion = "0.2"
 
+// ErrUnsupportedCatalogVersion is returned when a catalog entry declares a
+// min_catalog_version newer than SupportedCatalogVersion.
+var ErrUnsupportedCatalogVersion = errors.New("unsupported catalog version")
+
 // CatalogVersionSupported reports whether this fjord binary satisfies an
 // entry's min_catalog_version (empty means 0.1 and is always supported).
 func CatalogVersionSupported(minVer string) bool {
@@ -291,14 +295,15 @@ func (c *Cache) fetchSource(ctx context.Context, src Source) (*fetchedCatalog, e
 		return nil, fmt.Errorf("fetch catalog.json: %w", err)
 	}
 	var doc struct {
-		Icon string           `json:"icon"` // catalog-level branding icon
-		Apps []map[string]any `json:"apps"`
+		Icon  string            `json:"icon"` // catalog-level branding icon
+		Apps  []map[string]any  `json:"apps"`
+		Bases []json.RawMessage `json:"bases"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("parse catalog.json: %w", err)
 	}
-	if doc.Apps == nil {
-		return nil, errors.New("parse catalog.json: missing apps list")
+	if doc.Apps == nil && doc.Bases == nil {
+		return nil, errors.New("parse catalog.json: missing apps list (or bases list)")
 	}
 
 	type iconJob struct {
@@ -796,6 +801,7 @@ func (c *Cache) AppIconPathFor(catalogID, appID string) string {
 	if c == nil || appID == "" {
 		return ""
 	}
+	catalogID = strings.TrimSpace(catalogID)
 	if catalogID == LocalID {
 		if p := findIconInDir(filepath.Join(c.dir, "icons"), appID); p != "" {
 			return p
@@ -971,7 +977,16 @@ func safeID(id string) string {
 // image, without a tag), from the first enabled source that has the app; ""
 // when none does.
 func (c *Cache) AppImage(appID string) string {
-	if appID == "" {
+	return c.AppImageFor("", appID)
+}
+
+// AppImageFor returns the image repo an app's catalog entry names (without a
+// tag), scoped to catalogID when that origin catalog still exists so
+// multi-catalog apps sharing an appID never cross-contaminate tags. Falls back
+// across enabled sources (and local seed) only when catalogID is empty or the
+// origin catalog is gone.
+func (c *Cache) AppImageFor(catalogID, appID string) string {
+	if c == nil || appID == "" {
 		return ""
 	}
 	c.mu.RLock()
@@ -997,11 +1012,30 @@ func (c *Cache) AppImage(appID string) string {
 		}
 		return ""
 	}
+	catalogID = strings.TrimSpace(catalogID)
+	if catalogID == LocalID {
+		if img := scan(c.dir); img != "" {
+			return img
+		}
+		if c.LocalSeed() {
+			return ""
+		}
+	} else if catalogID != "" {
+		safeCat := safeID(catalogID)
+		if safeCat != "" && safeCat != "." && safeCat != ".." {
+			if img := scan(filepath.Join(c.dir, safeCat)); img != "" {
+				return img
+			}
+			if c.hasSource(catalogID) {
+				return ""
+			}
+		}
+	}
 	for _, s := range c.Sources() {
 		if s.Disabled {
 			continue
 		}
-		if img := scan(filepath.Join(c.dir, s.ID)); img != "" {
+		if img := scan(filepath.Join(c.dir, safeID(s.ID))); img != "" {
 			return img
 		}
 	}
@@ -1112,19 +1146,22 @@ type Variant struct {
 
 // Entry is the catalog metadata an install plan needs for an app.
 type Entry struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Class    string    `json:"class"`
-	Image    string    `json:"image"`
-	Version  string    `json:"version"`
-	Variants []Variant `json:"variants"`
-	OS       []string  `json:"os"`
+	ID                string    `json:"id"`
+	Name              string    `json:"name"`
+	Class             string    `json:"class"`
+	Image             string    `json:"image"`
+	Version           string    `json:"version"`
+	MinCatalogVersion string    `json:"min_catalog_version,omitempty"`
+	Variants          []Variant `json:"variants"`
+	OS                []string  `json:"os"`
 }
 
 // AppEntry resolves an app's catalog entry and manifest from srcID, or from the
 // highest-priority enabled source that offers it for this OS when srcID is "".
+// Entries declaring a min_catalog_version newer than SupportedCatalogVersion
+// are rejected so incompatible future manifests cannot be installed.
 func (c *Cache) AppEntry(ctx context.Context, srcID, appID string) (Entry, []byte, error) {
-	findEntry := func(id string) (Entry, bool) {
+	findEntry := func(id string) (entry Entry, found bool, unsupportedErr error) {
 		c.mu.RLock()
 		defer c.mu.RUnlock()
 		dir := c.dir
@@ -1133,14 +1170,14 @@ func (c *Cache) AppEntry(ctx context.Context, srcID, appID string) (Entry, []byt
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, "catalog.json"))
 		if err != nil {
-			return Entry{}, false
+			return Entry{}, false, nil
 		}
 		var doc struct {
 			OS   []string `json:"os"`
 			Apps []Entry  `json:"apps"`
 		}
 		if json.Unmarshal(raw, &doc) != nil {
-			return Entry{}, false
+			return Entry{}, false, nil
 		}
 		for _, a := range doc.Apps {
 			if a.ID != appID {
@@ -1153,15 +1190,22 @@ func (c *Cache) AppEntry(ctx context.Context, srcID, appID string) (Entry, []byt
 			if srcID == "" && c.RunsOn != nil && len(osList) > 0 && !c.RunsOn(osList) {
 				continue
 			}
+			if !CatalogVersionSupported(a.MinCatalogVersion) {
+				return Entry{}, false, fmt.Errorf("%w: %s requires catalog version %s (this fjord supports up to %s)",
+					ErrUnsupportedCatalogVersion, appID, strings.TrimSpace(a.MinCatalogVersion), SupportedCatalogVersion)
+			}
 			a.OS = osList
 			a.Image = strings.TrimSpace(a.Image)
-			return a, true
+			return a, true, nil
 		}
-		return Entry{}, false
+		return Entry{}, false, nil
 	}
 
 	if srcID != "" {
-		e, _ := findEntry(srcID)
+		e, _, unsupportedErr := findEntry(srcID)
+		if unsupportedErr != nil {
+			return Entry{}, nil, unsupportedErr
+		}
 		if e.ID == "" {
 			e.ID = appID
 		}
@@ -1179,8 +1223,18 @@ func (c *Cache) AppEntry(ctx context.Context, srcID, appID string) (Entry, []byt
 		sources = append(sources, LocalID)
 	}
 	var lastErr error
+	var unsupportedErr error
+	unsupportedSources := map[string]bool{}
 	for _, id := range sources {
-		if e, ok := findEntry(id); ok {
+		e, ok, uerr := findEntry(id)
+		if uerr != nil {
+			unsupportedSources[id] = true
+			if unsupportedErr == nil {
+				unsupportedErr = uerr
+			}
+			continue
+		}
+		if ok {
 			b, err := c.Manifest(ctx, id, appID)
 			if err == nil {
 				return e, b, nil
@@ -1189,11 +1243,17 @@ func (c *Cache) AppEntry(ctx context.Context, srcID, appID string) (Entry, []byt
 		}
 	}
 	for _, id := range sources {
+		if unsupportedSources[id] {
+			continue
+		}
 		if b, err := c.Manifest(ctx, id, appID); err == nil {
 			return Entry{ID: appID}, b, nil
 		} else {
 			lastErr = err
 		}
+	}
+	if unsupportedErr != nil {
+		return Entry{}, nil, unsupportedErr
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("manifest %q not found in any catalog", appID)

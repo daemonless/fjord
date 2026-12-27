@@ -22,6 +22,14 @@ var (
 	epairSHA256  = "78fd96fce1f021d8f828cf76715d80bbcf45712657a3218749f63c89bd8ef718"
 	epairURL     = "https://raw.githubusercontent.com/daemonless/cni-epair/" + epairVersion + "/epair"
 	epairDest    = "/usr/local/libexec/cni/epair"
+	epairService = func(ctx context.Context, w io.Writer, args ...string) error {
+		cmd := exec.CommandContext(ctx, "service", args...)
+		if w != nil {
+			cmd.Stdout = w
+			cmd.Stderr = w
+		}
+		return cmd.Run()
+	}
 )
 
 // installEpair downloads the pinned plugin, checks it byte for byte against
@@ -77,12 +85,32 @@ func installEpair(ctx context.Context, w io.Writer) error {
 	}
 	// podman_service validates CNI conflists when they change or when it starts;
 	// conflists written before cni-epair existed stay unloaded until restart.
-	if epairDest == "/usr/local/libexec/cni/epair" && exec.CommandContext(ctx, "service", "podman_service", "status").Run() == nil {
-		fmt.Fprintln(w, "$ service podman_service restart")
-		rc := exec.CommandContext(ctx, "service", "podman_service", "restart")
-		rc.Stdout = w
-		rc.Stderr = w
-		_ = rc.Run()
+	if epairDest == "/usr/local/libexec/cni/epair" {
+		if err := restartPodmanServiceIfRunning(ctx, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// restartPodmanServiceIfRunning restarts podman_service when it is currently
+// running, verifies it came back up, and runs `service podman_service start`
+// if restart left it stopped.
+func restartPodmanServiceIfRunning(ctx context.Context, w io.Writer) error {
+	if epairService(ctx, nil, "podman_service", "status") != nil {
+		return nil
+	}
+	fmt.Fprintln(w, "$ service podman_service restart")
+	_ = epairService(ctx, w, "podman_service", "restart")
+	if epairService(ctx, nil, "podman_service", "status") == nil {
+		return nil
+	}
+	fmt.Fprintln(w, "$ service podman_service start")
+	if err := epairService(ctx, w, "podman_service", "start"); err != nil {
+		return fmt.Errorf("podman_service did not stay running after restart: %w", err)
+	}
+	if err := epairService(ctx, nil, "podman_service", "status"); err != nil {
+		return fmt.Errorf("podman_service is still stopped after start: %w", err)
 	}
 	return nil
 }

@@ -132,14 +132,14 @@ func (c *Cache) Bases(runsOn func(osList []string) bool) []BaseEntry {
 		}
 	}
 
-	if c.LocalSeed() {
-		readDir(LocalID, c.dir)
-	}
 	for _, s := range c.Sources() {
 		if s.Disabled {
 			continue
 		}
 		readDir(s.ID, filepath.Join(c.dir, safeID(s.ID)))
+	}
+	if c.LocalSeed() {
+		readDir(LocalID, c.dir)
 	}
 	return out
 }

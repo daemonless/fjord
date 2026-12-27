@@ -3,7 +3,6 @@
 package doctor
 
 import (
-	"context"
 	"os"
 	"runtime"
 )
@@ -56,7 +55,7 @@ func platform(cfg Config) platformInfo {
 		hostnameTakenCheck(),
 		gpuCheck(),
 	}, osChecks(cfg)...)
-	if chk, ok := appDataZFSCheck(context.Background(), cfg.AppData); ok {
+	if chk, ok := appDataZFSCheck(cfg.AppData); ok {
 		checks = append(checks, chk)
 	}
 	return platformInfo{

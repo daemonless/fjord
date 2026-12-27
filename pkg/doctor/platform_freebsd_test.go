@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/daemonless/fjord/pkg/dataset"
 	"github.com/daemonless/fjord/pkg/engine/appjail"
 )
 
@@ -297,8 +298,12 @@ func TestLinuxulatorProbe(t *testing.T) {
 		t.Fatalf("all loaded on amd64: got %v (%q), want OK", st, msg)
 	}
 
-	if st, msg := linuxulatorProbeWith(context.Background(), "arm64", true, allLoaded("linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("256")); st != Warn || !strings.Contains(msg, "linux") || strings.Contains(msg, "linux64") {
-		t.Fatalf("missing linux on arm64: got %v (%q)", st, msg)
+	if st, msg := linuxulatorProbeWith(context.Background(), "arm64", true, allLoaded("linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("256")); st != Warn || !strings.Contains(msg, "linux64") {
+		t.Fatalf("missing linux64 on arm64: got %v (%q)", st, msg)
+	}
+
+	if st, msg := linuxulatorProbeWith(context.Background(), "arm64", true, allLoaded("linux64", "linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("256")); st != OK {
+		t.Fatalf("all loaded on arm64: got %v (%q), want OK", st, msg)
 	}
 
 	if st, msg := linuxulatorProbeWith(context.Background(), "amd64", true, allLoaded("linux64", "fdescfs"), sysctlVal("256")); st != Warn || !strings.Contains(msg, "linprocfs") || !strings.Contains(msg, "linsysfs") || !strings.Contains(msg, "tmpfs") {
@@ -307,6 +312,13 @@ func TestLinuxulatorProbe(t *testing.T) {
 
 	if st, msg := linuxulatorProbeWith(context.Background(), "amd64", true, allLoaded("linux64", "linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("-1")); st != Warn || !strings.Contains(msg, "vfs.inotify.max_user_instances") {
 		t.Fatalf("inotify -1: got %v (%q)", st, msg)
+	}
+
+	if linuxulatorInstalledWith(context.Background(), "amd64", true, allLoaded("linux64", "linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("-1")) {
+		t.Fatal("linuxulatorInstalledWith = true with inotify=-1, want false so Installable stays true")
+	}
+	if !linuxulatorInstalledWith(context.Background(), "arm64", true, allLoaded("linux64", "linprocfs", "linsysfs", "fdescfs", "tmpfs"), sysctlVal("256")) {
+		t.Fatal("linuxulatorInstalledWith = false on healthy arm64 host, want true")
 	}
 }
 
@@ -320,7 +332,8 @@ func TestLinuxulatorInstallAndFix(t *testing.T) {
 		// Simulate service linux start loading linprocfs and fdescfs, leaving linsysfs and tmpfs unloaded.
 		return file == "linprocfs" || file == "fdescfs", nil
 	}
-	if err := installLinuxulatorWith(context.Background(), io.Discard, kldAfterStart, runRec); err != nil {
+	sysctlPath := filepath.Join(t.TempDir(), "sysctl.conf")
+	if err := installLinuxulatorWith(context.Background(), io.Discard, kldAfterStart, func(context.Context, string) (string, error) { return "-1", nil }, runRec, sysctlPath); err != nil {
 		t.Fatalf("installLinuxulatorWith: %v", err)
 	}
 	want := []string{
@@ -328,17 +341,53 @@ func TestLinuxulatorInstallAndFix(t *testing.T) {
 		"service linux start",
 		"kldload linsysfs",
 		"kldload tmpfs",
+		"sysrc kld_list+=linsysfs tmpfs",
+		"sysctl vfs.inotify.max_user_instances=256",
 	}
 	if !slices.Equal(cmds, want) {
 		t.Fatalf("ran commands %v, want %v", cmds, want)
+	}
+	confBytes, err := os.ReadFile(sysctlPath)
+	if err != nil || !strings.Contains(string(confBytes), "vfs.inotify.max_user_instances=256") {
+		t.Fatalf("sysctl.conf = (%q, %v), want vfs.inotify.max_user_instances=256", string(confBytes), err)
 	}
 
 	fix := linuxulatorFix("amd64", true, func(_ context.Context, file string, _ ...string) (bool, error) {
 		return file != "tmpfs", nil
 	}, func(context.Context, string) (string, error) { return "-1", nil })
-	for _, sub := range []string{"sysrc linux_enable=YES", "service linux start", "kldload -n tmpfs", "sysctl vfs.inotify.max_user_instances=256"} {
+	for _, sub := range []string{
+		"sysrc linux_enable=YES",
+		"service linux start",
+		"kldload -n tmpfs",
+		`sysrc kld_list+="tmpfs"`,
+		"/etc/fstab",
+		"sysctl vfs.inotify.max_user_instances=256",
+		"echo 'vfs.inotify.max_user_instances=256' >> " + sysctlConf,
+	} {
 		if !strings.Contains(fix, sub) {
 			t.Errorf("fix missing %q:\n%s", sub, fix)
 		}
+	}
+}
+
+func TestRunOneFdescfsSpawnsZeroZFS(t *testing.T) {
+	oldHas := appDataHasZFS
+	oldPlan := appDataPlanLoc
+	oldPool := appDataFirstPool
+	t.Cleanup(func() {
+		appDataHasZFS = oldHas
+		appDataPlanLoc = oldPlan
+		appDataFirstPool = oldPool
+	})
+	zfsCalls := 0
+	appDataHasZFS = func(context.Context) bool { zfsCalls++; return true }
+	appDataPlanLoc = func(context.Context, string) dataset.LocationPlan { zfsCalls++; return dataset.LocationPlan{} }
+	appDataFirstPool = func(context.Context) string { zfsCalls++; return "zroot" }
+
+	if _, ok := RunOne(context.Background(), Config{Engines: []string{"podman"}, AppData: "/containers"}, "fdescfs"); !ok {
+		t.Fatal("expected fdescfs check on FreeBSD")
+	}
+	if zfsCalls != 0 {
+		t.Fatalf("RunOne(fdescfs) invoked ZFS hooks %d times, want 0", zfsCalls)
 	}
 }

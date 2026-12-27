@@ -248,7 +248,67 @@ func TestValidateCatalog(t *testing.T) {
 		t.Fatalf("expected valid catalog to pass, got error: %v", err)
 	}
 
+	validBasesCatalog := []byte(`{
+	  "catalog_name": "FreeBSD Bases",
+	  "fjord_version": "0.1",
+	  "kind": "bases",
+	  "maintainer": "https://daemonless.io",
+	  "os": ["freebsd"],
+	  "generated": "2026-12-27T00:00:00Z",
+	  "bases": [
+	    {
+	      "id": "base-rcd",
+	      "name": "base-rcd",
+	      "group": "Daemonless",
+	      "repo": "ghcr.io/daemonless/base-rcd",
+	      "description": "FreeBSD base image with rc.d init.",
+	      "recommended": true,
+	      "default_tag": "15",
+	      "tags": ["15", "15-pkg", "15.1"],
+	      "os": ["freebsd"],
+	      "keep_alive": false
+	    }
+	  ]
+	}`)
+	if err := schema.ValidateCatalog(validBasesCatalog); err != nil {
+		t.Fatalf("expected valid bases catalog to pass, got error: %v", err)
+	}
+
 	if err := schema.ValidateCatalog(invalidCatalog); err == nil {
 		t.Fatalf("expected invalid catalog to fail, but it passed")
+	}
+
+	missingAppsAndBases := []byte(`{
+	  "catalog_name": "Empty",
+	  "fjord_version": "0.1",
+	  "maintainer": "https://daemonless.io",
+	  "generated": "2026-12-27T00:00:00Z"
+	}`)
+	if err := schema.ValidateCatalog(missingAppsAndBases); err == nil {
+		t.Fatalf("expected catalog missing both apps and bases to fail, but it passed")
+	}
+
+	invalidKind := []byte(`{
+	  "catalog_name": "Bad Kind",
+	  "fjord_version": "0.1",
+	  "kind": "other",
+	  "maintainer": "https://daemonless.io",
+	  "generated": "2026-12-27T00:00:00Z",
+	  "bases": []
+	}`)
+	if err := schema.ValidateCatalog(invalidKind); err == nil {
+		t.Fatalf("expected unknown catalog kind to fail, but it passed")
+	}
+
+	missingBaseRepo := []byte(`{
+	  "catalog_name": "Bad Base",
+	  "fjord_version": "0.1",
+	  "kind": "bases",
+	  "maintainer": "https://daemonless.io",
+	  "generated": "2026-12-27T00:00:00Z",
+	  "bases": [{"id": "base-rcd", "name": "base-rcd"}]
+	}`)
+	if err := schema.ValidateCatalog(missingBaseRepo); err == nil {
+		t.Fatalf("expected base entry without repo to fail, but it passed")
 	}
 }

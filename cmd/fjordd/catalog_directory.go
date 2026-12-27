@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,11 +65,28 @@ func (c *catalogDirCache) now() time.Time {
 	return time.Now()
 }
 
-func (c *catalogDirCache) httpClient() *http.Client {
-	if c.client != nil {
-		return c.client
+func newCatalogDirHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return errors.New("refusing redirect from https to non-https URL")
+			}
+			return nil
+		},
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+}
+
+func (c *catalogDirCache) httpClient() *http.Client {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client == nil {
+		c.client = newCatalogDirHTTPClient()
+	}
+	return c.client
 }
 
 func (c *catalogDirCache) list(ctx context.Context, goos string) []directoryCatalog {

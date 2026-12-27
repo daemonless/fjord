@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -269,7 +270,12 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	var catEntry catalog.Entry
 	if s.cat != nil && req.AppID != "" {
-		if e, _, eerr := s.cat.AppEntry(r.Context(), strings.TrimSpace(req.Catalog), req.AppID); eerr == nil {
+		e, _, eerr := s.cat.AppEntry(r.Context(), strings.TrimSpace(req.Catalog), req.AppID)
+		if errors.Is(eerr, catalog.ErrUnsupportedCatalogVersion) {
+			http.Error(w, "not installed: "+eerr.Error(), http.StatusConflict)
+			return
+		}
+		if eerr == nil {
 			catEntry = e
 		}
 	}
@@ -299,7 +305,12 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	if m.Hardware != nil && m.Hardware.GPU != nil {
 		gpuCfg = stackGPUFromManifest(m.Hardware.GPU)
 		gpuInfo = detectGPUFn()
+		engOK, engReason := s.gpuSupportedForEngine(reqEng)
 		wantGPU := m.Hardware.GPU.Mode == "required" || (req.GPU != nil && *req.GPU)
+		if m.Hardware.GPU.Mode == "required" && !engOK {
+			http.Error(w, "not installed: "+engReason, http.StatusConflict)
+			return
+		}
 		if m.Hardware.GPU.Mode == "required" && !gpuInfo.Available {
 			http.Error(w, "not installed: required host GPU (/dev/dri/renderD*) is not available on this host", http.StatusConflict)
 			return
@@ -309,7 +320,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "not installed: "+vendorReason, http.StatusConflict)
 			return
 		}
-		if wantGPU && gpuInfo.Available && vendorOK {
+		if wantGPU && engOK && gpuInfo.Available && vendorOK {
 			gpuEnabled = true
 		}
 	}
@@ -463,7 +474,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	if req.Tag != "" {
 		// The tag is a variant of the app's own image; a database a choice
 		// added keeps the tag it is pinned to.
-		composeYAML, err = composepkg.SetRepoTag(composeYAML, s.cat.AppImage(req.AppID), req.Tag)
+		composeYAML, err = composepkg.SetRepoTag(composeYAML, s.cat.AppImageFor(req.Catalog, req.AppID), req.Tag)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
@@ -887,7 +898,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		GPU:                gpuCfg,
 		GPUEnabled:         gpuEnabled,
 	}
-	copyStackIcon(st.Dir, s.cat.AppIconPath(req.AppID)) // keep the icon with the stack
+	copyStackIcon(st.Dir, s.cat.AppIconPathFor(req.Catalog, req.AppID)) // keep the icon with the stack
 	if err := s.manager.SaveState(id, st.State); err != nil {
 		log.Printf("install %s: persist state: %v", id, err)
 	}

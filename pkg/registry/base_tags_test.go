@@ -41,7 +41,16 @@ func TestFilterBaseTags(t *testing.T) {
 				"noble-20261128", "jammy-20261128",
 			},
 			pref: "latest",
-			want: []string{"latest", "26.10", "26.04", "25.10", "24.04", "22.04", "rolling"},
+			want: []string{"latest", "26.04", "24.04", "22.04", "20.04", "18.04", "rolling"},
+		},
+		{
+			name: "ubuntu prioritizes LTS over EOL interim and devel tags",
+			raw: []string{
+				"latest", "rolling", "devel",
+				"26.10", "26.04", "25.10", "25.04", "24.10", "24.04", "23.10", "23.04", "22.04",
+			},
+			pref: "24.04",
+			want: []string{"24.04", "26.04", "22.04", "26.10", "25.10", "latest", "rolling", "devel"},
 		},
 		{
 			name: "arch keeps rolling named tags without dated builds",
@@ -69,6 +78,15 @@ func TestFilterBaseTags(t *testing.T) {
 			},
 			pref: "15",
 			want: []string{"15", "15-latest", "15-quarterly", "15.2", "15.1", "latest", "pkg", "pkg-latest"},
+		},
+		{
+			name: "daemonless preserves pkg suffixes and minors across two majors",
+			raw: []string{
+				"15", "15-pkg", "15-pkg-latest", "15.1", "15.1-pkg",
+				"14", "14-pkg", "14.2", "latest",
+			},
+			pref: "15",
+			want: []string{"15", "15-pkg", "15-pkg-latest", "14", "14-pkg", "15.1", "15.1-pkg", "14.2", "latest"},
 		},
 	}
 

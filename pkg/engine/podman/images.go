@@ -226,14 +226,28 @@ func (b *Backend) ImagePlatform(ctx context.Context, ref string) (string, error)
 // hostPlatform is this host as an image names it.
 func hostPlatform() string { return runtime.GOOS + "/" + runtime.GOARCH }
 
+// normalizeDeclaredPlatform expands bare OS platforms like "linux" or "freebsd"
+// to "<os>/<goarch>" so comparisons with ImagePlatform ("os/arch") match.
+func normalizeDeclaredPlatform(goarch, declared string) string {
+	p := strings.ToLower(strings.TrimSpace(declared))
+	if p == "" {
+		return ""
+	}
+	if !strings.Contains(p, "/") {
+		return p + "/" + goarch
+	}
+	return p
+}
+
 // expectedPlatform returns the platform a pulled image must match on goos/goarch.
-// On FreeBSD, a service declaring platform: linux/<goarch> runs via Linuxulator
-// and expects that platform; any other declared platform still falls back to
-// the host platform so wrong-arch images are refused.
+// On FreeBSD, a service declaring platform: linux/<goarch> (or bare linux) runs
+// via Linuxulator and expects that platform; any other declared platform still
+// falls back to the host platform so wrong-arch images are refused.
 func expectedPlatform(goos, goarch, declared string) string {
 	host := goos + "/" + goarch
-	if declared != "" && (declared == host || (goos == "freebsd" && declared == "linux/"+goarch)) {
-		return declared
+	norm := normalizeDeclaredPlatform(goarch, declared)
+	if norm != "" && (norm == host || (goos == "freebsd" && norm == "linux/"+goarch)) {
+		return norm
 	}
 	return host
 }
@@ -264,12 +278,7 @@ type pullTarget struct {
 	platform string
 }
 
-// pullMissing pulls each of a stack's images (all services when none are
-// named) that is not present yet (or present for a different platform than
-// service.platform) -- what compose up would pull anyway, done first so the
-// image can be looked at before the stack is touched. A pull that fails is
-// left for compose up to report in its own words.
-func (b *Backend) pullMissing(ctx context.Context, pw io.Writer, s *stack.Stack, services []string) error {
+func (b *Backend) missingPullTargets(ctx context.Context, s *stack.Stack, services []string) ([]pullTarget, []string) {
 	var missing []pullTarget
 	var missingImages []string
 	for _, svc := range composepkg.ParseServices(s.Compose, s.EnvMap()) {
@@ -280,12 +289,23 @@ func (b *Backend) pullMissing(ctx context.Context, pw io.Writer, s *stack.Stack,
 		if err != nil {
 			continue
 		}
-		if p != "" && (svc.Platform == "" || p == svc.Platform) {
+		wantPlat := normalizeDeclaredPlatform(runtime.GOARCH, svc.Platform)
+		if p != "" && (wantPlat == "" || p == wantPlat) {
 			continue
 		}
-		missing = append(missing, pullTarget{image: svc.Image, platform: svc.Platform})
+		missing = append(missing, pullTarget{image: svc.Image, platform: wantPlat})
 		missingImages = append(missingImages, svc.Image)
 	}
+	return missing, missingImages
+}
+
+// pullMissing pulls each of a stack's images (all services when none are
+// named) that is not present yet (or present for a different platform than
+// service.platform) -- what compose up would pull anyway, done first so the
+// image can be looked at before the stack is touched. A pull that fails is
+// left for compose up to report in its own words.
+func (b *Backend) pullMissing(ctx context.Context, pw io.Writer, s *stack.Stack, services []string) error {
+	missing, missingImages := b.missingPullTargets(ctx, s, services)
 	if err := b.checkPullSpace(ctx, pw, missingImages, true); err != nil {
 		return err
 	}

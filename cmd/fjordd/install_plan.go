@@ -339,7 +339,7 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 	var gpu *gpuPlan
 	if m.Hardware != nil && m.Hardware.GPU != nil {
 		info := detectGPUFn()
-		gpu = buildGPUPlan(stackGPUFromManifest(m.Hardware.GPU), true, info)
+		gpu = s.buildGPUPlan(stackGPUFromManifest(m.Hardware.GPU), true, info, eng)
 		if !gpu.Available {
 			gpu.Enabled = false
 		}

@@ -195,3 +195,47 @@ func TestAllocateAndNextNameStayReservedSafeAndWithinLimit(t *testing.T) {
 		t.Fatalf("AllocateName(62-char colliding) = %q, want %q", got, next)
 	}
 }
+
+func TestListAndMigrateEngineSkipInvalidDirs(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(dir)
+
+	// Place legacy/scratch invalid directories alongside valid stacks.
+	for _, n := range []string{"_scratch", "reorder", "valid-old", "valid-new"} {
+		if err := os.MkdirAll(filepath.Join(dir, n), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, n, "compose.yaml"), []byte("services: {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.SaveState("valid-new", &State{SchemaVersion: stateSchemaVersion, Engine: "appjail"}); err != nil {
+		t.Fatal(err)
+	}
+
+	stacks, err := m.List()
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(stacks) != 2 {
+		t.Fatalf("List() returned %d stacks, want 2: %+v", len(stacks), stacks)
+	}
+	seen := map[string]bool{}
+	for _, s := range stacks {
+		seen[s.Name] = true
+	}
+	if !seen["valid-old"] || !seen["valid-new"] {
+		t.Fatalf("List() names = %v, want valid-old and valid-new only", seen)
+	}
+
+	migrated, err := m.MigrateEngine("podman")
+	if err != nil {
+		t.Fatalf("MigrateEngine() error = %v", err)
+	}
+	if len(migrated) != 1 || migrated[0] != "valid-old" {
+		t.Fatalf("MigrateEngine() = %v, want [valid-old]", migrated)
+	}
+	if st, err := m.LoadState("valid-old"); err != nil || st == nil || st.Engine != "podman" {
+		t.Fatalf("valid-old state = (%+v, %v), want Engine=podman", st, err)
+	}
+}

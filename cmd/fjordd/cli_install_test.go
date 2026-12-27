@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1089,7 +1090,12 @@ x-fjord:
 	}
 
 	be := &cliInstallTestBackend{}
-	sockPath, _, rec := setupCLIInstallServerWithRecorder(t, apps, manifests, be, nil)
+	sockPath, srv, rec := setupCLIInstallServerWithRecorder(t, apps, manifests, be, nil)
+	// GPU passthrough on Podman is Linux-only (FreeBSD gates GPU to AppJail).
+	srv.hostOSOverride = "linux"
+	srv.platformsFn = func(context.Context, string, string) ([]string, error) {
+		return []string{"linux/" + runtime.GOARCH}, nil
+	}
 
 	// 1. --plan --json reports GPU host capability by default when compatible GPU is detected.
 	code, planOut, errStr := runCLIWithSocket(t, sockPath, "", "install", "birdnet", "--plan", "--json")

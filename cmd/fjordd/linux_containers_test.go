@@ -402,3 +402,65 @@ x-fjord:
 		t.Fatalf("saved BYO platform = %+v, want %q\ncompose:\n%s", byoSvcs, wantPlat, byo.Compose)
 	}
 }
+
+func TestRetagForUpdateEnforcesPlatformAndInjectsLinuxPlatform(t *testing.T) {
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+
+	podmanBe := &planTestBackend{caps: engine.Capabilities{LinuxCompat: true}}
+	srv := &server{
+		manager:        mgr,
+		backends:       map[string]engine.Backend{"podman": podmanBe},
+		defEngine:      "podman",
+		fjordRoot:      root,
+		hostOSOverride: "freebsd",
+		platformsFn: func(_ context.Context, _ string, tag string) ([]string, error) {
+			if tag == "s390x" {
+				return []string{"linux/s390x"}, nil
+			}
+			return []string{"linux/" + runtime.GOARCH}, nil
+		},
+	}
+	srv.allowLinux.Store(true)
+
+	// Start with a compose lacking an explicit platform: line.
+	st := &stack.Stack{
+		Name: "plex",
+		Compose: `services:
+  plex:
+    image: lscr.io/linuxserver/plex:1.39
+`,
+	}
+	if err := mgr.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("plex", &stack.State{Engine: "podman"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Foreign-arch tag is rejected by noBuildForRetagOn before mutating compose.yaml.
+	if err := srv.retagForUpdate("plex", "plex", "s390x"); err == nil {
+		t.Fatal("expected retagForUpdate to reject foreign-arch s390x tag")
+	}
+	unchanged, err := mgr.Get("plex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(unchanged.Compose, ":1.39") {
+		t.Fatalf("rejected retagForUpdate mutated compose:\n%s", unchanged.Compose)
+	}
+
+	// Valid Linux-only tag succeeds and ensures platform: linux/<arch> is set.
+	if err := srv.retagForUpdate("plex", "plex", "1.40"); err != nil {
+		t.Fatalf("retagForUpdate valid linux tag: %v", err)
+	}
+	updated, err := mgr.Get("plex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcs := composepkg.ParseServices(updated.Compose, updated.EnvMap())
+	wantPlat := "linux/" + runtime.GOARCH
+	if len(svcs) != 1 || svcs[0].Image != "lscr.io/linuxserver/plex:1.40" || svcs[0].Platform != wantPlat {
+		t.Fatalf("retagForUpdate services = %+v, want image :1.40 and platform %q\ncompose:\n%s", svcs, wantPlat, updated.Compose)
+	}
+}

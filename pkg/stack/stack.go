@@ -3,6 +3,7 @@ package stack
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -460,6 +461,9 @@ type Manager struct {
 	// reserved holds the ids AllocateName has handed out whose stack is not
 	// saved yet.
 	reserved sync.Map
+	// invalidWarned deduplicates one-time warnings for !ValidName directories
+	// found in StacksDir during List().
+	invalidWarned sync.Map
 }
 
 // NewManager initializes a new stack manager.
@@ -485,6 +489,12 @@ func (m *Manager) List() ([]*Stack, error) {
 		}
 
 		name := entry.Name()
+		if !ValidName(name) {
+			if _, seen := m.invalidWarned.LoadOrStore(name, struct{}{}); !seen {
+				log.Printf("stack: skipping directory %q in %s: invalid stack name", name, m.StacksDir)
+			}
+			continue
+		}
 		composePath := filepath.Join(m.StacksDir, name, "compose.yaml")
 		directorPath := filepath.Join(m.StacksDir, name, "appjail-director.yml")
 

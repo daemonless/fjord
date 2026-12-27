@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,5 +139,49 @@ func TestCatalogDirectoryHandler(t *testing.T) {
 	}
 	if !slices.Equal(dirIDs(out), []string{"community"}) {
 		t.Fatalf("handler entries = %v, want [community]", dirIDs(out))
+	}
+}
+
+func TestCatalogDirectoryClientReuseAndRedirectGuard(t *testing.T) {
+	var cache catalogDirCache
+	c1 := cache.httpClient()
+	c2 := cache.httpClient()
+	if c1 == nil || c1 != c2 {
+		t.Fatalf("httpClient() did not reuse shared client: %p vs %p", c1, c2)
+	}
+
+	var httpTargetHits atomic.Int32
+	httpTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpTargetHits.Add(1)
+		w.Write([]byte(`[]`))
+	}))
+	defer httpTarget.Close()
+
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, httpTarget.URL, http.StatusFound)
+	}))
+	defer tlsSrv.Close()
+
+	// Reuse the redirect-guarded client with the test TLS server's transport.
+	c1.Transport = tlsSrv.Client().Transport
+	_, err := fetchCatalogDirectory(context.Background(), c1, tlsSrv.URL)
+	if err == nil || !strings.Contains(err.Error(), "refusing redirect from https to non-https") {
+		t.Fatalf("https->http redirect err = %v, want downgrade refusal", err)
+	}
+	if got := httpTargetHits.Load(); got != 0 {
+		t.Fatalf("http downgrade target was contacted %d times, want 0", got)
+	}
+
+	// Redirect chains of 10 or more hops are rejected.
+	var loopSrv *httptest.Server
+	loopSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, loopSrv.URL, http.StatusFound)
+	}))
+	defer loopSrv.Close()
+
+	loopClient := newCatalogDirHTTPClient()
+	_, err = fetchCatalogDirectory(context.Background(), loopClient, loopSrv.URL)
+	if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
+		t.Fatalf("redirect loop err = %v, want stopped after 10 redirects", err)
 	}
 }
