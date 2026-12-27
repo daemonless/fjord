@@ -52,6 +52,7 @@ func (s *server) updateStream(ctx context.Context, st *stack.Stack, read uint64,
 			s.recordRollback(ctx, st, services)
 		}
 	}
+	s.prepareStackGPU(st)
 	note := snapNote + keptNote(s.keepAddresses(ctx, st))
 	stream, err := s.backendFor(st).Update(watchable(ctx, st.Name), st, services)
 	if err != nil {

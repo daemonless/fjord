@@ -1637,6 +1637,7 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 	note := noteForAction(r, action)
 	switch action {
 	case "up":
+		s.prepareStackGPU(st)
 		chose = s.chooseAddresses(ctx, st)
 		// Changes a Save left pending are recreated first, by name and
 		// verified -- not left to podman-compose, which keeps the old container
@@ -1704,6 +1705,7 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 		stream, err = s.updateStream(ctx, st, read, services, r.Context().Value(isRollbackKey{}) == nil)
 	case "restart":
 		closeShellsForStack(name)
+		s.prepareStackGPU(st)
 		stream, err = s.backendFor(st).Restart(ctx, st)
 	default:
 		http.NotFound(w, r)

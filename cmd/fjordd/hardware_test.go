@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/daemonless/fjord/pkg/catalog"
+	composepkg "github.com/daemonless/fjord/pkg/compose"
 	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/stack"
 	"gopkg.in/yaml.v3"
@@ -134,8 +135,8 @@ func TestStackGPUPersistsStateAndCompose(t *testing.T) {
 			Available: true,
 			Hardware:  true,
 			Vendor:    "Intel",
-			Devices:   []string{"/dev/dri/renderD128", "/dev/drm/128"},
-			GIDs:      []int{44},
+			Devices:   []string{"/dev/dri/renderD128"},
+			GIDs:      []int{992},
 		}
 	}
 
@@ -191,7 +192,7 @@ func TestStackGPUPersistsStateAndCompose(t *testing.T) {
 	if reloaded.State == nil || !reloaded.State.GPUEnabled {
 		t.Fatalf("state.json did not persist GPUEnabled=true: %+v", reloaded.State)
 	}
-	if !strings.Contains(reloaded.Compose, "/dev/drm/128:/dev/drm/128") {
+	if !strings.Contains(reloaded.Compose, "/dev/dri/renderD128:/dev/dri/renderD128") {
 		t.Fatalf("compose.yaml missing GPU device after enable:\n%s", reloaded.Compose)
 	}
 
@@ -207,7 +208,7 @@ func TestStackGPUPersistsStateAndCompose(t *testing.T) {
 	if reloaded.State == nil || reloaded.State.GPUEnabled {
 		t.Fatalf("state.json did not persist GPUEnabled=false: %+v", reloaded.State)
 	}
-	if strings.Contains(reloaded.Compose, "/dev/drm/128") {
+	if strings.Contains(reloaded.Compose, "/dev/dri/renderD128") {
 		t.Fatalf("compose.yaml still has GPU device after disable:\n%s", reloaded.Compose)
 	}
 	if _, err := os.Stat(filepath.Join(root, "stacks", "birdnet", "state.json")); err != nil {
@@ -387,14 +388,18 @@ func TestGPUEngineGatingFreeBSDvsLinux(t *testing.T) {
 	cfg := &stack.GPUConfig{Mode: "optional", Vendors: []string{"intel"}}
 	info := detectGPUFn()
 
-	// FreeBSD + Podman: gated to AppJail.
+	// FreeBSD + Podman: supported via CDI (/var/run/cdi/fjord-gpu.json).
+	origCDI := freebsdGPUCDISpecPath
+	t.Cleanup(func() { freebsdGPUCDISpecPath = origCDI })
+	freebsdGPUCDISpecPath = filepath.Join(t.TempDir(), "fjord-gpu.json")
+
 	fb := &server{hostOSOverride: "freebsd", defEngine: "podman"}
-	if ok, reason := fb.gpuSupportedForEngine("podman"); ok || !strings.Contains(reason, "AppJail") {
-		t.Fatalf("FreeBSD podman gpuSupportedForEngine = (%v, %q), want (false, AppJail reason)", ok, reason)
+	if ok, reason := fb.gpuSupportedForEngine("podman"); !ok || reason != "" {
+		t.Fatalf("FreeBSD podman gpuSupportedForEngine = (%v, %q), want (true, \"\")", ok, reason)
 	}
 	pFBPodman := fb.buildGPUPlan(cfg, true, info, "podman")
-	if pFBPodman.Available || !strings.Contains(pFBPodman.Mismatch, "AppJail") {
-		t.Fatalf("FreeBSD podman buildGPUPlan = %+v, want unavailable with AppJail mismatch", pFBPodman)
+	if !pFBPodman.Available || pFBPodman.Mismatch != "" {
+		t.Fatalf("FreeBSD podman buildGPUPlan = %+v, want available", pFBPodman)
 	}
 
 	// FreeBSD + AppJail: supported.
@@ -447,12 +452,23 @@ func TestGPUEngineGatingFreeBSDvsLinux(t *testing.T) {
 		t.Fatalf("save state: %v", err)
 	}
 
-	// Enabling on FreeBSD Podman is refused with 409 and AppJail message.
+	// Enabling on FreeBSD Podman writes the CDI spec and updates compose.yaml
+	// to fjord.daemonless.io/gpu=all (replacing legacy /dev/drm/128).
 	enReq := httptest.NewRequest(http.MethodPost, "/api/stacks/jellyfin/gpu", bytes.NewReader([]byte(`{"enabled":true}`)))
 	enRR := httptest.NewRecorder()
 	fb.stackGPU(enRR, enReq, "jellyfin")
-	if enRR.Code != http.StatusConflict || !strings.Contains(enRR.Body.String(), "AppJail") {
-		t.Fatalf("FreeBSD podman enable = (%d, %q), want 409 mentioning AppJail", enRR.Code, enRR.Body.String())
+	if enRR.Code != http.StatusOK {
+		t.Fatalf("FreeBSD podman enable = (%d, %q), want 200", enRR.Code, enRR.Body.String())
+	}
+	if _, err := os.Stat(freebsdGPUCDISpecPath); err != nil {
+		t.Fatalf("expected CDI spec written on FreeBSD podman enable: %v", err)
+	}
+	enabledSt, err := mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatalf("reload after enable: %v", err)
+	}
+	if !strings.Contains(enabledSt.Compose, composepkg.FreeBSDGPUCDIDevice) || strings.Contains(enabledSt.Compose, "/dev/drm/128") {
+		t.Fatalf("expected CDI device in compose and legacy /dev/drm/128 replaced:\n%s", enabledSt.Compose)
 	}
 
 	// Disabling an already-enabled FreeBSD Podman stack succeeds cleanly.
@@ -466,7 +482,7 @@ func TestGPUEngineGatingFreeBSDvsLinux(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if strings.Contains(reloaded.Compose, "/dev/drm/128") || strings.Contains(reloaded.Compose, "VIDEO_GID") {
+	if strings.Contains(reloaded.Compose, composepkg.FreeBSDGPUCDIDevice) || strings.Contains(reloaded.Compose, "/dev/drm/128") || strings.Contains(reloaded.Compose, "VIDEO_GID") {
 		t.Fatalf("expected GPU removed from compose after FreeBSD podman disable:\n%s", reloaded.Compose)
 	}
 }

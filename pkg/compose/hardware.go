@@ -9,6 +9,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// FreeBSDGPUCDIDevice is the OCI CDI device reference fjordd writes to
+// /var/run/cdi/fjord-gpu.json on FreeBSD so Podman/ocijail exposes
+// /dev/dri/renderD* and mode 0660 group <video> /dev/drm/<N> per container.
+const FreeBSDGPUCDIDevice = "fjord.daemonless.io/gpu=all"
+
 // SetServiceGPU adds or removes DRM render-node GPU passthrough (`devices`,
 // `group_add`, `VIDEO_GID`, and manifest `extraEnv`) on the target services,
 // preserving comments and unrelated entries. When targetServices is empty,
@@ -76,7 +81,16 @@ func SetServiceGPU(composeYAML string, targetServices []string, enabled bool, de
 		svc = prepareServiceForWrite(root, services, i+1)
 
 		if enabled {
-			if updateSeqAdd(svc, "devices", formatGPUDeviceMappings(devices)) {
+			mappedDevs := formatGPUDeviceMappings(devices)
+			if len(mappedDevs) == 1 && mappedDevs[0] == FreeBSDGPUCDIDevice {
+				// Replace any legacy raw /dev/drm/* or /dev/dri/renderD* entries with the CDI ref.
+				if updateSeqRemove(svc, "devices", func(s string) bool {
+					return strings.TrimSpace(s) != FreeBSDGPUCDIDevice && isGPUDeviceMapping(s)
+				}) {
+					changed = true
+				}
+			}
+			if updateSeqAdd(svc, "devices", mappedDevs) {
 				changed = true
 			}
 			if updateSeqAdd(svc, "group_add", gidStrs) {
@@ -170,6 +184,9 @@ func HasServiceGPU(composeYAML string) bool {
 
 func hasGPUDeviceMapping(spec string) bool {
 	spec = strings.TrimSpace(spec)
+	if spec == FreeBSDGPUCDIDevice {
+		return true
+	}
 	host, _, _ := strings.Cut(spec, ":")
 	host = strings.TrimSpace(host)
 	return host == "/dev/dri" || strings.HasPrefix(host, "/dev/dri/") ||
@@ -205,17 +222,18 @@ func formatGPUDeviceMappings(devices []string) []string {
 			break
 		}
 	}
+	if hasDRM {
+		// On FreeBSD, /dev/dri/renderD* is a symlink to ../drm/<N> and
+		// Podman refuses symlinks while unhiding /dev/drm/* as 0600. Use
+		// fjordd's CDI spec so ocijail applies per-container devfs rules
+		// exposing renderD* and mode 0660 /dev/drm/<N> cleanly.
+		return []string{FreeBSDGPUCDIDevice}
+	}
 	var out []string
 	seen := make(map[string]bool, len(devices))
 	for _, d := range devices {
 		d = strings.TrimSpace(d)
 		if !isGPURenderNodePath(d) {
-			continue
-		}
-		// On FreeBSD, /dev/dri/renderD* is a symlink to ../drm/<N>; Podman
-		// refuses symlinks ("container device must be the same as host device
-		// on FreeBSD"), so pass only the backing /dev/drm/<N> node.
-		if hasDRM && strings.HasPrefix(d, "/dev/dri/renderD") {
 			continue
 		}
 		spec := d + ":" + d
@@ -228,11 +246,14 @@ func formatGPUDeviceMappings(devices []string) []string {
 }
 
 func isGPURenderNodePath(p string) bool {
-	return strings.HasPrefix(p, "/dev/dri/renderD") || strings.HasPrefix(p, "/dev/drm/")
+	return p == FreeBSDGPUCDIDevice || strings.HasPrefix(p, "/dev/dri/renderD") || strings.HasPrefix(p, "/dev/drm/")
 }
 
 func isGPUDeviceMapping(spec string) bool {
 	spec = strings.TrimSpace(spec)
+	if spec == FreeBSDGPUCDIDevice {
+		return true
+	}
 	host, _, _ := strings.Cut(spec, ":")
 	return isGPURenderNodePath(host)
 }

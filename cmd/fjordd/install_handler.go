@@ -757,6 +757,10 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		st.Compose = updatedCompose
 	}
 	if gpuEnabled && gpuCfg != nil {
+		if cdiErr := s.ensureFreeBSDGPUCDI(gpuInfo, eng); cdiErr != nil {
+			http.Error(w, "not installed: configure GPU CDI spec: "+cdiErr.Error(), http.StatusInternalServerError)
+			return
+		}
 		gpuCompose, gerr := composepkg.SetServiceGPU(st.Compose, gpuCfg.Services, true, gpuInfo.Devices, gpuInfo.GIDs, gpuCfg.Env)
 		if gerr != nil {
 			http.Error(w, "not installed: gpu config: "+gerr.Error(), http.StatusInternalServerError)
