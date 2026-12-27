@@ -25,7 +25,7 @@ type Var struct {
 	// Given marks a secret only its owner has (a tunnel token, a WireGuard
 	// key): typed, never made up. Manifest `generate: false`.
 	Given bool
-	// Format chooses how fjord encodes a made-up secret (""/"hex" or "base64").
+	// Format chooses how fjord encodes a made-up secret (""/"hex", "base64", or "password").
 	Format string `yaml:"format,omitempty" json:"format,omitempty"`
 	// On and Off are the strings a "bool" variable writes when switched on
 	// or off; default to "true" and "false".

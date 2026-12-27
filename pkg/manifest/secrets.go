@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"math/big"
 	"sort"
 	"strings"
 )
@@ -20,10 +21,14 @@ func (m *Manifest) MakeUpSecrets(values map[string]string) []string {
 	for _, v := range m.Variables {
 		if v.MadeUp() && values[v.Name] == "" {
 			switch {
-			case v.Name == login:
-				values[v.Name] = loginSecret()
 			case v.Format == "base64":
 				values[v.Name] = base64Secret()
+			case v.Format == "password":
+				values[v.Name] = passwordSecret()
+			case v.Format == "hex":
+				values[v.Name] = hexSecret()
+			case v.Name == login:
+				values[v.Name] = loginSecret()
 			default:
 				values[v.Name] = hexSecret()
 			}
@@ -58,6 +63,43 @@ func base64Secret() string {
 // loginChars: letters and digits a person reads back without a doubt (no
 // 0/O, 1/l/I).
 const loginChars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+// Password character classes for `format: password` (unambiguous letters and
+// digits plus symbols safe in .env, YAML, Compose, shells, and URLs).
+const (
+	passwordLower  = "abcdefghijkmnpqrstuvwxyz"
+	passwordUpper  = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+	passwordDigit  = "23456789"
+	passwordSymbol = "!%*-_+=?"
+	passwordAll    = passwordLower + passwordUpper + passwordDigit + passwordSymbol
+)
+
+func randIndex(n int) int {
+	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		panic(err)
+	}
+	return int(v.Int64())
+}
+
+// passwordSecret is 20 characters guaranteed to include at least one lowercase
+// letter, one uppercase letter, one digit, and one safe symbol, for apps that
+// enforce password complexity rules at startup.
+func passwordSecret() string {
+	out := make([]byte, 20)
+	out[0] = passwordLower[randIndex(len(passwordLower))]
+	out[1] = passwordUpper[randIndex(len(passwordUpper))]
+	out[2] = passwordDigit[randIndex(len(passwordDigit))]
+	out[3] = passwordSymbol[randIndex(len(passwordSymbol))]
+	for i := 4; i < len(out); i++ {
+		out[i] = passwordAll[randIndex(len(passwordAll))]
+	}
+	for i := len(out) - 1; i > 0; i-- {
+		j := randIndex(i + 1)
+		out[i], out[j] = out[j], out[i]
+	}
+	return string(out)
+}
 
 // loginSecret is the password a person signs in with, which they may have
 // to type (ssh, a TV's app): 20 of loginChars, about 116 bits, where
