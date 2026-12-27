@@ -423,6 +423,7 @@ func (s *server) removeStack(name string, data bool, trigger string) (int, strin
 
 func (s *server) removeStackNow(name string, data bool) (int, string) {
 	var be engine.Backend
+	defer func() { s.invalidateDiskUsage(be) }()
 	var left []keptRecord // the data this delete leaves on disk
 	if st, err := s.manager.Get(name); err == nil {
 		if err := s.manager.SetDesiredState(name, desiredDeleting); err != nil {
@@ -1725,6 +1726,7 @@ func (s *server) lifecycle(w http.ResponseWriter, r *http.Request, name, action 
 	s.health.reset(name)
 
 	streamOutput(w, stream)
+	s.invalidateDiskUsage(s.backendFor(st))
 
 	// The fleet cache holds its verdict for half an hour, and it is what the
 	// badge reads. Without this, updating a stack that really was behind left

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/daemonless/fjord/pkg/dataset"
 	"github.com/daemonless/fjord/pkg/engine"
 )
 
@@ -156,5 +157,80 @@ func TestLeftoversSkipInternalDatasetDirs(t *testing.T) {
 	}
 	if len(found.Folders) != 1 || found.Folders[0].Path != filepath.Join(apps, "oldapp") {
 		t.Fatalf("internal dirs leaked into leftovers: %+v", found.Folders)
+	}
+}
+
+// A SetAside folder that an active container mounts must never appear in
+// leftovers or be removable via POST /api/maintenance/leftovers.
+func TestLeftoversExcludesMountedSetAside(t *testing.T) {
+	s, root := leftoverFixture(t)
+	keptPath := filepath.Join(root, "apps", "notes.kept-2026-12-01")
+	if err := os.MkdirAll(keptPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recordKept(s.fjordRoot, keptRecord{Path: keptPath, Name: "notes", SetAside: true})
+	s.backends = map[string]engine.Backend{
+		"podman": mountingEngine{
+			engine.Unavailable("podman"),
+			[]string{filepath.Join(root, "apps/ansible-svc"), keptPath},
+		},
+	}
+
+	found, err := s.findLeftovers(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range found.Folders {
+		if f.Path == keptPath {
+			t.Fatalf("mounted SetAside folder leaked into findLeftovers: %+v", f)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	s.handleLeftovers(rec, httptest.NewRequest("POST", "/api/maintenance/leftovers", strings.NewReader(`{"path":"`+keptPath+`"}`)))
+	if rec.Code != 409 {
+		t.Fatalf("expected 409 refusing deletion of mounted SetAside folder, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(keptPath); err != nil {
+		t.Fatalf("mounted SetAside folder was deleted: %v", err)
+	}
+}
+
+// Removing a leftover dataset must scope kept-copy lookup to that live
+// dataset so kept copies under another pool/parent sharing the same stack tag
+// are left untouched.
+func TestLeftoverRemoveScopesKeptCopiesByLiveDataset(t *testing.T) {
+	s, root := leftoverFixture(t)
+	var seenLive string
+	var destroyed []string
+	oldKept, oldDK, oldDD := listKeptCopiesFn, destroyKeptCopyFn, destroyDatasetFn
+	t.Cleanup(func() {
+		listKeptCopiesFn, destroyKeptCopyFn, destroyDatasetFn = oldKept, oldDK, oldDD
+	})
+	listKeptCopiesFn = func(_ context.Context, stack, liveName string) ([]dataset.KeptCopy, error) {
+		seenLive = liveName
+		return []dataset.KeptCopy{{Dataset: liveName + ".kept-1", Stack: stack}}, nil
+	}
+	destroyKeptCopyFn = func(_ context.Context, ds, _ string) (int64, error) {
+		destroyed = append(destroyed, ds)
+		return 0, nil
+	}
+	destroyDatasetFn = func(_ context.Context, ds, _ string) error {
+		destroyed = append(destroyed, ds)
+		return nil
+	}
+	err := s.removeLeftover(context.Background(), leftoverDir{
+		dataDir: dataDir{Path: filepath.Join(root, "apps/oldapp"), Dataset: "tank/containers/oldapp"},
+		Name:    "oldapp",
+		tag:     "oldapp",
+	})
+	if err != nil {
+		t.Fatalf("removeLeftover: %v", err)
+	}
+	if seenLive != "tank/containers/oldapp" {
+		t.Fatalf("listKeptCopiesFn liveName = %q, want tank/containers/oldapp", seenLive)
+	}
+	if len(destroyed) != 2 || destroyed[0] != "tank/containers/oldapp.kept-1" || destroyed[1] != "tank/containers/oldapp" {
+		t.Fatalf("unexpected destroy order: %v", destroyed)
 	}
 }

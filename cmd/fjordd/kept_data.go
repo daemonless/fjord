@@ -40,7 +40,7 @@ type keptRecord struct {
 // listSnapshotsFn, declared with the daily restore points.
 var (
 	listLiveDatasetsFn = dataset.ListLive
-	listKeptCopiesFn   = dataset.ListKept
+	listKeptCopiesFn   = dataset.ListKeptForLive
 	destroyKeptCopyFn  = dataset.DestroyKept
 	destroyDatasetFn   = dataset.Destroy
 	setAsideDatasetFn  = dataset.SetAside

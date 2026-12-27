@@ -152,7 +152,16 @@ func (z *fakeZFS) install(t *testing.T) {
 	listSnapshotsFn = func(_ context.Context, name string, _ bool) ([]dataset.SnapInfo, error) {
 		return make([]dataset.SnapInfo, z.snaps[name]), nil
 	}
-	listKeptCopiesFn = func(_ context.Context, stack string) ([]dataset.KeptCopy, error) { return z.kept[stack], nil }
+	listKeptCopiesFn = func(_ context.Context, stack, liveName string) ([]dataset.KeptCopy, error) {
+		var out []dataset.KeptCopy
+		prefix := liveName + ".kept-"
+		for _, kc := range z.kept[stack] {
+			if liveName == "" || strings.HasPrefix(kc.Dataset, prefix) || filepath.Dir(kc.Dataset) == filepath.Dir(liveName) {
+				out = append(out, kc)
+			}
+		}
+		return out, nil
+	}
 	destroyKeptCopyFn = func(_ context.Context, name, _ string) (int64, error) {
 		z.destroyed = append(z.destroyed, "kept "+name)
 		return 0, nil

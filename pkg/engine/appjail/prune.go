@@ -97,17 +97,20 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 	rows := []engine.DiskRow{imageRow(images)}
 
 	ctrs := buildahContainers(ctx)
+	protected, ok := protectedJailContainers(ctx)
 	leftovers := 0
-	for _, c := range ctrs {
-		if !c.jailBacked() {
-			leftovers++
+	if ok {
+		for _, c := range ctrs {
+			if c.isReclaimableBuildLeftover(protected) {
+				leftovers++
+			}
 		}
 	}
 	rows = append(rows, engine.DiskRow{
 		Type: "Build containers", Total: len(ctrs), Active: len(ctrs) - leftovers,
 		Size: "-", Reclaimable: fmt.Sprintf("%d", leftovers),
 		RawReclaimable: int64(leftovers),
-		Note:           "appjail-* containers are the image source of a jail and stay; only *-working-container build leftovers are reclaimable",
+		Note:           "AppJail OCI jail containers stay; only idle *-working-container build leftovers are reclaimable",
 	})
 	return rows, nil
 }
@@ -119,11 +122,46 @@ type buildahContainer struct {
 	ImageName     string `json:"imagename"`
 }
 
-// jailBacked reports whether a buildah container is an appjail OCI jail's
-// image source (appjail names them "appjail-<jail>"). Removing one takes the
-// running jail's root filesystem with it, so prune must never touch these.
-func (c buildahContainer) jailBacked() bool {
-	return strings.HasPrefix(c.ContainerName, "appjail-")
+// isReclaimableBuildLeftover reports whether a buildah container is an idle
+// *-working-container build leftover that does not back any AppJail OCI jail.
+func (c buildahContainer) isReclaimableBuildLeftover(protected map[string]bool) bool {
+	name := strings.TrimPrefix(c.ContainerName, "/")
+	if strings.HasPrefix(name, "appjail-") || protected[name] {
+		return false
+	}
+	return strings.HasSuffix(name, "-working-container")
+}
+
+// protectedJailContainers queries AppJail for every OCI jail's buildah
+// container name (including custom names set outside the appjail-* convention).
+func protectedJailContainers(ctx context.Context) (map[string]bool, bool) {
+	if _, err := exec.LookPath("appjail"); err != nil {
+		return nil, true
+	}
+	out, err := exec.CommandContext(ctx, "appjail", "jail", "list", "-HIpt", "name", "is_container").Output()
+	if err != nil {
+		return nil, false
+	}
+	protected := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		jailName, isCtr := fields[0], strings.ToLower(fields[1])
+		if isCtr != "1" && isCtr != "yes" && isCtr != "true" {
+			continue
+		}
+		protected["appjail-"+jailName] = true
+		cnameOut, cerr := exec.CommandContext(ctx, "appjail", "oci", "get-container-name", jailName).Output()
+		if cerr != nil {
+			return nil, false
+		}
+		if cname := strings.TrimSpace(string(cnameOut)); cname != "" {
+			protected[cname] = true
+		}
+	}
+	return protected, true
 }
 
 func buildahContainers(ctx context.Context) []buildahContainer {
@@ -197,18 +235,24 @@ func (b *Backend) Prune(ctx context.Context, opts engine.PruneOptions) (engine.P
 		before = rows[0].RawReclaimable
 	}
 	if opts.Build {
-		// Never `rm --all`: that includes the appjail-* containers backing
-		// running jails. Remove only genuine build leftovers, one by one.
-		removed := 0
-		for _, c := range buildahContainers(ctx) {
-			if c.jailBacked() {
-				continue
+		// Never `rm --all`: that includes containers backing running or
+		// adopted jails (including custom-named OCI containers). Remove only
+		// genuine *-working-container build leftovers, one by one.
+		protected, ok := protectedJailContainers(ctx)
+		if !ok {
+			out.WriteString("skipping build leftovers because AppJail OCI jail containers could not be listed\n\n")
+		} else {
+			removed := 0
+			for _, c := range buildahContainers(ctx) {
+				if !c.isReclaimableBuildLeftover(protected) {
+					continue
+				}
+				run("rm", c.ID)
+				removed++
 			}
-			run("rm", c.ID)
-			removed++
-		}
-		if removed == 0 {
-			out.WriteString("no build leftovers to remove (appjail-* containers belong to jails and are kept)\n\n")
+			if removed == 0 {
+				out.WriteString("no idle *-working-container build leftovers to remove (AppJail containers are kept)\n\n")
+			}
 		}
 	}
 	if opts.Images || opts.AllImages {

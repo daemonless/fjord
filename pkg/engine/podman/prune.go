@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/daemonless/fjord/pkg/engine"
+	"github.com/daemonless/fjord/pkg/hostnet"
 )
 
 type diskImageEntry struct {
@@ -72,6 +73,9 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		vols     []struct{ Name string }
 		dangling []struct{ Name string }
 		imgErr   error
+		ctrErr   error
+		volErr   error
+		dangErr  error
 		wg       sync.WaitGroup
 	)
 	wg.Add(4)
@@ -81,15 +85,15 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 	}()
 	go func() {
 		defer wg.Done()
-		_ = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/containers/json?all=true&external=true", &ctrs, "ps", "-a", "--external", "--format", "json")
+		ctrErr = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/containers/json?all=true&external=true", &ctrs, "ps", "-a", "--external", "--format", "json")
 	}()
 	go func() {
 		defer wg.Done()
-		_ = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/volumes/json", &vols, "volume", "ls", "--format", "json")
+		volErr = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/volumes/json", &vols, "volume", "ls", "--format", "json")
 	}()
 	go func() {
 		defer wg.Done()
-		_ = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/volumes/json?filters=%7B%22dangling%22%3A%5B%22true%22%5D%7D", &dangling, "volume", "ls", "--filter", "dangling=true", "--format", "json")
+		dangErr = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/volumes/json?filters=%7B%22dangling%22%3A%5B%22true%22%5D%7D", &dangling, "volume", "ls", "--filter", "dangling=true", "--format", "json")
 	}()
 	wg.Wait()
 	if imgErr != nil {
@@ -161,12 +165,16 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		Type: "Containers", Total: owned, Active: running,
 		Size: "-", Reclaimable: fmt.Sprintf("%d stopped", reclaimableStopped), RawReclaimable: int64(reclaimableStopped),
 	}
+	volActive := len(vols) - len(dangling)
+	if volActive < 0 {
+		volActive = 0
+	}
 	volumes := engine.DiskRow{
-		Type: "Local Volumes", Total: len(vols), Active: len(vols) - len(dangling),
+		Type: "Local Volumes", Total: len(vols), Active: volActive,
 		Size: "-", Reclaimable: fmt.Sprintf("%d unused", len(dangling)), RawReclaimable: int64(len(dangling)),
 	}
 	rows := []engine.DiskRow{images, containers, volumes}
-	if b != nil {
+	if b != nil && ctrErr == nil && volErr == nil && dangErr == nil {
 		saved := make([]engine.DiskRow, len(rows))
 		copy(saved, rows)
 		b.dfCache.mu.Lock()
@@ -220,21 +228,65 @@ func listJSON(ctx context.Context, v any, args ...string) error {
 	return json.Unmarshal(out, v)
 }
 
-// psEntry is the slice of `podman ps --format json` DiskUsage needs.
+// psEntry is the slice of `podman ps --format json` DiskUsage and Prune need.
 type psEntry struct {
-	Names  []string
-	ID     string `json:"Id"`
-	State  string
-	Labels map[string]string
+	Names    []string
+	ID       string `json:"Id"`
+	State    string
+	Networks []string
+	Labels   map[string]string
 }
 
-func (c psEntry) isAppJailBacked() bool {
+func (c psEntry) isAppJailBacked(protected map[string]bool) bool {
 	for _, n := range c.Names {
-		if strings.HasPrefix(strings.TrimPrefix(n, "/"), "appjail-") {
+		clean := strings.TrimPrefix(n, "/")
+		if strings.HasPrefix(clean, "appjail-") || protected[clean] {
 			return true
 		}
 	}
 	return false
+}
+
+func (c psEntry) isWorkingContainer() bool {
+	for _, n := range c.Names {
+		clean := strings.TrimPrefix(n, "/")
+		if strings.HasSuffix(clean, "-working-container") {
+			return true
+		}
+	}
+	return false
+}
+
+// appJailProtectedContainers returns the buildah container names backing every
+// AppJail OCI jail on the host so prune never destroys custom-named jail roots.
+func appJailProtectedContainers(ctx context.Context) (map[string]bool, bool) {
+	if _, err := exec.LookPath("appjail"); err != nil {
+		return nil, true
+	}
+	out, err := exec.CommandContext(ctx, "appjail", "jail", "list", "-HIpt", "name", "is_container").Output()
+	if err != nil {
+		return nil, false
+	}
+	protected := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		jailName, isCtr := fields[0], strings.ToLower(fields[1])
+		if isCtr != "1" && isCtr != "yes" && isCtr != "true" {
+			continue
+		}
+		protected["appjail-"+jailName] = true
+		if cnameOut, cerr := exec.CommandContext(ctx, "appjail", "oci", "get-container-name", jailName).Output(); cerr == nil {
+			if cname := strings.TrimSpace(string(cnameOut)); cname != "" {
+				protected[cname] = true
+			}
+		} else {
+			return nil, false
+		}
+	}
+	return protected, true
 }
 
 // externalNames names the storage containers podman doesn't own (state
@@ -349,7 +401,7 @@ func (b *Backend) Prune(ctx context.Context, opts engine.PruneOptions) (engine.P
 		}
 	}
 	if opts.Networks {
-		runPodman("network", "prune", "-f")
+		b.pruneUnusedComposeNetworks(ctx, sock, opts.KeepNetworks, opts.KeepProjects, &out, &errs)
 	}
 	if opts.Volumes {
 		runPodman("volume", "prune", "-f")
@@ -373,61 +425,135 @@ func (b *Backend) Prune(ctx context.Context, opts engine.PruneOptions) (engine.P
 	return engine.PruneReport{Reclaimed: reclaimed, Output: out.String()}, nil
 }
 
-func (b *Backend) pruneBuildLeftovers(ctx context.Context, sock string, out *strings.Builder, errs *[]string) {
+func (b *Backend) pruneBuildLeftovers(ctx context.Context, _ string, out *strings.Builder, errs *[]string) {
+	if _, err := exec.LookPath("buildah"); err != nil {
+		out.WriteString("buildah is not installed; skipping build working container cleanup\n\n")
+		return
+	}
+	protected, ok := appJailProtectedContainers(ctx)
+	if !ok {
+		out.WriteString("skipping build working container cleanup because AppJail OCI jail containers could not be listed\n\n")
+		return
+	}
 	var ctrs []psEntry
-	_ = b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/containers/json?all=true&external=true", &ctrs, "ps", "-a", "--external", "--format", "json")
-	hasAppJail := false
+	if err := b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/containers/json?all=true&external=true", &ctrs, "ps", "-a", "--external", "--format", "json"); err != nil {
+		*errs = append(*errs, "list build containers: "+firstNonEmptyLine(err.Error()))
+		fmt.Fprintf(out, "[error] %v\n\n", err)
+		return
+	}
 	var buildIDs []string
 	for _, c := range ctrs {
 		if !strings.EqualFold(c.State, "storage") {
 			continue
 		}
-		if c.isAppJailBacked() {
-			hasAppJail = true
+		if c.isAppJailBacked(protected) || !c.isWorkingContainer() {
 			continue
 		}
 		if c.ID != "" {
 			buildIDs = append(buildIDs, c.ID)
 		}
 	}
-	if _, err := exec.LookPath("buildah"); err == nil {
-		if len(buildIDs) == 0 {
-			out.WriteString("no build working containers to remove (appjail-* containers belong to jails and are kept)\n\n")
-			return
-		}
-		for _, id := range buildIDs {
-			fmt.Fprintf(out, "$ buildah rm %s\n", id)
-			o, err := exec.CommandContext(ctx, "buildah", "rm", id).CombinedOutput()
-			out.Write(o)
-			if err != nil {
-				msg := strings.TrimSpace(string(o))
-				if msg == "" {
-					msg = err.Error()
-				}
-				*errs = append(*errs, "buildah rm: "+firstNonEmptyLine(msg))
-				fmt.Fprintf(out, "[error] %v\n", err)
+	if len(buildIDs) == 0 {
+		out.WriteString("no idle *-working-container build leftovers to remove (AppJail containers are kept)\n\n")
+		return
+	}
+	for _, id := range buildIDs {
+		fmt.Fprintf(out, "$ buildah rm %s\n", id)
+		o, err := exec.CommandContext(ctx, "buildah", "rm", id).CombinedOutput()
+		out.Write(o)
+		if err != nil {
+			msg := strings.TrimSpace(string(o))
+			if msg == "" {
+				msg = err.Error()
 			}
-			out.WriteString("\n")
+			*errs = append(*errs, "buildah rm: "+firstNonEmptyLine(msg))
+			fmt.Fprintf(out, "[error] %v\n", err)
 		}
+		out.WriteString("\n")
+	}
+}
+
+// pruneUnusedComposeNetworks removes only orphaned compose-created private
+// networks (never user-created LAN/macvlan/epair networks or networks referenced
+// by any saved stack or existing container).
+func (b *Backend) pruneUnusedComposeNetworks(ctx context.Context, sock string, keepNetworks, keepProjects []string, out *strings.Builder, errs *[]string) {
+	var nets []libpodNetwork
+	if err := b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/networks/json", &nets, "network", "ls", "--format", "json"); err != nil {
+		*errs = append(*errs, "list networks: "+firstNonEmptyLine(err.Error()))
+		fmt.Fprintf(out, "[error] %v\n\n", err)
 		return
 	}
-	if hasAppJail {
-		out.WriteString("skipping system prune --build because appjail-* external containers are present and buildah is not in PATH\n\n")
+	var ctrs []psEntry
+	if err := b.listViaSocketOrCLI(ctx, "http://d/v4.0.0/libpod/containers/json?all=true", &ctrs, "ps", "-a", "--format", "json"); err != nil {
+		*errs = append(*errs, "list containers: "+firstNonEmptyLine(err.Error()))
+		fmt.Fprintf(out, "[error] %v\n\n", err)
 		return
 	}
-	args := []string{"system", "prune", "--build", "-f", "--filter", "label!=io.daemonless.fjord.persistent=true"}
-	fmt.Fprintf(out, "$ podman %s\n", strings.Join(args, " "))
-	o, err := exec.CommandContext(ctx, "podman", podmanPruneArgs(sock, args...)...).CombinedOutput()
-	out.Write(o)
-	if err != nil {
-		msg := strings.TrimSpace(string(o))
-		if msg == "" {
-			msg = err.Error()
-		}
-		*errs = append(*errs, "podman system prune --build: "+firstNonEmptyLine(msg))
-		fmt.Fprintf(out, "[error] %v\n", err)
+	keepNet := map[string]bool{
+		"podman": true,
+		"bridge": true,
+		"host":   true,
+		"none":   true,
 	}
-	out.WriteString("\n")
+	for _, n := range keepNetworks {
+		if n != "" {
+			keepNet[n] = true
+		}
+	}
+	for _, c := range ctrs {
+		for _, n := range c.Networks {
+			if n != "" {
+				keepNet[n] = true
+			}
+		}
+	}
+	keepProj := map[string]bool{}
+	for _, p := range keepProjects {
+		if p != "" {
+			keepProj[p] = true
+		}
+	}
+	removed := 0
+	for _, n := range nets {
+		if n.Name == "" || keepNet[n.Name] {
+			continue
+		}
+		if _, registered := hostnet.Get(n.Name); registered {
+			continue
+		}
+		proj := n.Labels["com.docker.compose.project"]
+		if proj == "" {
+			proj = n.Labels["io.podman.compose.project"]
+		}
+		isComposePrivate := proj != "" || (strings.HasSuffix(n.Name, "_default") && strings.EqualFold(n.Driver, "bridge"))
+		if !isComposePrivate {
+			continue
+		}
+		if proj != "" && keepProj[proj] {
+			continue
+		}
+		if strings.HasSuffix(n.Name, "_default") && keepProj[strings.TrimSuffix(n.Name, "_default")] {
+			continue
+		}
+		args := []string{"network", "rm", n.Name}
+		fmt.Fprintf(out, "$ podman %s\n", strings.Join(args, " "))
+		o, err := exec.CommandContext(ctx, "podman", podmanPruneArgs(sock, args...)...).CombinedOutput()
+		out.Write(o)
+		if err != nil {
+			msg := strings.TrimSpace(string(o))
+			if msg == "" {
+				msg = err.Error()
+			}
+			*errs = append(*errs, fmt.Sprintf("podman network rm %s: %s", n.Name, firstNonEmptyLine(msg)))
+			fmt.Fprintf(out, "[error] %v\n", err)
+		} else {
+			removed++
+		}
+		out.WriteString("\n")
+	}
+	if removed == 0 {
+		out.WriteString("no unused compose private networks to remove\n\n")
+	}
 }
 
 func firstNonEmptyLine(s string) string {

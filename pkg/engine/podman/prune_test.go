@@ -78,6 +78,17 @@ func TestPruneBuildSkipsAppJailExternalContainersAndSurfacesErrors(t *testing.T)
 	}
 	writeFake("buildah", "#!/bin/sh\nprintf 'buildah %s\\n' \"$*\" >> '"+logFile+"'\nexit 0\n")
 	writeFake("podman", "#!/bin/sh\nprintf 'podman %s\\n' \"$*\" >> '"+logFile+"'\nexit 0\n")
+	writeFake("appjail", `#!/bin/sh
+if [ "$1" = "jail" ] && [ "$2" = "list" ]; then
+  printf 'myjail\t1\n'
+  exit 0
+fi
+if [ "$1" = "oci" ] && [ "$2" = "get-container-name" ] && [ "$3" = "myjail" ]; then
+  printf 'appjail-myjail\n'
+  exit 0
+fi
+exit 0
+`)
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 	t.Setenv("FJORD_PODMAN_SOCKET", filepath.Join(binDir, "nonexistent.sock"))
 
@@ -161,5 +172,188 @@ func TestDiskUsageCachesAndInvalidates(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("expected 2 backend calls after invalidate, got %d", calls)
+	}
+}
+
+func TestPruneBuildNeverRunsSystemPruneAndProtectsCustomAppJail(t *testing.T) {
+	// 1. Without buildah in PATH, Build prune must never run `podman system prune`.
+	binNoBuildah := t.TempDir()
+	logNoBuildah := filepath.Join(binNoBuildah, "calls.log")
+	if err := os.WriteFile(filepath.Join(binNoBuildah, "podman"), []byte("#!/bin/sh\nprintf 'podman %s\\n' \"$*\" >> '"+logNoBuildah+"'\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binNoBuildah)
+	t.Setenv("FJORD_PODMAN_SOCKET", filepath.Join(binNoBuildah, "missing.sock"))
+	b := &Backend{
+		sock: filepath.Join(binNoBuildah, "missing.sock"),
+		http: pruneDoerFunc(func(r *http.Request) (*http.Response, error) {
+			return pruneJSONResp(`[]`), nil
+		}),
+	}
+	rep, err := b.Prune(context.Background(), engine.PruneOptions{Build: true})
+	if err != nil {
+		t.Fatalf("Prune without buildah: %v", err)
+	}
+	if !strings.Contains(rep.Output, "buildah is not installed") {
+		t.Fatalf("expected clear message when buildah absent, got %q", rep.Output)
+	}
+	if raw, _ := os.ReadFile(logNoBuildah); strings.Contains(string(raw), "system prune") {
+		t.Fatalf("must never invoke podman system prune:\n%s", string(raw))
+	}
+
+	// 2. With buildah + appjail, custom-named AppJail OCI containers and non-working
+	// storage containers stay; only idle *-working-container entries are removed.
+	binDir := t.TempDir()
+	logFile := filepath.Join(binDir, "calls.log")
+	writeFake := func(name, script string) {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFake("buildah", "#!/bin/sh\nprintf 'buildah %s\\n' \"$*\" >> '"+logFile+"'\nexit 0\n")
+	writeFake("appjail", `#!/bin/sh
+if [ "$1" = "jail" ] && [ "$2" = "list" ]; then
+  printf 'customjail\t1\n'
+  exit 0
+fi
+if [ "$1" = "oci" ] && [ "$2" = "get-container-name" ] && [ "$3" = "customjail" ]; then
+  printf 'my-custom-oci-working-container\n'
+  exit 0
+fi
+exit 0
+`)
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	b2 := &Backend{
+		sock: filepath.Join(binDir, "missing.sock"),
+		http: pruneDoerFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v4.0.0/libpod/containers/json":
+				return pruneJSONResp(`[
+					{"Id":"cid-custom","Names":["my-custom-oci-working-container"],"State":"storage"},
+					{"Id":"cid-other","Names":["manual-storage"],"State":"storage"},
+					{"Id":"cid-work","Names":["scratch-working-container"],"State":"storage"}
+				]`), nil
+			default:
+				return pruneJSONResp(`[]`), nil
+			}
+		}),
+	}
+	if _, err := b2.Prune(context.Background(), engine.PruneOptions{Build: true}); err != nil {
+		t.Fatalf("Prune with custom appjail container: %v", err)
+	}
+	raw, _ := os.ReadFile(logFile)
+	calls := string(raw)
+	if strings.Contains(calls, "cid-custom") || strings.Contains(calls, "cid-other") {
+		t.Fatalf("must preserve custom AppJail container and non-working storage container:\n%s", calls)
+	}
+	if !strings.Contains(calls, "buildah rm cid-work") {
+		t.Fatalf("expected buildah rm cid-work:\n%s", calls)
+	}
+}
+
+func TestPruneNetworksPreservesLANAndStoppedStacks(t *testing.T) {
+	binDir := t.TempDir()
+	logFile := filepath.Join(binDir, "calls.log")
+	if err := os.WriteFile(filepath.Join(binDir, "podman"), []byte("#!/bin/sh\nprintf 'podman %s\\n' \"$*\" >> '"+logFile+"'\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	t.Setenv("FJORD_PODMAN_SOCKET", filepath.Join(binDir, "missing.sock"))
+
+	b := &Backend{
+		sock: filepath.Join(binDir, "missing.sock"),
+		http: pruneDoerFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v4.0.0/libpod/networks/json":
+				return pruneJSONResp(`[
+					{"name":"podman","driver":"bridge"},
+					{"name":"lan","driver":"macvlan"},
+					{"name":"userbridge","driver":"bridge"},
+					{"name":"stoppedapp_default","driver":"bridge","labels":{"io.podman.compose.project":"stoppedapp"}},
+					{"name":"running_default","driver":"bridge","labels":{"io.podman.compose.project":"running"}},
+					{"name":"deletedapp_default","driver":"bridge","labels":{"io.podman.compose.project":"deletedapp"}}
+				]`), nil
+			case "/v4.0.0/libpod/containers/json":
+				return pruneJSONResp(`[
+					{"Id":"c1","Names":["run1"],"State":"running","Networks":["running_default"]}
+				]`), nil
+			default:
+				return pruneJSONResp(`[]`), nil
+			}
+		}),
+	}
+	if _, err := b.Prune(context.Background(), engine.PruneOptions{
+		Networks:     true,
+		KeepNetworks: []string{"stoppedapp_default"},
+		KeepProjects: []string{"stoppedapp"},
+	}); err != nil {
+		t.Fatalf("Prune networks: %v", err)
+	}
+	raw, _ := os.ReadFile(logFile)
+	calls := string(raw)
+	if strings.Contains(calls, "network prune") {
+		t.Fatalf("must never invoke unfiltered podman network prune:\n%s", calls)
+	}
+	for _, keep := range []string{"podman", "lan", "userbridge", "stoppedapp_default", "running_default"} {
+		if strings.Contains(calls, "network rm "+keep) {
+			t.Fatalf("must not remove %s:\n%s", keep, calls)
+		}
+	}
+	if !strings.Contains(calls, "network rm deletedapp_default") {
+		t.Fatalf("expected orphaned compose network deletedapp_default to be removed:\n%s", calls)
+	}
+}
+
+func TestDiskUsageDoesNotCachePartialFailures(t *testing.T) {
+	failCtrs := true
+	imgCalls := 0
+	b := &Backend{
+		http: pruneDoerFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v4.0.0/libpod/images/json":
+				imgCalls++
+				return pruneJSONResp(`[{"Id":"img1","Size":1000,"Containers":0,"Names":[]}]`), nil
+			case "/v4.0.0/libpod/containers/json":
+				if failCtrs {
+					return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader("err"))}, nil
+				}
+				return pruneJSONResp(`[{"Id":"c1","Names":["web"],"State":"running"}]`), nil
+			case "/v4.0.0/libpod/volumes/json":
+				if strings.Contains(r.URL.RawQuery, "dangling") {
+					return pruneJSONResp(`[{"Name":"v1"}]`), nil
+				}
+				if failCtrs {
+					return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader("err"))}, nil
+				}
+				return pruneJSONResp(`[{"Name":"v1"}]`), nil
+			default:
+				return pruneJSONResp(`[]`), nil
+			}
+		}),
+	}
+	// Put a failing fake podman in PATH so CLI fallback fails when socket returns 500.
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "podman"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	rows1, err := b.DiskUsage(context.Background())
+	if err != nil {
+		t.Fatalf("first DiskUsage: %v", err)
+	}
+	if rows1[2].Active < 0 {
+		t.Fatalf("expected volume Active clamped >= 0, got %d", rows1[2].Active)
+	}
+	failCtrs = false
+	rows2, err := b.DiskUsage(context.Background())
+	if err != nil {
+		t.Fatalf("second DiskUsage: %v", err)
+	}
+	if imgCalls != 2 {
+		t.Fatalf("partial failure must not be cached: expected 2 image queries, got %d", imgCalls)
+	}
+	if rows2[1].Total != 1 || rows2[1].Active != 1 {
+		t.Fatalf("expected recovered container counts 1/1, got %+v", rows2[1])
 	}
 }

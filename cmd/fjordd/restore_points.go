@@ -21,6 +21,26 @@ import (
 
 const keptCopyTTL = 30 * 24 * time.Hour
 
+var (
+	newerSnapshotsFn  = dataset.NewerSnapshots
+	rollbackDatasetFn = dataset.Rollback
+)
+
+// checkRollbackClones verifies no snapshot newer than snap on ds has a
+// dependent clone that would make `zfs rollback -r` fail mid-restore.
+func checkRollbackClones(ctx context.Context, ds, snap string) error {
+	newer, err := newerSnapshotsFn(ctx, ds, snap)
+	if err != nil {
+		return err
+	}
+	for _, s := range newer {
+		if len(s.Clones) > 0 {
+			return fmt.Errorf("cannot roll back %s past %s: kept copy %s depends on it", ds, s.Name, s.Clones[0])
+		}
+	}
+	return nil
+}
+
 type restorePointView struct {
 	Name        string    `json:"name"`
 	Kind        string    `json:"kind"`
@@ -420,6 +440,33 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 		}
 	}
 
+	// Pre-check dependent clones on both rootfs and companion app-data datasets
+	// BEFORE stopping the stack or rolling back dsName, so a blocked companion
+	// dataset never leaves a persistent jail split-brained across points in time.
+	var compSnap string
+	if !keepCopy {
+		if cerr := checkRollbackClones(ctx, dsName, snap); cerr != nil {
+			n := newNote(history.Rollback, triggerOf(r))
+			s.writeHistory(name, n, true, cerr.Error())
+			http.Error(w, cerr.Error(), http.StatusConflict)
+			return
+		}
+		if companionDS != "" {
+			if _, shortSnap, hasAt := strings.Cut(snap, "@"); hasAt && shortSnap != "" {
+				candidate := companionDS + "@" + shortSnap
+				if snapshotExistsFn(ctx, candidate) {
+					if cerr := checkRollbackClones(ctx, companionDS, candidate); cerr != nil {
+						n := newNote(history.Rollback, triggerOf(r))
+						s.writeHistory(name, n, true, cerr.Error())
+						http.Error(w, cerr.Error(), http.StatusConflict)
+						return
+					}
+					compSnap = candidate
+				}
+			}
+		}
+	}
+
 	prevVersion, prevImagesJSON := currentStackVersionImage(ctx, s, st)
 	lp, _ := dataset.LocalProperties(ctx, dsName)
 
@@ -463,15 +510,10 @@ func (s *server) stackRestore(w http.ResponseWriter, r *http.Request, name strin
 			return state
 		})
 	} else {
-		err = dataset.Rollback(ctx, dsName, snap)
-		if err == nil && companionDS != "" {
-			if _, shortSnap, hasAt := strings.Cut(snap, "@"); hasAt && shortSnap != "" {
-				compSnap := companionDS + "@" + shortSnap
-				if dataset.SnapshotExists(ctx, compSnap) {
-					if cerr := dataset.Rollback(ctx, companionDS, compSnap); cerr != nil {
-						err = fmt.Errorf("rolled back root filesystem, but app-data dataset %s failed: %w", companionDS, cerr)
-					}
-				}
+		err = rollbackDatasetFn(ctx, dsName, snap)
+		if err == nil && compSnap != "" {
+			if cerr := rollbackDatasetFn(ctx, companionDS, compSnap); cerr != nil {
+				err = fmt.Errorf("rolled back root filesystem, but app-data dataset %s failed: %w", companionDS, cerr)
 			}
 		}
 	}
@@ -915,34 +957,7 @@ func runKeptCopySweep(srv *server) {
 			n.detail = fmt.Sprintf("Removed a kept copy (%s freed)", formatBytes(freed))
 			srv.writeHistory(c.Stack, n, false, "")
 		}
-		_, retDays, _ := restorePointSettingsOf(loadSettings(srv.fjordRoot))
-		maxAge := time.Duration(retDays) * 24 * time.Hour
-		if stacks, err := srv.manager.List(); err == nil {
-			for _, st := range stacks {
-				state, _ := srv.manager.LoadState(st.Name)
-				if state == nil || state.DesiredState == "deleting" {
-					continue
-				}
-				if srv.shouldSkipSnapshotPrune(st.Name, state) {
-					continue
-				}
-				stCopy := *st
-				stCopy.State = state
-				ds, _ := srv.resolveEffectiveDataset(ctx, &stCopy)
-				if ds == "" {
-					continue
-				}
-				unlock, ok := lockStackAs(st.Name, "sweep")
-				if !ok {
-					continue
-				}
-				_, err := pruneAutomaticSnapshotsFn(ctx, ds, maxAge, now)
-				unlock()
-				if err != nil {
-					log.Printf("restore-point sweep %s: %v", st.Name, err)
-				}
-			}
-		}
+		srv.sweepAutomaticSnapshots(ctx, now)
 	}
 	time.Sleep(30 * time.Second)
 	sweep()
@@ -950,6 +965,48 @@ func runKeptCopySweep(srv *server) {
 	defer t.Stop()
 	for range t.C {
 		sweep()
+	}
+}
+
+// sweepAutomaticSnapshots prunes expired automatic snapshots on every stack's
+// primary dataset and (for persistent jails with companion app-data) its
+// companion dataset.
+func (srv *server) sweepAutomaticSnapshots(ctx context.Context, now time.Time) {
+	_, retDays, _ := restorePointSettingsOf(loadSettings(srv.fjordRoot))
+	maxAge := time.Duration(retDays) * 24 * time.Hour
+	stacks, err := srv.manager.List()
+	if err != nil {
+		return
+	}
+	for _, st := range stacks {
+		state, _ := srv.manager.LoadState(st.Name)
+		if state == nil || state.DesiredState == "deleting" {
+			continue
+		}
+		if srv.shouldSkipSnapshotPrune(st.Name, state) {
+			continue
+		}
+		stCopy := *st
+		stCopy.State = state
+		ds, companionDS, _ := srv.resolveStackDatasets(ctx, &stCopy)
+		if ds == "" && companionDS == "" {
+			continue
+		}
+		unlock, ok := lockStackAs(st.Name, "sweep")
+		if !ok {
+			continue
+		}
+		if ds != "" {
+			if _, err := pruneAutomaticSnapshotsFn(ctx, ds, maxAge, now); err != nil {
+				log.Printf("restore-point sweep %s (%s): %v", st.Name, ds, err)
+			}
+		}
+		if companionDS != "" && companionDS != ds {
+			if _, err := pruneAutomaticSnapshotsFn(ctx, companionDS, maxAge, now); err != nil {
+				log.Printf("restore-point sweep %s (%s): %v", st.Name, companionDS, err)
+			}
+		}
+		unlock()
 	}
 }
 

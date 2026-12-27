@@ -923,7 +923,7 @@ func TestDemoFixtures(t *testing.T) {
 			{Name: "zroot/containers/vaultwarden", Mountpoint: filepath.Join(appDataDir, "vaultwarden"), Stack: "vaultwarden", UsedBytes: 19293798},
 		}, nil
 	}
-	listKeptCopiesFn = func(context.Context, string) ([]dataset.KeptCopy, error) { return nil, nil }
+	listKeptCopiesFn = func(context.Context, string, string) ([]dataset.KeptCopy, error) { return nil, nil }
 	listSnapshotsFn = func(_ context.Context, ds string, _ bool) ([]dataset.SnapInfo, error) {
 		if ds == "zroot/containers/vaultwarden" {
 			return []dataset.SnapInfo{{Name: ds + "@fjord-update-1789900000", Kind: "update", Created: baseTime.Add(-24 * time.Hour), UsedBytes: 1048576}}, nil

@@ -62,3 +62,89 @@ func TestDiskUsageSurfacesBuildahStderr(t *testing.T) {
 		t.Fatalf("should skip warning line when an Error line exists, got %q", err.Error())
 	}
 }
+
+func TestPruneBuildProtectsCustomNamedAppJailContainers(t *testing.T) {
+	binDir := t.TempDir()
+	logFile := filepath.Join(binDir, "calls.log")
+	writeFake := func(name, script string) {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFake("buildah", `#!/bin/sh
+if [ "$1" = "images" ]; then
+  printf '[]\n'
+  exit 0
+fi
+if [ "$1" = "containers" ]; then
+  printf '[{"id":"id-custom","containername":"custom-jail-working-container"},{"id":"id-std","containername":"appjail-web"},{"id":"id-work","containername":"tmp-working-container"},{"id":"id-other","containername":"manual"}]\n'
+  exit 0
+fi
+printf 'buildah %s\n' "$*" >> '`+logFile+`'
+exit 0
+`)
+	writeFake("appjail", `#!/bin/sh
+if [ "$1" = "jail" ] && [ "$2" = "list" ]; then
+  printf 'web\t1\n'
+  printf 'adopted\t1\n'
+  exit 0
+fi
+if [ "$1" = "oci" ] && [ "$2" = "get-container-name" ] && [ "$3" = "web" ]; then
+  printf 'appjail-web\n'
+  exit 0
+fi
+if [ "$1" = "oci" ] && [ "$2" = "get-container-name" ] && [ "$3" = "adopted" ]; then
+  printf 'custom-jail-working-container\n'
+  exit 0
+fi
+exit 0
+`)
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	b := &Backend{}
+	if _, err := b.Prune(context.Background(), engine.PruneOptions{Build: true}); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	raw, _ := os.ReadFile(logFile)
+	calls := string(raw)
+	if strings.Contains(calls, "id-custom") || strings.Contains(calls, "id-std") || strings.Contains(calls, "id-other") {
+		t.Fatalf("must preserve custom/standard jail containers and non-working containers:\n%s", calls)
+	}
+	if !strings.Contains(calls, "buildah rm id-work") {
+		t.Fatalf("expected buildah rm id-work:\n%s", calls)
+	}
+}
+
+func TestHostMountsReadsAppJailFstab(t *testing.T) {
+	binDir := t.TempDir()
+	script := `#!/bin/sh
+if [ "$1" = "jail" ] && [ "$2" = "list" ]; then
+  printf 'web\ndb\n'
+  exit 0
+fi
+if [ "$1" = "fstab" ] && [ "$2" = "jail" ] && [ "$3" = "web" ]; then
+  printf '/containers/web/config\ndevfs\n'
+  exit 0
+fi
+if [ "$1" = "fstab" ] && [ "$2" = "jail" ] && [ "$3" = "db" ]; then
+  printf '/containers/db/data/\n'
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(binDir, "appjail"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	var b engine.Backend = &Backend{}
+	ml, ok := b.(engine.MountLister)
+	if !ok {
+		t.Fatal("appjail.Backend must implement engine.MountLister")
+	}
+	mounts, err := ml.HostMounts(context.Background())
+	if err != nil {
+		t.Fatalf("HostMounts: %v", err)
+	}
+	if len(mounts) != 2 || mounts[0] != "/containers/web/config" || mounts[1] != "/containers/db/data" {
+		t.Fatalf("unexpected mounts: %v", mounts)
+	}
+}
