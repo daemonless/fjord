@@ -3,6 +3,168 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
+## 0.6.0-rc1 — 2026-12-27
+
+Persistent OS jails and containers across Podman and AppJail, opt-in
+Linux containers on FreeBSD via Linuxulator, host GPU render-node
+passthrough, self-HTTPS publishing, opt-in step-up password checks,
+daemon-owned persistent shells, a unified Create your own workspace, and
+custom stack icons with colored monogram fallbacks.
+
+### Persistent OS jails & containers
+
+- **First-class persistent OS jails and containers.** Create long-lived
+  OS jails and containers whose writable root filesystem survives Stop,
+  Start, Restart, and network or mount edits across both Podman and
+  AppJail (including OCI base images on either engine and official
+  FreeBSD `base.txz` thin and thick releases on AppJail). (#454, #458,
+  #478)
+- **In-place packages, services, and rootfs visibility.** Manage
+  packages and daemons inside running jails across FreeBSD `pkg`/`rcd`/
+  `rc.d` and Linux `apt`/`apk`/`dnf`/`microdnf`/`pacman`/`zypper`/
+  `xbps`, view rootfs disk usage with ZFS dataset integration and restore
+  points across rootfs and companion app-data datasets, and enable
+  opt-in scheduled package upgrades. Guest helpers protect `FreeBSD-*`
+  pkgbase packages from removal, prefer `rcctl` over `rc.d`, run a boot
+  pass for enabled services, and return clear errors when systemd is not
+  PID 1. (#454, #458, #476, #478)
+- **OS base image catalogs and UFS setup flow.** Split **Settings >
+  Catalogs** into separate **App catalogs** and **Base image catalogs**
+  sections with seeded FreeBSD and Linux base presets, ranked version
+  tags, and non-blocking remote release checks. On UFS hosts, Setup now
+  runs the Storage step before Host setup with a plain-English `vfs`
+  explanation and switches Podman from `zfs` to `vfs` before starting
+  the API service. (#452, #453, #458, #481)
+
+### Linux containers on FreeBSD & prerequisites
+
+- **Opt-in Linux containers via Linuxulator.** Enable **Allow Linux
+  containers** in **Settings** to surface Linux apps in the App Store and
+  sync Linux base image catalogs on FreeBSD Podman hosts, injecting
+  `platform: linux/<arch>`, validating `linux/<arch>` tags during
+  image pulls and updates, and marking Linux apps with a Linuxulator
+  badge. (#444, #452, #453, #480)
+- **App prerequisite gates (`x-fjord.requires`).** Added an optional
+  `linuxulator` check in **System > Checks** (checking `linux64`/`linux`
+  kernel modules, `linprocfs`, `linsysfs`, `fdescfs`, `tmpfs`, and
+  `vfs.inotify.max_user_instances` with a one-click enable action) and
+  `x-fjord.requires` enforcement across the install plan API, Install
+  Wizard, CLI, and TUI. (#442, #480)
+
+### Hardware GPU passthrough
+
+- **Opt-in host GPU render-node passthrough.** Stacks using
+  `x-fjord.hardware.gpu` automatically detect DRM render nodes
+  (`/dev/dri/renderD*` and backing `/dev/drm/<N>` on FreeBSD, filtering
+  out virtual GPUs) in an optional `gpu-dri` check, default GPU access
+  on when hardware is present for optional-GPU apps, and toggle cleanly
+  between GPU and CPU in the Install Wizard, CLI/TUI, and **Stack >
+  Settings**. On FreeBSD, Podman passes render nodes via OCI CDI
+  (`/var/run/cdi/fjord-gpu.json`, exposing only `/dev/dri/renderD*` and
+  mode `0660` backing `/dev/drm/<N>` without editing `/etc/devfs.rules`)
+  and AppJail uses per-jail devfs rules, injecting `VIDEO_GID`
+  automatically and syncing on startup, install, Day-2 toggle, start,
+  restart, and update. Upgraded `v0.5.1` stacks backfill Day-2 GPU
+  toggles from their original manifests. (#466, #470, #471, #472, #480,
+  #482)
+
+### Security, self-HTTPS & step-up checks
+
+- **Self-HTTPS publishing.** Publish fjord itself over HTTPS through a
+  linked reverse proxy with dynamic host allowlisting, automatic proxy
+  container and LAN IP tracking, and an automatic 60-second revert to
+  HTTP if TLS verification fails (plus `fjord allow-http` recovery).
+  Reverse-proxy `Origin` checks and trusted proxy lists now handle
+  external and container proxies cleanly. (#460, #479)
+- **Opt-in step-up password checks and exec audit history.** Added a
+  **Settings > Account** option to require password re-confirmation
+  hourly before opening shells, adding host-level capabilities or
+  non-managed mounts, toggling GPU passthrough, or turning step-up
+  checks off, backed by one unified Compose and AppJail capability
+  scanner across the server and CLI. Shell sessions are recorded in
+  **History** regardless of the step-up setting. (#461, #473, #481)
+- **Path, mount, SVG, and session hardening.** Scoped jail DNS and
+  owned-directory provisioning to `os.OpenRoot` handles, rejected symlink
+  escapes on jail mounts and `MkdirOwned`, tightened stack name and
+  browse path validation, blocked SMIL/CSS XSS vectors in uploaded SVGs,
+  set `Secure` on logout cookies over TLS, and added global sign-in
+  rate-limit ceilings. (#438, #457, #459, #473, #479)
+
+### Persistent shells
+
+- **Daemon-owned persistent terminal sessions.** Interactive **Shell**
+  drawer sessions stay alive in `fjordd` across tab switches, page
+  navigation, and browser reloads, replaying a UTF-8-safe 256 KiB
+  scrollback ring while stripping terminal inquiry escape sequences so
+  cursor-position replies never echo to the prompt. Up to four
+  concurrent shells are supported per container, idle detached shells
+  reap after four hours, and open shells tear down cleanly on Stop,
+  Restart, Update, Restore, Delete, logout, and daemon shutdown. (#450,
+  #451, #478)
+
+### Icons, interface & catalog
+
+- **Unified Create your own workspace and Start after creating.**
+  Combined custom Compose stacks and persistent jails/containers into a
+  single **Create your own** view with friendly generated draft names, a
+  pre-install icon picker, and a **Start after creating** toggle shared
+  with **Install from store**. (#474, #475)
+- **Custom stack icons and 2-letter monograms.** Choose icons from
+  catalogs, offline OS marks, a browsable embedded dashboard-icons
+  index (with category filter tabs, stack-aware suggestions, curated
+  previews, and paginated browsing), or validated SVG/PNG uploads, with
+  automatic 2-letter colored monogram tiles when no icon is configured
+  or an image fails to load. (#459, #469, #470, #471, #472, #481, #486)
+- **Complexity-checked password secrets and version picker polish.**
+  Added `format: password` secret generation (20-character mixed-case,
+  digit, and safe symbol passwords) for apps whose startup login checks
+  reject pure-hex secrets, deduplicated the Install Wizard version
+  summary, and filtered out mismatched higher-semver pins on explicit
+  `major.minor` version trains. (#483, #485)
+- **Catalog, Settings, contrast, and mobile UX polish.** Reorganized
+  **Settings** around a default **General** tab, moved the theme toggle
+  and shortcuts trigger to the sidebar footer, normalized cross-catalog
+  categories and app IDs in merged catalog views, enforced
+  `min_catalog_version`, matched descriptions in App Store search,
+  sorted sidebar stacks by display label, resolved WCAG AA contrast and
+  390px/375px mobile layout issues, added plain-HTTP clipboard copy
+  fallbacks, and completed French translations across new views and
+  helpers. (#443, #445, #446, #462, #475, #481)
+
+### Storage, networking & cleanup
+
+- **Safe cleanup, dataset scoping, and rollback.** Redesigned
+  **System > Cleanup** around unified checklist cards with inline
+  reclaimable item previews, a segmented engine switcher, Podman
+  orphaned compose network and build-container detection, and
+  `Unused networks` unchecked by default. Removed destructive
+  `podman system prune --build` and unfiltered `podman network prune`
+  fallbacks, protected AppJail roots and active host mounts in
+  **System > Cleanup**, surfaced cleanup errors and multi-delete
+  feedback, avoided caching failed disk-usage probes, scoped ZFS
+  property/kept-copy queries, and guided fresh ZFS hosts toward a
+  dedicated App data dataset. (#447, #448, #449, #453, #463, #476, #484)
+- **LAN IP collision probing and stopped-stack IP warnings.** Probed
+  FreeBSD LAN bridges via BPF ARP before pinning pool addresses,
+  re-probed reverse-proxy TLS targets when LAN IPs or bridge ports
+  change, warned instead of hard-blocking when saving a static IP used
+  by a stopped stack, and surfaced real 409 conflict details instead of
+  generic stale-compose notices. (#455, #456, #477, #479)
+
+### Fixes, hardening & CI
+
+- Fixed `fdescfs` fstab preview duplication, `appDataZFS` lazy probing,
+  and Linuxulator check hints in **System > Checks**. (#464, #468,
+  #480)
+- Updated `stack.Manager.List` to skip invalid legacy directories so
+  engine migration never aborts, fixed `BottomDrawer` mobile docking
+  and `App.svelte` dirty-state preservation on save, and added modal
+  `Escape` and focus handling. (#475, #480, #481)
+- Prepended matching `CHANGELOG.md` sections to GitHub release notes,
+  updated Playwright UI suites, and bumped `golang.org/x/crypto`,
+  `vmactions/freebsd-vm`, and UI dependencies. (#437, #439, #440, #441,
+  #465, #467, #481)
+
 ## 0.5.1 — 2026-12-18
 
 Interactive `fjord install` TUI and 0.5.0 CLI parity, unified banners,
