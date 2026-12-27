@@ -993,3 +993,171 @@ x-fjord:
 		t.Fatalf("be.upCalls = %d, want 0", be.upCalls)
 	}
 }
+
+func TestCLIInstallGPUDefaultsAndFlags(t *testing.T) {
+	origDetect := detectGPUFn
+	t.Cleanup(func() { detectGPUFn = origDetect })
+
+	const optGPUManifest = `name: birdnet
+services:
+  app:
+    image: ghcr.io/example/birdnet:latest
+    ports:
+      - "${WEB_PORT}:8080"
+x-fjord:
+  info:
+    web_port: "${WEB_PORT}"
+  hardware:
+    gpu:
+      mode: optional
+      vendors:
+        - intel
+  variables:
+    - name: WEB_PORT
+      type: port
+      default: "18080"
+`
+	const reqGPUManifest = `name: frigate
+services:
+  app:
+    image: ghcr.io/example/frigate:latest
+    ports:
+      - "${WEB_PORT}:5000"
+x-fjord:
+  info:
+    web_port: "${WEB_PORT}"
+  hardware:
+    gpu:
+      mode: required
+  variables:
+    - name: WEB_PORT
+      type: port
+      default: "15000"
+`
+	const noGPUManifest = `name: plain
+services:
+  app:
+    image: ghcr.io/example/plain:latest
+    ports:
+      - "${WEB_PORT}:8080"
+x-fjord:
+  info:
+    web_port: "${WEB_PORT}"
+  variables:
+    - name: WEB_PORT
+      type: port
+      default: "18081"
+`
+
+	apps := defaultAppsList(
+		map[string]any{
+			"id":   "birdnet",
+			"name": "BirdNET",
+			"variants": []map[string]any{
+				{"id": "latest", "label": "Latest", "default": true, "image": "ghcr.io/example/birdnet:latest"},
+			},
+		},
+		map[string]any{
+			"id":   "frigate",
+			"name": "Frigate",
+			"variants": []map[string]any{
+				{"id": "latest", "label": "Latest", "default": true, "image": "ghcr.io/example/frigate:latest"},
+			},
+		},
+		map[string]any{
+			"id":   "plain",
+			"name": "Plain",
+			"variants": []map[string]any{
+				{"id": "latest", "label": "Latest", "default": true, "image": "ghcr.io/example/plain:latest"},
+			},
+		},
+	)
+	manifests := map[string]string{
+		"birdnet": optGPUManifest,
+		"frigate": reqGPUManifest,
+		"plain":   noGPUManifest,
+	}
+
+	detectGPUFn = func() doctor.GPUInfo {
+		return doctor.GPUInfo{
+			Available: true,
+			Hardware:  true,
+			Vendor:    "Intel",
+			Devices:   []string{"/dev/dri/renderD128", "/dev/drm/128"},
+			GIDs:      []int{44},
+		}
+	}
+
+	be := &cliInstallTestBackend{}
+	sockPath, _, rec := setupCLIInstallServerWithRecorder(t, apps, manifests, be, nil)
+
+	// 1. --plan --json reports GPU host capability by default when compatible GPU is detected.
+	code, planOut, errStr := runCLIWithSocket(t, sockPath, "", "install", "birdnet", "--plan", "--json")
+	if code != 0 {
+		t.Fatalf("birdnet --plan --json failed (code=%d): stderr=%q", code, errStr)
+	}
+	var got cliPlanOutput
+	if err := json.Unmarshal([]byte(planOut), &got); err != nil {
+		t.Fatalf("unmarshal plan: %v\n%s", err, planOut)
+	}
+	foundGPUCap := false
+	for _, capStr := range got.Capabilities {
+		if strings.Contains(capStr, "/dev/dri") {
+			foundGPUCap = true
+		}
+	}
+	if !foundGPUCap {
+		t.Fatalf("expected GPU host capability in plan, got %v", got.Capabilities)
+	}
+
+	// 2. Non-TTY default install sends gpu=true and requires --allow-capabilities (or -y).
+	code, _, errStr = runCLIWithSocket(t, sockPath, "", "install", "birdnet")
+	if code == 0 || !strings.Contains(errStr, "/dev/dri") {
+		t.Fatalf("expected GPU capability gate error, got code=%d stderr=%q", code, errStr)
+	}
+	code, _, errStr = runCLIWithSocket(t, sockPath, "", "install", "birdnet", "--name", "birdnet-on", "-y")
+	if code != 0 {
+		t.Fatalf("birdnet -y failed (code=%d): stderr=%q", code, errStr)
+	}
+	body := rec.lastInstallMap(t)
+	if gpuVal, ok := body["gpu"].(bool); !ok || !gpuVal {
+		t.Fatalf("default birdnet install gpu = %#v, want true", body["gpu"])
+	}
+
+	// 3. --gpu=false disables GPU cleanly without needing capability acknowledgement.
+	code, _, errStr = runCLIWithSocket(t, sockPath, "", "install", "birdnet", "--name", "birdnet-off", "--gpu=false")
+	if code != 0 {
+		t.Fatalf("birdnet --gpu=false failed (code=%d): stderr=%q", code, errStr)
+	}
+	body = rec.lastInstallMap(t)
+	if gpuVal, ok := body["gpu"].(bool); !ok || gpuVal {
+		t.Fatalf("birdnet --gpu=false gpu = %#v, want false", body["gpu"])
+	}
+
+	// 4. --gpu=false on required-GPU app returns a clear CLI error.
+	code, _, errStr = runCLIWithSocket(t, sockPath, "", "install", "frigate", "--gpu=false")
+	if code == 0 || !strings.Contains(errStr, "requires a host GPU") {
+		t.Fatalf("expected required GPU error, got code=%d stderr=%q", code, errStr)
+	}
+
+	// 5. --gpu=true on app without GPU support returns a clear CLI error.
+	code, _, errStr = runCLIWithSocket(t, sockPath, "", "install", "plain", "--gpu=true")
+	if code == 0 || !strings.Contains(errStr, "does not declare GPU support") {
+		t.Fatalf("expected unsupported GPU error, got code=%d stderr=%q", code, errStr)
+	}
+
+	// 6. --gpu=true when host GPU vendor mismatches returns a clear CLI error.
+	detectGPUFn = func() doctor.GPUInfo {
+		return doctor.GPUInfo{
+			Available: true,
+			Hardware:  true,
+			Vendor:    "AMD",
+			Devices:   []string{"/dev/dri/renderD128"},
+			GIDs:      []int{44},
+		}
+	}
+	code, _, errStr = runCLIWithSocket(t, sockPath, "", "install", "birdnet", "--gpu=true")
+	if code == 0 || !strings.Contains(errStr, "intel") {
+		t.Fatalf("expected vendor mismatch error for --gpu=true, got code=%d stderr=%q", code, errStr)
+	}
+}

@@ -195,7 +195,7 @@ func removeDirectorGPUOptions(svc *yaml.Node) bool {
 }
 
 // isDirectorOCIService reports whether a director service runs an OCI image
-// (either already carrying an `oci:` block or a `container:` option).
+// (either already carrying an `oci:` block, or a `container:` / `from:` option).
 func isDirectorOCIService(svc *yaml.Node) bool {
 	for i := 0; i+1 < len(svc.Content); i += 2 {
 		if svc.Content[i].Value == "oci" && svc.Content[i+1].Kind == yaml.MappingNode {
@@ -203,7 +203,7 @@ func isDirectorOCIService(svc *yaml.Node) bool {
 		}
 		if svc.Content[i].Value == "options" && svc.Content[i+1].Kind == yaml.SequenceNode {
 			for _, n := range svc.Content[i+1].Content {
-				if n.Kind == yaml.MappingNode && len(n.Content) >= 2 && n.Content[0].Value == "container" {
+				if n.Kind == yaml.MappingNode && len(n.Content) >= 2 && (n.Content[0].Value == "container" || n.Content[0].Value == "from") {
 					return true
 				}
 			}

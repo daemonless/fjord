@@ -125,6 +125,7 @@ type cliTUISeed struct {
 	touchedAutoUpdate bool
 	touchedFreshData  bool
 	touchedNoStart    bool
+	touchedGPU        bool
 	allowCaps         bool
 	storageLocs       []string
 	storageBase       string
@@ -269,6 +270,19 @@ func (c *cliClient) cmdInstall(ctx context.Context, args []string) error {
 
 	req := plan.installRequest
 	if gpuFlag.set {
+		if gpuFlag.val {
+			if plan.GPU == nil {
+				return fmt.Errorf("app %s does not declare GPU support", appID)
+			}
+			if !plan.GPU.Available {
+				if plan.GPU.Mismatch != "" {
+					return fmt.Errorf("--gpu: %s", plan.GPU.Mismatch)
+				}
+				return fmt.Errorf("--gpu: no compatible host GPU is available")
+			}
+		} else if plan.GPU != nil && plan.GPU.Mode == "required" {
+			return fmt.Errorf("app %s requires a host GPU", appID)
+		}
 		v := gpuFlag.val
 		req.GPU = &v
 	} else if plan.GPU != nil && plan.GPU.Available {
@@ -468,6 +482,7 @@ func (c *cliClient) cmdInstall(ctx context.Context, args []string) error {
 			touchedRestart:    parsedRestart != nil,
 			touchedAutoUpdate: autoUpdate.set,
 			touchedFreshData:  *freshData,
+			touchedGPU:        gpuFlag.set,
 			touchedNoStart:    *noStart,
 			allowCaps:         *allowCaps,
 			storageLocs:       storageLocs,

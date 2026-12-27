@@ -269,6 +269,35 @@ func TestSetDirectorGPUCreatesOCIBlockAndCleansLegacyTopLevelEnv(t *testing.T) {
 	if strings.Contains(cleaned, "VIDEO_GID") || strings.Contains(cleaned, "path dri") {
 		t.Fatalf("legacy GPU config not cleaned:\n%s", cleaned)
 	}
+
+	// OCI service declared with options[].from (without container: or oci:) also gets oci.environment.
+	fromOnly := `services:
+  app:
+    name: app
+    options:
+      - from: 'ghcr.io/daemonless/jellyfin:latest'
+`
+	fromOn, err := setDirectorGPU(fromOnly, nil, true, []string{"/dev/dri/renderD128", "/dev/drm/128"}, []int{44}, nil)
+	if err != nil {
+		t.Fatalf("enable from-only OCI service: %v", err)
+	}
+	parsed = struct {
+		Services map[string]struct {
+			Environment []map[string]string `yaml:"environment"`
+			OCI         struct {
+				Environment []map[string]string `yaml:"environment"`
+			} `yaml:"oci"`
+		} `yaml:"services"`
+	}{}
+	if err := yaml.Unmarshal([]byte(fromOn), &parsed); err != nil {
+		t.Fatalf("unmarshal from-only: %v", err)
+	}
+	if len(parsed.Services["app"].Environment) != 0 {
+		t.Fatalf("from-only OCI service wrote top-level environment: %+v", parsed.Services["app"].Environment)
+	}
+	if len(parsed.Services["app"].OCI.Environment) != 1 || parsed.Services["app"].OCI.Environment[0]["VIDEO_GID"] != "44" {
+		t.Fatalf("from-only OCI service missing oci.environment VIDEO_GID: %+v", parsed.Services["app"].OCI.Environment)
+	}
 }
 
 func TestStackGPUNativeDirectorAndPersistentJailGuard(t *testing.T) {
@@ -319,6 +348,9 @@ func TestStackGPUNativeDirectorAndPersistentJailGuard(t *testing.T) {
 	}
 	if reloaded.State == nil || !reloaded.State.GPUEnabled {
 		t.Fatalf("native state not persisted: %+v", reloaded.State)
+	}
+	if pending := s.pendingFor(reloaded); len(pending) != 1 || pending[0] != "app" {
+		t.Fatalf("native director pending services = %v, want [app]", pending)
 	}
 
 	// Persistent jail rejects GPU toggle with 400.
