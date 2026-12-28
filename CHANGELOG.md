@@ -3,6 +3,26 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
+## 0.6.0-rc2 — 2026-12-28
+
+Catalog and manifest pre-flight hardening and UI dependency updates.
+
+- **Fail-closed `x-fjord.requires` and manifest version checks.** Verify
+  real host DRM render nodes and engine GPU support for `requires: [gpu]`,
+  refuse `requires: [gpu-cuda]` where CUDA passthrough is unavailable,
+  reject unrecognized future requirement tokens instead of ignoring them,
+  and decode and enforce manifest-level `x-fjord.min_catalog_version` on
+  both `/api/apps/<id>/plan` and direct `/api/apps/install` requests.
+  (#489)
+- **Schema and CLI/TUI parity.** Sync `fjord-compose-v1.json` with active
+  v1 variable fields (`format: password`, `needs: domain`, `behind_proxy`),
+  keep `hardware` and `hardware.gpu` extensible for additive v1 fields, and
+  decode `variables[].level` in `manifest.Parse` so CLI and TUI grouping
+  matches the web UI. (#489)
+- **UI dependency updates.** Updated `svelte` (5.63.0), `vite` (8.4.6),
+  `@sveltejs/vite-plugin-svelte` (7.4.0), `svelte-check` (4.8.2), and
+  `js-yaml` (5.6.1). (#488)
+
 ## 0.6.0-rc1 — 2026-12-27
 
 Persistent OS jails and containers across Podman and AppJail, opt-in
