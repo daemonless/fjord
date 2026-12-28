@@ -341,3 +341,33 @@ x-fjord:
 		t.Fatalf("compose should not contain x-fjord requires:\n%s", m.Compose())
 	}
 }
+
+func TestParseLevelAndMinCatalogVersion(t *testing.T) {
+	m, err := Parse(`services:
+  app:
+    image: x
+x-fjord:
+  version: "0.1"
+  min_catalog_version: "0.2"
+  info:
+    id: app
+  variables:
+    - name: SITE_DOMAIN
+      type: string
+      default: example.com
+      level: primary
+    - name: DEBUG
+      type: bool
+      default: "false"
+      level: advanced
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.MinCatalogVersion != "0.2" {
+		t.Fatalf("MinCatalogVersion = %q, want %q", m.MinCatalogVersion, "0.2")
+	}
+	if len(m.Variables) != 2 || m.Variables[0].Level != "primary" || m.Variables[1].Level != "advanced" {
+		t.Fatalf("variable levels = %+v", m.Variables)
+	}
+}

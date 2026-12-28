@@ -83,7 +83,21 @@ var validManifest = []byte(`{
         "name": "PUBLIC_URL",
         "type": "public_url",
         "default": "",
-        "optional": true
+        "optional": true,
+        "needs": "domain",
+        "level": "primary"
+      },
+      {
+        "name": "TRUST_PROXY",
+        "type": "bool",
+        "default": "false",
+        "behind_proxy": "true",
+        "level": "options"
+      },
+      {
+        "name": "ADMIN_PASSWORD",
+        "type": "secret",
+        "format": "password"
       },
       {
         "name": "GITEA__database__HOST",
@@ -240,6 +254,30 @@ func TestValidateManifest(t *testing.T) {
 	}`)
 	if err := schema.ValidateManifest(invalidRequires); err == nil {
 		t.Fatalf("expected empty requires entry to fail validation, but it passed")
+	}
+
+	additiveHardware := []byte(`{
+	  "x-fjord": {
+	    "version": "0.1",
+	    "info": {
+	      "id": "transcoder",
+	      "name": "Transcoder",
+	      "description": "Media transcoder.",
+	      "category": "Media",
+	      "class": "service"
+	    },
+	    "hardware": {
+	      "gpu": {
+	        "mode": "optional",
+	        "api": ["vaapi"],
+	        "group": "video"
+	      },
+	      "tun": { "mode": "optional" }
+	    }
+	  }
+	}`)
+	if err := schema.ValidateManifest(additiveHardware); err != nil {
+		t.Fatalf("expected additive v1 hardware fields to pass, got error: %v", err)
 	}
 }
 

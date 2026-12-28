@@ -951,6 +951,9 @@ func computeOffHostServices(interfaces map[string][]planIface, stackNet string, 
 }
 
 func varLevelOf(v manifest.Var) string {
+	if v.Level == "primary" || v.Level == "options" || v.Level == "advanced" {
+		return v.Level
+	}
 	if v.MadeUp() {
 		return "options"
 	}

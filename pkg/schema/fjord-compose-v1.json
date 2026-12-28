@@ -81,7 +81,9 @@
               "default": { "type": "string" },
               "optional": { "type": "boolean" },
               "generate": { "type": "boolean" },
-              "format": { "type": "string", "enum": ["hex", "base64"] },
+              "format": { "type": "string", "enum": ["hex", "base64", "password"] },
+              "needs": { "type": "string", "enum": ["domain"] },
+              "behind_proxy": { "type": "string" },
               "image": { "type": "string" },
               "on": { "type": "string" },
               "off": { "type": "string" },
@@ -147,11 +149,9 @@
         },
         "hardware": {
           "type": "object",
-          "additionalProperties": false,
           "properties": {
             "gpu": {
               "type": "object",
-              "additionalProperties": false,
               "properties": {
                 "mode": { "type": "string", "enum": ["optional", "required"] },
                 "api": {
