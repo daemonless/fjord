@@ -270,6 +270,11 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "manifest: "+err.Error(), 400)
 		return
 	}
+	if !catalog.CatalogVersionSupported(m.MinCatalogVersion) {
+		http.Error(w, fmt.Sprintf("not installed: %s requires catalog version %s (this fjord supports up to %s)",
+			cmp.Or(req.AppID, req.Name, "manifest"), strings.TrimSpace(m.MinCatalogVersion), catalog.SupportedCatalogVersion), http.StatusConflict)
+		return
+	}
 	var catEntry catalog.Entry
 	if s.cat != nil && req.AppID != "" {
 		e, _, eerr := s.cat.AppEntry(r.Context(), strings.TrimSpace(req.Catalog), req.AppID)

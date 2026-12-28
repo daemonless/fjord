@@ -85,6 +85,11 @@ func (s *server) handleAppPlan(w http.ResponseWriter, r *http.Request, appID str
 		http.Error(w, "manifest: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	if !catalog.CatalogVersionSupported(m.MinCatalogVersion) {
+		http.Error(w, fmt.Sprintf("%s requires catalog version %s (this fjord supports up to %s)",
+			appID, strings.TrimSpace(m.MinCatalogVersion), catalog.SupportedCatalogVersion), http.StatusConflict)
+		return
+	}
 
 	linuxCompat := s.effectiveOS() != "linux" && (s.isEntryLinuxOnly(entry) || hasLinuxPlatform(m.Compose(), nil))
 	eng := strings.TrimSpace(q.Get("engine"))
@@ -405,8 +410,56 @@ func (s *server) missingRequirements(ctx context.Context, requires []string, eng
 			continue
 		}
 		seen[id] = true
+		switch id {
+		case "gpu":
+			if engOK, engReason := s.gpuSupportedForEngine(eng); !engOK {
+				missing = append(missing, missingRequire{
+					ID:     id,
+					Name:   "host GPU (/dev/dri)",
+					Detail: engReason,
+				})
+				continue
+			}
+			info := detectGPUFn()
+			if !info.Available {
+				detail := "no DRM render node (/dev/dri/renderD*) found on this host"
+				fix := ""
+				if info.Hardware {
+					detail = "GPU hardware detected without an active DRM render node (/dev/dri/renderD*)"
+					if res, ok := runOne(cctx, cfg, "gpu-dri"); ok && res.Detail != "" {
+						fix = res.Detail
+					}
+				}
+				missing = append(missing, missingRequire{
+					ID:     id,
+					Name:   "host GPU (/dev/dri)",
+					Detail: detail,
+					Fix:    fix,
+				})
+			}
+			continue
+		case "gpu-cuda":
+			missing = append(missing, missingRequire{
+				ID:     id,
+				Name:   "NVIDIA CUDA GPU",
+				Detail: "NVIDIA CUDA GPU passthrough is not supported by this fjord version",
+			})
+			continue
+		case "linuxulator":
+			if s.checkOneFn == nil && s.effectiveOS() == "linux" {
+				continue
+			}
+		}
 		res, ok := runOne(cctx, cfg, id)
-		if !ok || res.Status == doctor.OK || res.Status == doctor.Unknown {
+		if !ok {
+			missing = append(missing, missingRequire{
+				ID:     id,
+				Name:   id,
+				Detail: fmt.Sprintf("host capability %q is not supported by this fjord version", id),
+			})
+			continue
+		}
+		if res.Status == doctor.OK || res.Status == doctor.Unknown {
 			continue
 		}
 		name := res.Name

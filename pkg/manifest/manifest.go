@@ -34,6 +34,8 @@ type Var struct {
 	Min, Max *int
 	// Options are the allowed values for a "choice" variable.
 	Options []VarOption
+	// Level places the variable in the wizard: primary, options, or advanced.
+	Level string
 	// NeedsDomain: a public_url the app takes only as https:// and a domain
 	// name (passkeys bind to one). Manifest `needs: domain`.
 	NeedsDomain bool
@@ -261,6 +263,9 @@ type Manifest struct {
 	Requires []string `yaml:"requires,omitempty" json:"requires,omitempty"`
 	// Hardware declares optional or required host device intent (e.g. GPU).
 	Hardware *Hardware `yaml:"hardware,omitempty" json:"hardware,omitempty"`
+	// MinCatalogVersion is the minimum catalog schema version required to
+	// install this manifest (x-fjord.min_catalog_version; empty means 0.1).
+	MinCatalogVersion string `yaml:"min_catalog_version,omitempty" json:"min_catalog_version,omitempty"`
 	// picked are the options ApplyChoices chose, one per choice.
 	picked []*Option
 }
@@ -355,6 +360,7 @@ type xfVar struct {
 	Min             *int        `yaml:"min"`
 	Max             *int        `yaml:"max"`
 	Options         []VarOption `yaml:"options"`
+	Level           string      `yaml:"level"`
 	Needs           string      `yaml:"needs"`
 	BehindProxy     *string     `yaml:"behind_proxy"`
 	HostPermissions *struct {
@@ -413,14 +419,15 @@ func Parse(manifestYAML string) (*Manifest, error) {
 			OwnOrigin bool              `yaml:"own_origin"`
 			NameEnv   map[string]string `yaml:"name_env"`
 		} `yaml:"info"`
-		Variables  []xfVar           `yaml:"variables"`
-		Requires   []string          `yaml:"requires"`
-		Hardware   *Hardware         `yaml:"hardware"`
-		Appjail    *AppjailBundle    `yaml:"appjail"`
-		Networking map[string]string `yaml:"networking"`
-		Hostnames  map[string]string `yaml:"hostnames"`
-		Login      *Login            `yaml:"login"`
-		Provides   *struct {
+		Variables         []xfVar           `yaml:"variables"`
+		Requires          []string          `yaml:"requires"`
+		Hardware          *Hardware         `yaml:"hardware"`
+		MinCatalogVersion string            `yaml:"min_catalog_version"`
+		Appjail           *AppjailBundle    `yaml:"appjail"`
+		Networking        map[string]string `yaml:"networking"`
+		Hostnames         map[string]string `yaml:"hostnames"`
+		Login             *Login            `yaml:"login"`
+		Provides          *struct {
 			Names *NamesProvider `yaml:"names"`
 		} `yaml:"provides"`
 		Choices []struct {
@@ -468,6 +475,7 @@ func Parse(manifestYAML string) (*Manifest, error) {
 			Min:     v.Min,
 			Max:     v.Max,
 			Options: v.Options,
+			Level:   v.Level,
 
 			NeedsDomain: v.Type == "public_url" && v.Needs == "domain",
 			BehindProxy: v.BehindProxy,
@@ -512,8 +520,9 @@ func Parse(manifestYAML string) (*Manifest, error) {
 		WebPort: xf.Info.WebPort, WebHTTPS: xf.Info.WebHTTPS, OwnOrigin: xf.Info.OwnOrigin,
 		NameEnv:    xf.Info.NameEnv,
 		Networking: xf.Networking, Hostnames: xf.Hostnames, Choices: choices, Login: xf.Login,
-		Requires: cleanRequires(xf.Requires),
-		Hardware: cleanHardware(xf.Hardware),
+		Requires:          cleanRequires(xf.Requires),
+		Hardware:          cleanHardware(xf.Hardware),
+		MinCatalogVersion: strings.TrimSpace(xf.MinCatalogVersion),
 	}
 	if xf.Provides != nil {
 		m.Names = xf.Provides.Names

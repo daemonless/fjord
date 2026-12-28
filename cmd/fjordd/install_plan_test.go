@@ -18,6 +18,7 @@ import (
 	"github.com/daemonless/fjord/pkg/doctor"
 	"github.com/daemonless/fjord/pkg/engine"
 	"github.com/daemonless/fjord/pkg/hostnet"
+	"github.com/daemonless/fjord/pkg/manifest"
 	"github.com/daemonless/fjord/pkg/stack"
 )
 
@@ -611,5 +612,99 @@ x-fjord:
 	mux.ServeHTTP(instRec2, httptest.NewRequest(http.MethodPost, "http://nas.local:3567/api/apps/install", bytes.NewReader(instBody)))
 	if instRec2.Code != http.StatusOK {
 		t.Fatalf("install once OK status = %d: %s", instRec2.Code, instRec2.Body.String())
+	}
+}
+
+func TestMissingRequirementsFailClosedAndGPU(t *testing.T) {
+	origDetect := detectGPUFn
+	defer func() { detectGPUFn = origDetect }()
+
+	gpuAvailable := false
+	gpuHardware := false
+	detectGPUFn = func() doctor.GPUInfo {
+		return doctor.GPUInfo{Available: gpuAvailable, Hardware: gpuHardware}
+	}
+
+	srv := &server{
+		backends:  map[string]engine.Backend{"podman": &planTestBackend{}},
+		defEngine: "podman",
+		checkOneFn: func(_ context.Context, _ doctor.Config, id string) (doctor.Result, bool) {
+			if id == "gpu-dri" {
+				return doctor.Result{ID: "gpu-dri", Name: "host GPU (/dev/dri)", Status: doctor.Unknown, Detail: "install drm-kmod"}, true
+			}
+			return doctor.Result{}, false
+		},
+	}
+
+	// Unknown capability token must fail closed.
+	miss := srv.missingRequirements(context.Background(), []string{"future-capability"}, "podman")
+	if len(miss) != 1 || miss[0].ID != "future-capability" || !strings.Contains(miss[0].Detail, "not supported") {
+		t.Fatalf("unrecognized requires = %+v, want fail-closed missingRequire", miss)
+	}
+
+	// gpu-cuda fails closed on hosts without CUDA passthrough.
+	miss = srv.missingRequirements(context.Background(), []string{"gpu-cuda"}, "podman")
+	if len(miss) != 1 || miss[0].ID != "gpu-cuda" {
+		t.Fatalf("gpu-cuda requires = %+v, want blocked", miss)
+	}
+
+	// gpu fails when no DRM render node is present, and carries driver hint when hardware exists.
+	miss = srv.missingRequirements(context.Background(), []string{"gpu"}, "podman")
+	if len(miss) != 1 || miss[0].ID != "gpu" || !strings.Contains(miss[0].Detail, "renderD") {
+		t.Fatalf("missing gpu requires = %+v, want blocked", miss)
+	}
+	gpuHardware = true
+	miss = srv.missingRequirements(context.Background(), []string{"gpu"}, "podman")
+	if len(miss) != 1 || miss[0].Fix != "install drm-kmod" {
+		t.Fatalf("gpu hardware-without-driver = %+v, want driver hint in Fix", miss)
+	}
+
+	// Once GPU is available, requires: [gpu] passes.
+	gpuAvailable = true
+	miss = srv.missingRequirements(context.Background(), []string{"gpu"}, "podman")
+	if len(miss) != 0 {
+		t.Fatalf("available gpu requires = %+v, want empty", miss)
+	}
+}
+
+func TestDirectInstallRejectsUnsupportedMinCatalogVersion(t *testing.T) {
+	root := t.TempDir()
+	mgr := stack.NewManager(filepath.Join(root, "stacks"))
+	srv := &server{
+		manager:   mgr,
+		backends:  map[string]engine.Backend{"podman": &planTestBackend{}},
+		defEngine: "podman",
+		fjordRoot: root,
+	}
+	mux := http.NewServeMux()
+	srv.routes(mux)
+
+	const futureManifest = `services:
+  app:
+    image: ghcr.io/example/future:latest
+x-fjord:
+  version: "0.1"
+  min_catalog_version: "0.9"
+  info:
+    id: future
+    name: Future
+`
+	body, _ := json.Marshal(installRequest{Name: "future", Manifest: futureManifest})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://nas.local:3567/api/apps/install", bytes.NewReader(body)))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "requires catalog version 0.9") {
+		t.Fatalf("status=%d body=%q, want 409 unsupported catalog version", rec.Code, rec.Body.String())
+	}
+}
+
+func TestVarLevelOfHonorsManifestLevel(t *testing.T) {
+	if got := varLevelOf(manifest.Var{Name: "FOO", Type: "string", Default: "bar", Level: "primary"}); got != "primary" {
+		t.Fatalf("explicit primary = %q, want primary", got)
+	}
+	if got := varLevelOf(manifest.Var{Name: "PORT", Type: "port", Default: "8080", Level: "advanced"}); got != "advanced" {
+		t.Fatalf("explicit advanced = %q, want advanced", got)
+	}
+	if got := varLevelOf(manifest.Var{Name: "PORT", Type: "port", Default: "8080"}); got != "options" {
+		t.Fatalf("inferred port = %q, want options", got)
 	}
 }
