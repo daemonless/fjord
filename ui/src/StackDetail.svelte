@@ -29,6 +29,7 @@
   import Banner from './Banner.svelte';
   import { pickActiveBanner, type QueueEntry } from './bannerQueue';
   import { fitMenu } from './fitMenu';
+  import { copyText } from './clipboard';
   import ServiceResources from './ServiceResources.svelte';
   import EngineMark from './EngineMark.svelte';
   import JailPackages from './JailPackages.svelte';
@@ -353,6 +354,10 @@
     return 'Automatic update failed';
   }
 
+  $: showGPUHint = Boolean(!isDraft && stack?.gpu?.enabled && stack.gpu.hint && stack.gpu.hintPending);
+  $: gpuRenderDevice = (stack?.gpu?.devices || []).find((d) => d.includes('renderD')) || stack?.gpu?.devices?.[0] || '';
+  let copiedGPUDevice = false;
+
   $: stackNoticeQueue = [
     ...(showSaveConflict
       ? [{ id: 'save-conflict', title: 'Not saved: compose changed on server', tone: 'danger' as const }]
@@ -397,6 +402,16 @@
           },
         ]
       : []),
+    ...(showGPUHint && stack?.gpu?.hint
+      ? [
+          {
+            id: 'gpu-setup-hint',
+            title: 'Finish GPU setup',
+            tone: 'info' as const,
+            subtitle: stack.gpu.hint,
+          },
+        ]
+      : []),
   ] as QueueEntry[];
 
   $: activeStackNotice = pickActiveBanner(stackNoticeQueue, selectedNoticeId);
@@ -431,6 +446,30 @@
       toast(err instanceof Error ? err.message : 'Could not dismiss notice', { kind: 'error' });
     } finally {
       dismissingNotice = '';
+    }
+  }
+
+  let dismissingHint = '';
+  async function dismissHint(id: string) {
+    if (!stack || dismissingHint) return;
+    dismissingHint = id;
+    try {
+      const r = await fetch(`/api/stacks/${encodeURIComponent(stack.name)}/hints/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      if (!r.ok) {
+        toast((await r.text()).trim() || `Could not dismiss hint (${r.status})`, { kind: 'error' });
+        return;
+      }
+      if (id === 'gpu' && stack.gpu) {
+        stack = { ...stack, gpu: { ...stack.gpu, hintPending: false } };
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not dismiss hint', { kind: 'error' });
+    } finally {
+      dismissingHint = '';
     }
   }
 
@@ -1918,6 +1957,49 @@
               on:click={() => onDismissFailure(stack.name)}
               title="Hide this until it happens again"
               class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors"
+              >Dismiss</button
+            >
+          </svelte:fragment>
+        </Banner>
+      {:else if activeStackNotice.id === 'gpu-setup-hint' && stack.gpu?.hint}
+        <Banner
+          tone="info"
+          icon="info"
+          role="status"
+          data-gpu-setup-hint
+          queue={stackNoticeQueue}
+          activeId={activeStackNotice.id}
+          on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+        >
+          <svelte:fragment slot="body">
+            <div class="font-semibold text-fjord-fg">Finish GPU setup</div>
+            <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose break-words">{stack.gpu.hint}</div>
+          </svelte:fragment>
+          <svelte:fragment slot="actions">
+            {#if gpuRenderDevice}
+              <button
+                type="button"
+                data-copy-gpu-device
+                on:click={async () => {
+                  if (await copyText(gpuRenderDevice)) {
+                    copiedGPUDevice = true;
+                    setTimeout(() => (copiedGPUDevice = false), 1500);
+                    toast(`Copied ${gpuRenderDevice}`, { kind: 'success' });
+                  }
+                }}
+                title="Copy render device path"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono text-fjord-fg-secondary hover:text-fjord-fg border border-fjord-border bg-fjord-card/80 hover:bg-fjord-border/40 transition-colors"
+              >
+                <Icon name={copiedGPUDevice ? 'check' : 'copy'} size={12} />
+                <span>{gpuRenderDevice}</span>
+              </button>
+            {/if}
+            <button
+              type="button"
+              disabled={dismissingHint === 'gpu'}
+              on:click={() => dismissHint('gpu')}
+              title="Hide this banner; you can still see it in Settings under Host GPU"
+              class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors disabled:opacity-40"
               >Dismiss</button
             >
           </svelte:fragment>

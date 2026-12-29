@@ -91,6 +91,7 @@ export type StackGPU = {
   vendors?: string[];
   reason?: string;
   hint?: string;
+  hintPending?: boolean;
   services?: string[];
   available: boolean;
   hardware: boolean;

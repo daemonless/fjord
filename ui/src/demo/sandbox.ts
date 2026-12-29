@@ -934,6 +934,18 @@ export class DemoSandbox {
       return { status: 200, json: rp || { ok: true } };
     }
 
+    const hintDismissMatch = /^\/api\/stacks\/([^/]+)\/hints\/dismiss$/.exec(path);
+    if (method === 'POST' && hintDismissMatch) {
+      const name = decodeURIComponent(hintDismissMatch[1]);
+      const b = parseBody();
+      const d = this.getStack(name);
+      if (d?.gpu && b.id === 'gpu') {
+        d.gpu.hintPending = false;
+        this.save();
+      }
+      return { status: 204 };
+    }
+
     const stackDirectMatch = /^\/api\/stacks\/([^/]+)$/.exec(path);
     if (method === 'DELETE' && stackDirectMatch) {
       const name = decodeURIComponent(stackDirectMatch[1]);

@@ -470,4 +470,30 @@ x-fjord:
     expect(qbitLogin.json.password).toBe('demo-qbittorrent-pass9');
     expect(qbitLogin.json.default).toBeUndefined();
   });
+
+  it('persists dismissing a stack GPU setup hint', async () => {
+    const fx = sampleFixtures();
+    fx.get['/api/stacks/radarr'].gpu = {
+      mode: 'optional',
+      available: true,
+      hardware: true,
+      enabled: true,
+      hint: 'Enable VA-API (/dev/dri/renderD128).',
+      hintPending: true,
+      devices: ['/dev/dri/renderD128'],
+    };
+    const sb = new DemoSandbox(fx, { storage: makeMemoryStorage() });
+    const before = await sb.handle('GET', new URL('http://localhost/api/stacks/radarr'), '', fetch);
+    expect(before.json.gpu.hintPending).toBe(true);
+
+    const dismiss = await sb.handle(
+      'POST',
+      new URL('http://localhost/api/stacks/radarr/hints/dismiss'),
+      JSON.stringify({ id: 'gpu' }),
+      fetch,
+    );
+    expect(dismiss.status).toBe(204);
+    const afterDismiss = await sb.handle('GET', new URL('http://localhost/api/stacks/radarr'), '', fetch);
+    expect(afterDismiss.json.gpu.hintPending).toBe(false);
+  });
 });
