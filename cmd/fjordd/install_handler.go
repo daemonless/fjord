@@ -903,6 +903,10 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	if !startAfter {
 		desiredState = "stopped"
 	}
+	var pendingHints []string
+	if gpuEnabled && gpuCfg != nil && strings.TrimSpace(gpuCfg.Hint) != "" {
+		pendingHints = []string{stack.HintGPU}
+	}
 	st.State = &stack.State{
 		Origin:             stack.OriginInfo{Type: "catalog", AppID: req.AppID, Catalog: strings.TrimSpace(req.Catalog)},
 		DesiredState:       desiredState,
@@ -917,6 +921,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:          now,
 		GPU:                gpuCfg,
 		GPUEnabled:         gpuEnabled,
+		PendingHints:       pendingHints,
 	}
 	if resolvedIcon != nil {
 		if _, err := writeStackIcon(st.Dir, resolvedIcon.ext, resolvedIcon.data); err != nil {

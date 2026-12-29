@@ -18,19 +18,20 @@ import (
 // gpuPlan carries both the app's hardware.gpu intent and this host's current
 // render-node GPU availability for the install wizard and stack Settings.
 type gpuPlan struct {
-	Mode      string   `json:"mode"`
-	API       []string `json:"api,omitempty"`
-	Vendors   []string `json:"vendors,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
-	Hint      string   `json:"hint,omitempty"`
-	Services  []string `json:"services,omitempty"`
-	Available bool     `json:"available"`
-	Hardware  bool     `json:"hardware"`
-	Vendor    string   `json:"vendor,omitempty"`
-	Mismatch  string   `json:"mismatch,omitempty"`
-	Devices   []string `json:"devices,omitempty"`
-	GIDs      []int    `json:"gids,omitempty"`
-	Enabled   bool     `json:"enabled"`
+	Mode        string   `json:"mode"`
+	API         []string `json:"api,omitempty"`
+	Vendors     []string `json:"vendors,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	Hint        string   `json:"hint,omitempty"`
+	HintPending bool     `json:"hintPending,omitempty"`
+	Services    []string `json:"services,omitempty"`
+	Available   bool     `json:"available"`
+	Hardware    bool     `json:"hardware"`
+	Vendor      string   `json:"vendor,omitempty"`
+	Mismatch    string   `json:"mismatch,omitempty"`
+	Devices     []string `json:"devices,omitempty"`
+	GIDs        []int    `json:"gids,omitempty"`
+	Enabled     bool     `json:"enabled"`
 }
 
 func stackGPUFromManifest(cfg *manifest.GPUConfig) *stack.GPUConfig {
@@ -217,7 +218,42 @@ func (s *server) stackGPUView(ctx context.Context, st *stack.Stack) *gpuPlan {
 	if cfg == nil {
 		cfg = &stack.GPUConfig{Mode: "optional"}
 	}
-	return s.buildGPUPlan(cfg, enabled, detectGPUFn(), s.stackEngine(st))
+	plan := s.buildGPUPlan(cfg, enabled, detectGPUFn(), s.stackEngine(st))
+	if plan != nil {
+		plan.HintPending = enabled && strings.TrimSpace(plan.Hint) != "" && st.State.HasPendingHint(stack.HintGPU)
+	}
+	return plan
+}
+
+// stackDismissHint serves POST /api/stacks/<name>/hints/dismiss with
+// {"id": "gpu"} so a post-install setup banner stays dismissed across
+// reloads and browsers while remaining readable under Settings.
+func (s *server) stackDismissHint(w http.ResponseWriter, r *http.Request, name string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, err := s.manager.Get(name); err != nil {
+		http.Error(w, "Stack not found", http.StatusNotFound)
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !stack.ValidHintID(req.ID) {
+		http.Error(w, "valid hint id required", http.StatusBadRequest)
+		return
+	}
+	if err := s.manager.UpdateState(name, func(st *stack.State) *stack.State {
+		if st == nil || !st.DismissPendingHint(req.ID) {
+			return nil
+		}
+		return st
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // stackGPU handles POST /api/stacks/<name>/gpu {"enabled": bool}.
@@ -307,12 +343,18 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	hintPending := req.Enabled && strings.TrimSpace(cfg.Hint) != ""
 	if err := s.manager.UpdateState(name, func(cur *stack.State) *stack.State {
 		if cur == nil {
 			cur = &stack.State{}
 		}
 		cur.GPUEnabled = req.Enabled
 		cur.GPU = cfg
+		if hintPending {
+			cur.AddPendingHint(stack.HintGPU)
+		} else {
+			cur.DismissPendingHint(stack.HintGPU)
+		}
 		return cur
 	}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -336,6 +378,10 @@ func (s *server) stackGPU(w http.ResponseWriter, r *http.Request, name string) {
 			Message: summary,
 		})
 	}
+	plan := s.buildGPUPlan(cfg, req.Enabled, info, eng)
+	if plan != nil {
+		plan.HintPending = hintPending
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(s.buildGPUPlan(cfg, req.Enabled, info, eng))
+	json.NewEncoder(w).Encode(plan)
 }

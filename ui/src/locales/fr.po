@@ -9215,3 +9215,16 @@ msgstr "Charger plus ({0} restantes)"
 #: src/IconPickerModal.svelte
 msgid "Browse all {0} dashboard icons"
 msgstr "Parcourir les {0} icônes Dashboard"
+
+#: src/StackDetail.svelte
+msgid "Finish GPU setup"
+msgstr "Terminer la configuration du GPU"
+
+#. 0: r.status
+#: src/StackDetail.svelte
+msgid "Could not dismiss hint ({0})"
+msgstr "Impossible de masquer l'indication ({0})"
+
+#: src/StackDetail.svelte
+msgid "Could not dismiss hint"
+msgstr "Impossible de masquer l'indication"

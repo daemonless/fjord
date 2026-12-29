@@ -9215,3 +9215,16 @@ msgstr "Load more ({0} remaining)"
 #: src/IconPickerModal.svelte
 msgid "Browse all {0} dashboard icons"
 msgstr "Browse all {0} dashboard icons"
+
+#: src/StackDetail.svelte
+msgid "Finish GPU setup"
+msgstr "Finish GPU setup"
+
+#. 0: r.status
+#: src/StackDetail.svelte
+msgid "Could not dismiss hint ({0})"
+msgstr "Could not dismiss hint ({0})"
+
+#: src/StackDetail.svelte
+msgid "Could not dismiss hint"
+msgstr "Could not dismiss hint"

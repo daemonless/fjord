@@ -637,3 +637,125 @@ x-fjord:
 		t.Fatalf("expected AppJail director GPU Enabled=false after rule removal, got %+v", v)
 	}
 }
+
+func TestStackDismissGPUHint(t *testing.T) {
+	origDetect := detectGPUFn
+	t.Cleanup(func() { detectGPUFn = origDetect })
+	detectGPUFn = func() doctor.GPUInfo {
+		return doctor.GPUInfo{
+			Available: true,
+			Hardware:  true,
+			Vendor:    "AMD",
+			Devices:   []string{"/dev/dri/renderD128"},
+			GIDs:      []int{44},
+		}
+	}
+
+	root := t.TempDir()
+	mgr := stack.NewManager(root)
+	st := &stack.Stack{
+		Name: "jellyfin",
+		Compose: `services:
+  jellyfin:
+    image: ghcr.io/example/jellyfin:latest
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+`,
+	}
+	if err := mgr.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SaveState("jellyfin", &stack.State{
+		SchemaVersion: 1,
+		DesiredState:  "running",
+		GPUEnabled:    true,
+		GPU: &stack.GPUConfig{
+			Mode: "optional",
+			Hint: "Enable VA-API in Jellyfin under Dashboard -> Playback -> Transcoding (/dev/dri/renderD128).",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &server{manager: mgr, hostOSOverride: "linux", defEngine: "podman"}
+
+	// Existing stacks without pending_hints (upgraded from older fjord) are not nagged.
+	loaded, err := mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := s.stackGPUView(context.Background(), loaded)
+	if view == nil || !view.Enabled || view.HintPending {
+		t.Fatalf("existing stack stackGPUView = %+v, want enabled with HintPending=false", view)
+	}
+
+	// Mark pending (as a fresh GPU install does): HintPending becomes true.
+	if err := mgr.UpdateState("jellyfin", func(cur *stack.State) *stack.State {
+		cur.AddPendingHint(stack.HintGPU)
+		return cur
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view = s.stackGPUView(context.Background(), loaded)
+	if view == nil || !view.Enabled || !view.HintPending {
+		t.Fatalf("pending stackGPUView = %+v, want enabled with HintPending=true", view)
+	}
+
+	// Reject unknown hint ID.
+	badRR := httptest.NewRecorder()
+	badReq := httptest.NewRequest(http.MethodPost, "/api/stacks/jellyfin/hints/dismiss", strings.NewReader(`{"id":"nope"}`))
+	s.handleStackRoutes(badRR, badReq)
+	if badRR.Code != http.StatusBadRequest {
+		t.Fatalf("invalid hint id status = %d, want 400", badRR.Code)
+	}
+
+	// Reject unknown stack.
+	missRR := httptest.NewRecorder()
+	missReq := httptest.NewRequest(http.MethodPost, "/api/stacks/missing/hints/dismiss", strings.NewReader(`{"id":"gpu"}`))
+	s.handleStackRoutes(missRR, missReq)
+	if missRR.Code != http.StatusNotFound {
+		t.Fatalf("missing stack status = %d, want 404", missRR.Code)
+	}
+
+	// Dismissing "gpu" clears pending_hints in state.json and flips HintPending=false.
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/stacks/jellyfin/hints/dismiss", strings.NewReader(`{"id":"gpu"}`))
+	s.handleStackRoutes(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("dismiss hint status = %d body=%q, want 204", rr.Code, rr.Body.String())
+	}
+	afterDismiss, err := mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view = s.stackGPUView(context.Background(), afterDismiss)
+	if view == nil || view.HintPending {
+		t.Fatalf("after dismiss stackGPUView = %+v, want HintPending=false", view)
+	}
+
+	// Toggling GPU off clears pending, and toggling back on sets HintPending=true again.
+	offRR := httptest.NewRecorder()
+	offReq := httptest.NewRequest(http.MethodPost, "/api/stacks/jellyfin/gpu", strings.NewReader(`{"enabled":false}`))
+	s.stackGPU(offRR, offReq, "jellyfin")
+	if offRR.Code != http.StatusOK {
+		t.Fatalf("disable GPU status = %d body=%q, want 200", offRR.Code, offRR.Body.String())
+	}
+	onRR := httptest.NewRecorder()
+	onReq := httptest.NewRequest(http.MethodPost, "/api/stacks/jellyfin/gpu", strings.NewReader(`{"enabled":true}`))
+	s.stackGPU(onRR, onReq, "jellyfin")
+	if onRR.Code != http.StatusOK {
+		t.Fatalf("enable GPU status = %d body=%q, want 200", onRR.Code, onRR.Body.String())
+	}
+	afterReenable, err := mgr.Get("jellyfin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view = s.stackGPUView(context.Background(), afterReenable)
+	if view == nil || !view.Enabled || !view.HintPending {
+		t.Fatalf("after re-enable stackGPUView = %+v, want Enabled=true HintPending=true", view)
+	}
+}

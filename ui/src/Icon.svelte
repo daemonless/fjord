@@ -65,6 +65,7 @@
     // fjord mark: peaks over a waterline + its reflection (user's logo, scaled to the 24 grid)
     mountain: '<path d="M4.25 15.41 9.21 3.63 12.62 10.14 15.41 6.73 19.75 15.41"/><line x1="1.77" y1="17.27" x2="22.23" y2="17.27"/><line x1="6.11" y1="20.37" x2="17.89" y2="20.37"/>',
     alert: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+    info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
     activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
     pencil: '<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>',
     stack:
