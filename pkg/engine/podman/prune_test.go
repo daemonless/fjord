@@ -366,3 +366,88 @@ func TestDiskUsageDoesNotCachePartialFailures(t *testing.T) {
 		t.Fatalf("expected recovered container counts 1/1, got %+v", rows2[1])
 	}
 }
+
+func TestDiskUsageInspectsUnusedVolumes(t *testing.T) {
+	emptyDir := t.TempDir()
+	pgDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(pgDir, "PG_VERSION"), []byte("16\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(pgDir, "base"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pgDir, "base", "data.bin"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	namedDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(namedDir, "config.yml"), []byte("k: v\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	emptyID := strings.Repeat("a", 64)
+	pgID := strings.Repeat("b", 64)
+	danglingJSON := `[` +
+		`{"Name":"` + emptyID + `","Anonymous":true,"Mountpoint":"` + emptyDir + `","CreatedAt":"2026-12-01T10:00:00Z"},` +
+		`{"Name":"` + pgID + `","Mountpoint":"` + pgDir + `","CreatedAt":"2026-12-10T10:00:00Z"},` +
+		`{"Name":"immich_pgdata","Mountpoint":"` + namedDir + `","CreatedAt":"2026-12-15T10:00:00Z","Labels":{"com.docker.compose.project":"immich"}}` +
+		`]`
+	b := &Backend{
+		http: pruneDoerFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v4.0.0/libpod/images/json", "/v4.0.0/libpod/containers/json":
+				return pruneJSONResp(`[]`), nil
+			case "/v4.0.0/libpod/volumes/json":
+				if strings.Contains(r.URL.RawQuery, "dangling") {
+					return pruneJSONResp(danglingJSON), nil
+				}
+				return pruneJSONResp(danglingJSON), nil
+			default:
+				return pruneJSONResp(`[]`), nil
+			}
+		}),
+	}
+
+	rows, err := b.DiskUsage(context.Background())
+	if err != nil {
+		t.Fatalf("DiskUsage: %v", err)
+	}
+	volRow := rows[2]
+	if len(volRow.Volumes) != 3 {
+		t.Fatalf("volRow.Volumes len = %d, want 3", len(volRow.Volumes))
+	}
+	// Risky/non-empty volumes sort ahead of empty anonymous volumes, ordered by size descending.
+	if volRow.Volumes[0].Name != pgID || !volRow.Volumes[0].Anonymous || volRow.Volumes[0].Empty {
+		t.Fatalf("first volume = %+v, want non-empty anonymous pgID", volRow.Volumes[0])
+	}
+	if volRow.Volumes[0].SizeBytes != 4099 || len(volRow.Volumes[0].Entries) != 2 || volRow.Volumes[0].Entries[0] != "PG_VERSION" || volRow.Volumes[0].Entries[1] != "base/" {
+		t.Fatalf("first volume details = %+v", volRow.Volumes[0])
+	}
+	if volRow.Volumes[1].Name != "immich_pgdata" || volRow.Volumes[1].Anonymous || volRow.Volumes[1].Project != "immich" {
+		t.Fatalf("second volume = %+v, want named immich_pgdata from immich", volRow.Volumes[1])
+	}
+	if volRow.Volumes[2].Name != emptyID || !volRow.Volumes[2].Anonymous || !volRow.Volumes[2].Empty || volRow.Volumes[2].SizeBytes != 0 {
+		t.Fatalf("third volume = %+v, want empty anonymous emptyID", volRow.Volumes[2])
+	}
+	if !strings.Contains(volRow.Reclaimable, "3 unused (") {
+		t.Fatalf("volRow.Reclaimable = %q, want size summary", volRow.Reclaimable)
+	}
+
+	// All-empty anonymous volumes report "(all empty)" in Reclaimable.
+	bEmpty := &Backend{
+		http: pruneDoerFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v4.0.0/libpod/volumes/json":
+				return pruneJSONResp(`[{"Name":"` + emptyID + `","Mountpoint":"` + emptyDir + `"}]`), nil
+			default:
+				return pruneJSONResp(`[]`), nil
+			}
+		}),
+	}
+	emptyRows, err := bEmpty.DiskUsage(context.Background())
+	if err != nil {
+		t.Fatalf("all-empty DiskUsage: %v", err)
+	}
+	if emptyRows[2].Reclaimable != "1 unused (all empty)" {
+		t.Fatalf("all-empty Reclaimable = %q, want %q", emptyRows[2].Reclaimable, "1 unused (all empty)")
+	}
+}

@@ -4212,8 +4212,10 @@ msgstr "Steps"
 #. 0: ctrRow.items.length - 10
 #. 0: netRow.items.length - 10
 #. 0: buildRow.items.length - 10
+#. 0: volDetails.length - 10
 #. 0: volRow.items.length - 10
 #: src/Banner.svelte
+#: src/System.svelte
 #: src/System.svelte
 #: src/System.svelte
 #: src/System.svelte
@@ -9112,15 +9114,17 @@ msgstr "Unused volumes"
 msgid "Data loss risk"
 msgstr "Data loss risk"
 
-#: src/System.svelte
-msgid "Unmounted local volumes; may hold app data."
-msgstr "Unmounted local volumes; may hold app data."
+#~ msgid "Unmounted local volumes; may hold app data."
+#~ msgstr "Unmounted local volumes; may hold app data."
 
+#: src/System.svelte
 #: src/System.svelte
 msgid "Show 1 volume"
 msgstr "Show 1 volume"
 
+#. 0: volDetails.length
 #. 0: volRow.items.length
+#: src/System.svelte
 #: src/System.svelte
 msgid "Show {0} volumes"
 msgstr "Show {0} volumes"
@@ -9228,3 +9232,41 @@ msgstr "Could not dismiss hint ({0})"
 #: src/StackDetail.svelte
 msgid "Could not dismiss hint"
 msgstr "Could not dismiss hint"
+
+#: src/System.svelte
+msgid "All empty"
+msgstr "All empty"
+
+#: src/System.svelte
+msgid "Empty auto-created volumes left behind by removed containers."
+msgstr "Empty auto-created volumes left behind by removed containers."
+
+#: src/System.svelte
+msgid "Unmounted local volumes; non-empty or named volumes may hold app data."
+msgstr "Unmounted local volumes; non-empty or named volumes may hold app data."
+
+#. 0: v.project
+#: src/System.svelte
+msgid "from {0}"
+msgstr "from {0}"
+
+#: src/System.svelte
+msgid "anonymous"
+msgstr "anonymous"
+
+#: src/System.svelte
+msgid "named"
+msgstr "named"
+
+#: src/System.svelte
+msgid "empty"
+msgstr "empty"
+
+#: src/System.svelte
+msgid "size unknown"
+msgstr "size unknown"
+
+#. 0: (v.entryCount ?? 0) - v.entries.length
+#: src/System.svelte
+msgid ", +{0} more"
+msgstr ", +{0} more"

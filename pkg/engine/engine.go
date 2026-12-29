@@ -556,6 +556,22 @@ type AdoptSpec struct {
 	Notes    []string
 }
 
+// DiskVolumeItem describes one unused local volume so Cleanup can show what
+// it is (anonymous vs named, stack origin, size/emptiness, top files, age)
+// instead of a raw 64-character hex ID.
+type DiskVolumeItem struct {
+	Name       string   `json:"name"`
+	Anonymous  bool     `json:"anonymous,omitempty"`
+	Project    string   `json:"project,omitempty"`
+	Mountpoint string   `json:"mountpoint,omitempty"`
+	CreatedAt  string   `json:"createdAt,omitempty"`
+	SizeBytes  int64    `json:"sizeBytes,omitempty"`
+	SizeMore   bool     `json:"sizeMore,omitempty"`
+	Empty      bool     `json:"empty,omitempty"`
+	Entries    []string `json:"entries,omitempty"`
+	EntryCount int      `json:"entryCount,omitempty"`
+}
+
 // DiskRow is one category of the runtime's disk-usage report (podman system df):
 // how much space it holds and how much is reclaimable. Human strings are for
 // display; RawReclaimable is bytes for sizing/decisions.
@@ -573,6 +589,8 @@ type DiskRow struct {
 	// Items lists the names (or short IDs) of reclaimable resources in this
 	// category so the UI can show exactly what cleanup will remove.
 	Items []string `json:"items,omitempty"`
+	// Volumes carries per-volume inspection details for unused Local Volumes.
+	Volumes []DiskVolumeItem `json:"volumes,omitempty"`
 }
 
 // PruneOptions selects what a Prune should reclaim. Empty = nothing. Each

@@ -81,7 +81,29 @@
   // ---- storage cleanup (prune) ----
   // Per engine: the default engine is preselected; the picker appears when more
   // than one is enabled. Each engine reports which categories it can prune.
-  type DiskRow = { type: string; total: number; active: number; size: string; reclaimable: string; rawReclaimable: number; note?: string; items?: string[] };
+  type DiskVolumeItem = {
+    name: string;
+    anonymous?: boolean;
+    project?: string;
+    mountpoint?: string;
+    createdAt?: string;
+    sizeBytes?: number;
+    sizeMore?: boolean;
+    empty?: boolean;
+    entries?: string[];
+    entryCount?: number;
+  };
+  type DiskRow = {
+    type: string;
+    total: number;
+    active: number;
+    size: string;
+    reclaimable: string;
+    rawReclaimable: number;
+    note?: string;
+    items?: string[];
+    volumes?: DiskVolumeItem[];
+  };
   type Caps = { containers: boolean; images: boolean; allImages: boolean; volumes: boolean; networks: boolean; build: boolean };
   const emptyCaps: Caps = { containers: false, images: false, allImages: false, volumes: false, networks: false, build: false };
   let df: DiskRow[] = [];
@@ -257,10 +279,14 @@
   $: ctrRow = df.find((r) => r.type.toLowerCase() === 'containers') || null;
   $: netRow = df.find((r) => r.type.toLowerCase() === 'networks') || null;
   $: volRow = df.find((r) => r.type.toLowerCase() === 'local volumes') || null;
+  $: volDetails = volRow?.volumes ?? [];
+  $: allUnusedVolumesEmptyAnon = volDetails.length > 0 && volDetails.every((v) => v.anonymous && v.empty);
+  $: volumesHaveDataRisk = (volRow?.rawReclaimable ?? 0) > 0 && !allUnusedVolumesEmptyAnon;
   $: buildRow = df.find((r) => r.type.toLowerCase() === 'build containers') || null;
   $: hasAnyPruneCap = caps.containers || caps.images || caps.allImages || caps.volumes || caps.networks || caps.build;
   $: imagesSelected = (caps.images && pruneOpts.images) || (caps.allImages && pruneOpts.allImages);
   $: volumesSelected = caps.volumes && pruneOpts.volumes;
+  $: riskyVolumesSelected = volumesSelected && volumesHaveDataRisk;
   $: selectedPruneCount =
     (imagesSelected ? 1 : 0) +
     (caps.containers && pruneOpts.containers ? 1 : 0) +
@@ -883,7 +909,7 @@
             {/if}
 
             {#if caps.volumes}
-              <div class="px-4 py-3 transition-colors {pruneOpts.volumes ? 'bg-fjord-warning/5' : 'hover:bg-fjord-bg/40'}">
+              <div class="px-4 py-3 transition-colors {riskyVolumesSelected ? 'bg-fjord-warning/5' : 'hover:bg-fjord-bg/40'}">
                 <label class="flex items-start gap-3 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -893,16 +919,24 @@
                   />
                   <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-2">
-                      <span class="text-sm font-medium {pruneOpts.volumes ? 'text-fjord-warning' : 'text-fjord-fg'}">Unused volumes</span>
-                      <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-warning/15 text-fjord-warning">Data loss risk</span>
+                      <span class="text-sm font-medium {riskyVolumesSelected ? 'text-fjord-warning' : 'text-fjord-fg'}">Unused volumes</span>
+                      {#if allUnusedVolumesEmptyAnon}
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-border/60 text-fjord-fg-muted">All empty</span>
+                      {:else if volumesHaveDataRisk || !volRow}
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-warning/15 text-fjord-warning">Data loss risk</span>
+                      {/if}
                     </div>
-                    <div class="text-xs mt-0.5 {pruneOpts.volumes ? 'text-fjord-warning' : 'text-fjord-fg-dim'}">
-                      Unmounted local volumes; may hold app data.
+                    <div class="text-xs mt-0.5 {riskyVolumesSelected ? 'text-fjord-warning' : 'text-fjord-fg-dim'}">
+                      {#if allUnusedVolumesEmptyAnon}
+                        Empty auto-created volumes left behind by removed containers.
+                      {:else}
+                        Unmounted local volumes; non-empty or named volumes may hold app data.
+                      {/if}
                     </div>
                   </div>
                   {#if volRow}
                     <div class="shrink-0 text-right">
-                      <div class="text-xs font-semibold {volRow.rawReclaimable > 0 ? 'text-fjord-warning' : 'text-fjord-fg-faint'}">
+                      <div class="text-xs font-semibold {volRow.rawReclaimable > 0 ? (volumesHaveDataRisk ? 'text-fjord-warning' : 'text-fjord-fg') : 'text-fjord-fg-faint'}">
                         {#if volRow.rawReclaimable === 0}
                           None
                         {:else}
@@ -915,7 +949,62 @@
                     </div>
                   {/if}
                 </label>
-                {#if volRow?.items?.length}
+                {#if volDetails.length}
+                  <div class="mt-2 ml-6">
+                    {#if pruneOpts.volumes || expandedPrune.volumes}
+                      <ul class="rounded-lg bg-fjord-bg/60 border border-fjord-border/60 divide-y divide-fjord-border/40 text-xs">
+                        {#each volDetails.slice(0, 10) as v (v.name)}
+                          <li
+                            class="px-2.5 py-1.5"
+                            title={v.mountpoint ? `${v.name}\n${v.mountpoint}` : v.name}
+                          >
+                            <div class="flex items-center justify-between gap-2">
+                              <div class="flex items-center gap-1.5 min-w-0">
+                                <span class="font-mono text-[11px] truncate {v.anonymous && v.empty ? 'text-fjord-fg-secondary' : 'text-fjord-fg font-medium'}">
+                                  {v.anonymous && v.name.length > 12 ? v.name.slice(0, 12) : v.name}
+                                </span>
+                                {#if v.project}
+                                  <span class="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-fjord-border/50 text-fjord-fg-muted">from {v.project}</span>
+                                {:else if v.anonymous}
+                                  <span class="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-fjord-border/40 text-fjord-fg-dim">anonymous</span>
+                                {:else}
+                                  <span class="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-fjord-warning/15 text-fjord-warning">named</span>
+                                {/if}
+                              </div>
+                              <div class="shrink-0 text-[11px] tabular-nums flex items-center gap-1.5">
+                                {#if v.empty}
+                                  <span class="text-fjord-fg-dim">empty</span>
+                                {:else if typeof v.sizeBytes === 'number' && v.sizeBytes > 0}
+                                  <span class="text-fjord-warning font-medium">{v.sizeMore ? '> ' : ''}{fmtBytes(v.sizeBytes)}</span>
+                                {:else if (v.entryCount ?? 0) > 0}
+                                  <span class="text-fjord-warning font-medium">{v.entryCount} {v.entryCount === 1 ? 'item' : 'items'}</span>
+                                {:else}
+                                  <span class="text-fjord-fg-dim">size unknown</span>
+                                {/if}
+                                {#if v.createdAt}
+                                  <span class="text-fjord-fg-faint">·</span>
+                                  <span class="text-fjord-fg-dim">{isoDate(v.createdAt)}</span>
+                                {/if}
+                              </div>
+                            </div>
+                            {#if !v.empty && v.entries?.length}
+                              <div class="mt-0.5 text-[11px] text-fjord-fg-dim truncate font-mono">
+                                {v.entries.join(', ')}{#if (v.entryCount ?? 0) > v.entries.length}, +{(v.entryCount ?? 0) - v.entries.length} more{/if}
+                              </div>
+                            {/if}
+                          </li>
+                        {/each}
+                        {#if volDetails.length > 10}
+                          <li class="px-2.5 py-1.5 text-[11px] text-fjord-fg-dim">+{volDetails.length - 10} more</li>
+                        {/if}
+                      </ul>
+                    {:else}
+                      <button type="button" on:click={() => togglePruneList('volumes')} class="text-xs text-fjord-accent hover:underline">
+                        {#if volDetails.length === 1}Show 1 volume{:else}Show {volDetails.length} volumes{/if}
+                      </button>
+                    {/if}
+                  </div>
+                {:else if volRow?.items?.length}
                   <div class="mt-2 ml-6">
                     {#if pruneOpts.volumes || expandedPrune.volumes}
                       <ul class="rounded-lg bg-fjord-bg/60 border border-fjord-border/60 px-2.5 py-1.5 space-y-0.5 font-mono text-[11px] text-fjord-fg-secondary">
@@ -939,8 +1028,8 @@
             <!-- Card footer -->
             <div class="px-4 py-3 bg-fjord-bg/40 flex flex-wrap items-center justify-between gap-3">
               {#if confirmPrune}
-                <span class="text-sm {volumesSelected ? 'text-fjord-warning font-medium' : 'text-fjord-fg-secondary'}">
-                  {#if volumesSelected}
+                <span class="text-sm {riskyVolumesSelected ? 'text-fjord-warning font-medium' : 'text-fjord-fg-secondary'}">
+                  {#if riskyVolumesSelected}
                     Remove selected resources, including unused volumes? This cannot be undone.
                   {:else}
                     Remove the selected unused resources now?
@@ -957,7 +1046,7 @@
                   >Confirm cleanup</button>
                 </div>
               {:else}
-                <div class="text-xs {volumesSelected ? 'text-fjord-warning' : 'text-fjord-fg-dim'}">
+                <div class="text-xs {riskyVolumesSelected ? 'text-fjord-warning' : 'text-fjord-fg-dim'}">
                   {#if pruning}
                     {#if pruneRunningEngine}
                       Cleanup is running on {engineDisplayName(pruneRunningEngine)}. This page refreshes when it finishes.
@@ -966,7 +1055,7 @@
                     {/if}
                   {:else if !anyPrune}
                     Select at least one category above to clean.
-                  {:else if volumesSelected}
+                  {:else if riskyVolumesSelected}
                     {#if selectedPruneCount === 1}
                       1 category selected, including unused volumes.
                     {:else}
@@ -981,7 +1070,7 @@
                 <button
                   on:click={() => (confirmPrune = true)}
                   disabled={pruning || !anyPrune}
-                  class="flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-40 {volumesSelected
+                  class="flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-40 {riskyVolumesSelected
                     ? 'bg-fjord-danger hover:bg-fjord-danger-hover text-white'
                     : 'bg-fjord-accent hover:bg-fjord-accent-hover text-white'}"
                 >
