@@ -9,7 +9,7 @@ const { fetchMock } = vi.hoisted(() => {
   return { fetchMock };
 });
 
-import { auth, checkStepUp, ensureStepUp, fetchWithStepUp, isStepUpCancelled, isStepUpError, requestStepUp, STEP_UP_CANCELLED, stepUpPrompt, stepUpStatus } from './auth';
+import { auth, checkStepUp, ensureStepUp, fetchWithStepUp, guardFetch, isStepUpCancelled, isStepUpError, loadAuth, requestStepUp, STEP_UP_CANCELLED, stepUpPrompt, stepUpStatus } from './auth';
 
 describe('auth step-up helpers', () => {
   beforeEach(() => {
@@ -116,5 +116,29 @@ describe('auth step-up helpers', () => {
     stepUpPrompt.set(null);
     cur.resolve(false);
     await expect(p).resolves.toBe(false);
+  });
+
+  it('guardFetch and loadAuth honor a window.fetch installed after auth module evaluation', async () => {
+    const demoFetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/state') {
+        return new Response(JSON.stringify({ off: true, account: false, signedIn: true }), { status: 200 });
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    (window as any).fetch = demoFetch;
+    guardFetch();
+    await loadAuth();
+    expect(get(auth)).toEqual({ off: true, account: false, signedIn: true });
+
+    const r = await window.fetch('/api/stacks');
+    expect(r.status).toBe(200);
+    expect(demoFetch).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Restore default mock for any subsequent tests.
+    (window as any).fetch = fetchMock;
+    guardFetch();
   });
 });
