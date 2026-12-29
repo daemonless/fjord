@@ -106,6 +106,14 @@ jobs:
       - name: go test (Linux)
         run: go test -race ./...
 
+      # Build the static browser demo and open it in headless Chrome so bundle
+      # evaluation order or missing mock routes fail PRs before docs deploy.
+      - name: Build and smoke-test browser demo
+        run: |
+          npm --prefix ui run build:demo
+          go test ./cmd/fjordd -run '^TestDemoFixtures$' -count=1 -args -demo-fixtures="$PWD/ui/dist-demo/demo-fixtures.json"
+          node ui/scripts/smoke-demo.mjs ui/dist-demo
+
       # Hand the built UI to the FreeBSD lane so it doesn't need node at all.
       - name: Upload UI assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

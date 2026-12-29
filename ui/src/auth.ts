@@ -13,10 +13,19 @@ export type AuthState = {
 // null until the first answer; 'unreachable' when fjordd did not answer.
 export const auth = writable<AuthState | null | 'unreachable'>(null);
 
-const plainFetch: typeof fetch =
-  typeof window !== 'undefined' && typeof window.fetch === 'function'
-    ? window.fetch.bind(window)
-    : (input, init) => globalThis.fetch(input, init);
+// Resolved lazily at guardFetch() (or call time) rather than module load,
+// because Rollup can evaluate a split auth chunk before demo/boot.ts replaces
+// window.fetch with the simulated demo transport.
+let baseFetch: typeof fetch | null = null;
+let guardedFetch: typeof fetch | null = null;
+
+function plainFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (baseFetch) return baseFetch(input, init);
+  if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+    return window.fetch(input, init);
+  }
+  return globalThis.fetch(input, init);
+}
 
 export async function loadAuth(): Promise<void> {
   try {
@@ -37,13 +46,17 @@ function isGuarded(input: RequestInfo | URL): boolean {
 // the session ended (signed out elsewhere, password changed, 30 days
 // unused), and the page asks to sign in again over what is open.
 export function guardFetch(): void {
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+  if (guardedFetch && window.fetch === guardedFetch) return;
+  baseFetch = window.fetch.bind(window);
+  guardedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const r = await plainFetch(input, init);
     if (r.status === 401 && isGuarded(input)) {
       auth.update((s) => (s && s !== 'unreachable' ? { ...s, signedIn: false } : s));
     }
     return r;
   };
+  window.fetch = guardedFetch;
 }
 
 // The event stream and the shell are not fetches: when one closes, ask.
