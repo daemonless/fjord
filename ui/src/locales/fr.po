@@ -4212,8 +4212,10 @@ msgstr "Étapes"
 #. 0: ctrRow.items.length - 10
 #. 0: netRow.items.length - 10
 #. 0: buildRow.items.length - 10
+#. 0: volDetails.length - 10
 #. 0: volRow.items.length - 10
 #: src/Banner.svelte
+#: src/System.svelte
 #: src/System.svelte
 #: src/System.svelte
 #: src/System.svelte
@@ -9112,15 +9114,17 @@ msgstr "Volumes inutilisés"
 msgid "Data loss risk"
 msgstr "Risque de perte de données"
 
-#: src/System.svelte
-msgid "Unmounted local volumes; may hold app data."
-msgstr "Volumes locaux non montés ; peuvent contenir des données d'application."
+#~ msgid "Unmounted local volumes; may hold app data."
+#~ msgstr "Volumes locaux non montés ; peuvent contenir des données d'application."
 
+#: src/System.svelte
 #: src/System.svelte
 msgid "Show 1 volume"
 msgstr "Afficher 1 volume"
 
+#. 0: volDetails.length
 #. 0: volRow.items.length
+#: src/System.svelte
 #: src/System.svelte
 msgid "Show {0} volumes"
 msgstr "Afficher {0} volumes"
@@ -9228,3 +9232,41 @@ msgstr "Impossible de masquer l'indication ({0})"
 #: src/StackDetail.svelte
 msgid "Could not dismiss hint"
 msgstr "Impossible de masquer l'indication"
+
+#: src/System.svelte
+msgid "All empty"
+msgstr "Tous vides"
+
+#: src/System.svelte
+msgid "Empty auto-created volumes left behind by removed containers."
+msgstr "Volumes vides créés automatiquement et laissés par des conteneurs supprimés."
+
+#: src/System.svelte
+msgid "Unmounted local volumes; non-empty or named volumes may hold app data."
+msgstr "Volumes locaux non montés ; les volumes nommés ou non vides peuvent contenir des données d'application."
+
+#. 0: v.project
+#: src/System.svelte
+msgid "from {0}"
+msgstr "de {0}"
+
+#: src/System.svelte
+msgid "anonymous"
+msgstr "anonyme"
+
+#: src/System.svelte
+msgid "named"
+msgstr "nommé"
+
+#: src/System.svelte
+msgid "empty"
+msgstr "vide"
+
+#: src/System.svelte
+msgid "size unknown"
+msgstr "taille inconnue"
+
+#. 0: (v.entryCount ?? 0) - v.entries.length
+#: src/System.svelte
+msgid ", +{0} more"
+msgstr ", +{0} de plus"

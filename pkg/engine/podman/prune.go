@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -25,6 +28,14 @@ type diskImageEntry struct {
 	Size       int64
 	Containers int
 	Names      []string
+}
+
+type diskVolumeEntry struct {
+	Name       string            `json:"Name"`
+	Anonymous  bool              `json:"Anonymous"`
+	Mountpoint string            `json:"Mountpoint"`
+	CreatedAt  string            `json:"CreatedAt"`
+	Labels     map[string]string `json:"Labels"`
 }
 
 const diskUsageCacheTTL = 60 * time.Second
@@ -72,7 +83,7 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		imgs     []diskImageEntry
 		ctrs     []psEntry
 		vols     []struct{ Name string }
-		dangling []struct{ Name string }
+		dangling []diskVolumeEntry
 		imgErr   error
 		ctrErr   error
 		volErr   error
@@ -209,16 +220,60 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 		volActive = 0
 	}
 	volItems := make([]string, 0, len(dangling))
+	volDetails := make([]engine.DiskVolumeItem, 0, len(dangling))
+	var unusedVolBytes int64
+	anyVolMore := false
+	allVolInspected := len(dangling) > 0
+	allVolEmpty := len(dangling) > 0
 	for _, v := range dangling {
-		if v.Name != "" {
-			volItems = append(volItems, v.Name)
+		if v.Name == "" {
+			continue
+		}
+		volItems = append(volItems, v.Name)
+		detail, inspected := inspectUnusedVolume(ctx, v)
+		volDetails = append(volDetails, detail)
+		if !inspected {
+			allVolInspected = false
+			allVolEmpty = false
+		} else {
+			unusedVolBytes += detail.SizeBytes
+			if detail.SizeMore {
+				anyVolMore = true
+			}
+			if !detail.Empty {
+				allVolEmpty = false
+			}
 		}
 	}
 	sort.Strings(volItems)
+	sort.Slice(volDetails, func(i, j int) bool {
+		a, b := volDetails[i], volDetails[j]
+		aRisk := !a.Anonymous || !a.Empty
+		bRisk := !b.Anonymous || !b.Empty
+		if aRisk != bRisk {
+			return aRisk
+		}
+		if a.SizeBytes != b.SizeBytes {
+			return a.SizeBytes > b.SizeBytes
+		}
+		return a.Name < b.Name
+	})
+	volReclaimable := fmt.Sprintf("%d unused", len(volDetails))
+	if allVolInspected {
+		if allVolEmpty {
+			volReclaimable = fmt.Sprintf("%d unused (all empty)", len(volDetails))
+		} else if unusedVolBytes > 0 {
+			prefix := ""
+			if anyVolMore {
+				prefix = ">"
+			}
+			volReclaimable = fmt.Sprintf("%d unused (%s%s)", len(volDetails), prefix, engine.HumanBytes(unusedVolBytes))
+		}
+	}
 	volumes := engine.DiskRow{
 		Type: "Local Volumes", Total: len(vols), Active: volActive,
-		Size: "-", Reclaimable: fmt.Sprintf("%d unused", len(dangling)), RawReclaimable: int64(len(dangling)),
-		Items: volItems,
+		Size: "-", Reclaimable: volReclaimable, RawReclaimable: int64(len(volDetails)),
+		Items: volItems, Volumes: volDetails,
 	}
 	rows := []engine.DiskRow{images, containers, volumes, buildRow}
 	if b != nil && ctrErr == nil && volErr == nil && dangErr == nil {
@@ -670,4 +725,84 @@ func firstNonEmptyLine(s string) string {
 		}
 	}
 	return s
+}
+
+const (
+	maxVolumeWalkEntries = 1000
+	maxVolumePreviewList = 4
+)
+
+var errVolumeWalkCap = errors.New("volume walk cap reached")
+
+// inspectUnusedVolume enriches a dangling volume with anonymous/project origin
+// and a fast bounded peek at its mountpoint (empty vs non-empty, size, and
+// top-level filenames). Returns inspected=false when the mountpoint cannot be
+// read so callers treat unknown volumes conservatively.
+func inspectUnusedVolume(ctx context.Context, v diskVolumeEntry) (engine.DiskVolumeItem, bool) {
+	project := strings.TrimSpace(v.Labels["com.docker.compose.project"])
+	if project == "" {
+		project = strings.TrimSpace(v.Labels["io.podman.compose.project"])
+	}
+	item := engine.DiskVolumeItem{
+		Name:       v.Name,
+		Anonymous:  v.Anonymous || anonRe.MatchString(v.Name),
+		Project:    project,
+		Mountpoint: v.Mountpoint,
+		CreatedAt:  v.CreatedAt,
+	}
+	if v.Mountpoint == "" {
+		return item, false
+	}
+	dirEntries, err := os.ReadDir(v.Mountpoint)
+	if err != nil {
+		return item, false
+	}
+	item.EntryCount = len(dirEntries)
+	if len(dirEntries) == 0 {
+		item.Empty = true
+		return item, true
+	}
+	names := make([]string, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		n := de.Name()
+		if de.IsDir() {
+			n += "/"
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	if len(names) > maxVolumePreviewList {
+		names = names[:maxVolumePreviewList]
+	}
+	item.Entries = names
+
+	visited := 0
+	var total int64
+	walkErr := filepath.WalkDir(v.Mountpoint, func(p string, d fs.DirEntry, werr error) error {
+		if ctx.Err() != nil {
+			item.SizeMore = true
+			return ctx.Err()
+		}
+		if werr != nil {
+			return nil
+		}
+		if p == v.Mountpoint {
+			return nil
+		}
+		visited++
+		if visited > maxVolumeWalkEntries {
+			item.SizeMore = true
+			return errVolumeWalkCap
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if info, ierr := d.Info(); ierr == nil && info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	})
+	_ = walkErr
+	item.SizeBytes = total
+	return item, true
 }
