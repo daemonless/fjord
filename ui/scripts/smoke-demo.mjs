@@ -4,8 +4,9 @@
 // evaluation order, missing fixture, and runtime console/404 regressions.
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -72,6 +73,9 @@ const { port } = server.address();
 const demoUrl = `http://127.0.0.1:${port}/demo/`;
 
 const chromeBin = findChrome();
+const userDataDir = mkdtempSync(path.join(os.tmpdir(), 'fjord-smoke-'));
+const chromeEnv = { ...process.env };
+delete chromeEnv.DBUS_SESSION_BUS_ADDRESS;
 const chrome = spawn(
   chromeBin,
   [
@@ -79,27 +83,45 @@ const chrome = spawn(
     '--no-sandbox',
     '--disable-gpu',
     '--disable-dev-shm-usage',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--disable-extensions',
+    `--user-data-dir=${userDataDir}`,
     '--remote-debugging-port=0',
     'about:blank',
   ],
-  { stdio: ['ignore', 'pipe', 'pipe'] },
+  { stdio: ['ignore', 'pipe', 'pipe'], env: chromeEnv },
 );
 
 let stderrBuf = '';
+const activePortFile = path.join(userDataDir, 'DevToolsActivePort');
 const wsUrl = await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error(`Chrome DevTools did not start:\n${stderrBuf}`)), 15000);
-  const onData = (chunk) => {
+  let settled = false;
+  const finish = (err, val) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    clearInterval(poll);
+    if (err) reject(err);
+    else resolve(val);
+  };
+  const timer = setTimeout(() => finish(new Error(`Chrome DevTools did not start:\n${stderrBuf}`)), 45000);
+  const poll = setInterval(() => {
+    if (!existsSync(activePortFile)) return;
+    const lines = readFileSync(activePortFile, 'utf8').trim().split(/\r?\n/);
+    if (lines.length >= 2 && /^\d+$/.test(lines[0])) {
+      finish(null, `ws://127.0.0.1:${lines[0]}${lines[1]}`);
+    }
+  }, 150);
+  chrome.stderr.on('data', (chunk) => {
     stderrBuf += chunk.toString();
     const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderrBuf);
-    if (m) {
-      clearTimeout(timer);
-      resolve(m[1]);
-    }
-  };
-  chrome.stderr.on('data', onData);
+    if (m) finish(null, m[1]);
+  });
   chrome.on('exit', (code) => {
-    clearTimeout(timer);
-    reject(new Error(`Chrome exited early (${code}):\n${stderrBuf}`));
+    finish(new Error(`Chrome exited early (${code}):\n${stderrBuf}`));
   });
 });
 
@@ -191,6 +213,17 @@ try {
 } finally {
   chrome.kill('SIGKILL');
   server.close();
+  await new Promise((resolve) => {
+    if (chrome.exitCode !== null || chrome.signalCode !== null) return resolve();
+    const t = setTimeout(resolve, 1000);
+    chrome.once('exit', () => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
+  try {
+    rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  } catch {}
 }
 
 process.exit(failed ? 1 : 0);
