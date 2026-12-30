@@ -342,6 +342,9 @@ type stackWithStatus struct {
 	// ComposeHash identifies the compose (and director spec) this answer was
 	// read from; a save sends it back as baseHash. See composeHash.
 	ComposeHash string `json:"composeHash,omitempty"`
+	// ComposeError is non-empty when compose.yaml on disk is not valid YAML
+	// (e.g. corrupted externally), so the UI does not silently show 0 services.
+	ComposeError string `json:"composeError,omitempty"`
 	// Services is the stack broken out: what each one runs, the networks and
 	// addresses it holds, and what is mounted into it. The fields below
 	// describe the STACK's networking, which cannot say which service is on

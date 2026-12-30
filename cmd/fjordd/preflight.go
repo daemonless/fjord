@@ -36,6 +36,11 @@ func (s *server) preflight(ctx context.Context, st *stack.Stack) []string {
 }
 
 func (s *server) preflightCreated(ctx context.Context, st *stack.Stack, createdDirs map[string]bool) []string {
+	if st.Director == "" && (st.State == nil || !st.State.PersistentJail || strings.TrimSpace(st.Compose) != "") {
+		if err := composepkg.ValidateYAML(st.Compose); err != nil {
+			return []string{err.Error()}
+		}
+	}
 	env := st.EnvMap()
 
 	problems := s.provisionBindDirsCreated(st, env, createdDirs)

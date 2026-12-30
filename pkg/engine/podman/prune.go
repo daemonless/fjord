@@ -225,12 +225,14 @@ func (b *Backend) DiskUsage(ctx context.Context) ([]engine.DiskRow, error) {
 	anyVolMore := false
 	allVolInspected := len(dangling) > 0
 	allVolEmpty := len(dangling) > 0
+	volCtx, cancelVol := context.WithTimeout(ctx, volumeInspectBudget)
+	defer cancelVol()
 	for _, v := range dangling {
 		if v.Name == "" {
 			continue
 		}
 		volItems = append(volItems, v.Name)
-		detail, inspected := inspectUnusedVolume(ctx, v)
+		detail, inspected := inspectUnusedVolume(volCtx, v)
 		volDetails = append(volDetails, detail)
 		if !inspected {
 			allVolInspected = false
@@ -732,6 +734,10 @@ const (
 	maxVolumePreviewList = 4
 )
 
+// volumeInspectBudget caps total time spent walking dangling volume mountpoints
+// in a single DiskUsage call so hosts with thousands of volumes stay snappy.
+var volumeInspectBudget = 3 * time.Second
+
 var errVolumeWalkCap = errors.New("volume walk cap reached")
 
 // inspectUnusedVolume enriches a dangling volume with anonymous/project origin
@@ -750,7 +756,7 @@ func inspectUnusedVolume(ctx context.Context, v diskVolumeEntry) (engine.DiskVol
 		Mountpoint: v.Mountpoint,
 		CreatedAt:  v.CreatedAt,
 	}
-	if v.Mountpoint == "" {
+	if v.Mountpoint == "" || ctx.Err() != nil {
 		return item, false
 	}
 	dirEntries, err := os.ReadDir(v.Mountpoint)

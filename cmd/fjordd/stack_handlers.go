@@ -367,8 +367,14 @@ func (s *server) stackDetail(w http.ResponseWriter, r *http.Request, name string
 		net, ip, mac = atts[0].Network, atts[0].IP, atts[0].MAC
 		own = ownAddress(net)
 	}
+	composeErr := ""
+	if st.Director == "" && (st.State == nil || !st.State.PersistentJail || strings.TrimSpace(st.Compose) != "") {
+		if cerr := composepkg.ValidateYAML(st.Compose); cerr != nil {
+			composeErr = cerr.Error()
+		}
+	}
 	json.NewEncoder(w).Encode(stackWithStatus{
-		Stack: st, Status: status, ComposeHash: composeHash(st), Network: net, NetworkIP: ip, NetworkMAC: mac,
+		Stack: st, Status: status, ComposeHash: composeHash(st), ComposeError: composeErr, Network: net, NetworkIP: ip, NetworkMAC: mac,
 		Networks: atts, OwnAddress: own, Services: svcs, LinkHost: linkHost(svcs, ownAddress), Busy: busyWith(st.Name),
 		// A stack on a mode has no attachments, which on its own is
 		// indistinguishable from one on the bridge publishing ports.
