@@ -513,7 +513,7 @@
                     <span class="truncate">{busyWord(s.busy) || 'Busy…'}</span>
                   {:else}
                     <span class="w-2 h-2 rounded-full {DOT[statusKey(s.status)]}"></span>
-                    <span class="capitalize">{label(s.status)}</span>
+                    <span>{label(s.status)}</span>
                   {/if}
                 </div>
               </div>
@@ -711,7 +711,7 @@
                 <span class="truncate">{busyWord(s.busy) || 'Busy…'}</span>
               {:else}
                 <span class="w-2 h-2 rounded-full {DOT[statusKey(s.status)]}"></span>
-                <span class="capitalize">{label(s.status)}</span>
+                <span>{label(s.status)}</span>
               {/if}
             </div>
             <!-- restart policy, only when it is not the default -->

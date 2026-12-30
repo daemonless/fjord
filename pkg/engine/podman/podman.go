@@ -115,6 +115,10 @@ func (b *Backend) UpWatched(ctx context.Context, s *stack.Stack) (io.ReadCloser,
 // only limits it to those services (empty = the whole stack): only they are
 // recreated, force-removed on a refused recreate, and started.
 func (b *Backend) bringUp(ctx context.Context, pw *io.PipeWriter, s *stack.Stack, mode recreate, only []string) {
+	if err := composepkg.ValidateYAML(s.Compose); err != nil {
+		fmt.Fprintf(pw, "\n[error] %v\n", err)
+		return
+	}
 	if why := b.heldOnOldNetwork(ctx, s); why != "" {
 		fmt.Fprintf(pw, "\n[error] %s\n", why)
 		return

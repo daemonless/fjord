@@ -149,4 +149,15 @@ exit 0
 	if strings.Contains(recCalls, "start ") {
 		t.Fatalf("Recreate must not fall through to podman start; calls=%q\nout:\n%s", recCalls, recOut)
 	}
+
+	// Corrupted compose.yaml on disk: plain Up must fail closed and NEVER
+	// fall through to `podman start` on a stale existing container.
+	s.Compose = "services: [:::broken"
+	badOut, badCalls := runBringUp(recreateChanged)
+	if !strings.Contains(badOut, "[error] invalid compose YAML:") {
+		t.Fatalf("Corrupted compose did not fail with YAML error:\n%s", badOut)
+	}
+	if strings.Contains(badCalls, "start ") || strings.Contains(badCalls, "compose ") {
+		t.Fatalf("Corrupted compose must not invoke compose or podman start; calls=%q\nout:\n%s", badCalls, badOut)
+	}
 }

@@ -450,4 +450,15 @@ func TestDiskUsageInspectsUnusedVolumes(t *testing.T) {
 	if emptyRows[2].Reclaimable != "1 unused (all empty)" {
 		t.Fatalf("all-empty Reclaimable = %q, want %q", emptyRows[2].Reclaimable, "1 unused (all empty)")
 	}
+
+	// Expired volume inspection context skips mountpoint walk conservatively.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	uninspected, ok := inspectUnusedVolume(canceledCtx, diskVolumeEntry{
+		Name:       emptyID,
+		Mountpoint: emptyDir,
+	})
+	if ok || uninspected.Empty || !uninspected.Anonymous {
+		t.Fatalf("canceled inspectUnusedVolume = (%+v, %v), want inspected=false Empty=false Anonymous=true", uninspected, ok)
+	}
 }

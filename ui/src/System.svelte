@@ -706,7 +706,7 @@
                         {/if}
                       </div>
                       <div class="text-[11px] text-fjord-fg-dim mt-0.5">
-                        <span>{imgRow.active}/{imgRow.total} in use</span>{#if imgRow.size && imgRow.size !== '-'}<span> · {imgRow.size}</span>{/if}
+                        <span>{imgRow.active}/{imgRow.total} in use</span>{#if imgRow.size && imgRow.size !== '-'}<span aria-hidden="true"> · </span><span>{imgRow.size}</span>{/if}
                       </div>
                     </div>
                   {/if}
@@ -778,7 +778,7 @@
                         {/if}
                       </div>
                       <div class="text-[11px] text-fjord-fg-dim mt-0.5">
-                        <span>{ctrRow.active}/{ctrRow.total} in use</span>{#if ctrRow.size && ctrRow.size !== '-'}<span> · {ctrRow.size}</span>{/if}
+                        <span>{ctrRow.active}/{ctrRow.total} in use</span>{#if ctrRow.size && ctrRow.size !== '-'}<span aria-hidden="true"> · </span><span>{ctrRow.size}</span>{/if}
                       </div>
                     </div>
                   {/if}
@@ -918,12 +918,12 @@
                     class="mt-0.5 accent-fjord-accent"
                   />
                   <div class="flex-1 min-w-0">
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center flex-wrap gap-x-2 gap-y-1">
                       <span class="text-sm font-medium {riskyVolumesSelected ? 'text-fjord-warning' : 'text-fjord-fg'}">Unused volumes</span>
                       {#if allUnusedVolumesEmptyAnon}
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-border/60 text-fjord-fg-muted">All empty</span>
+                        <span class="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-border/60 text-fjord-fg-muted">All empty</span>
                       {:else if volumesHaveDataRisk || !volRow}
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-warning/15 text-fjord-warning">Data loss risk</span>
+                        <span class="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded text-[10px] font-medium bg-fjord-warning/15 text-fjord-warning">Data loss risk</span>
                       {/if}
                     </div>
                     <div class="text-xs mt-0.5 {riskyVolumesSelected ? 'text-fjord-warning' : 'text-fjord-fg-dim'}">
@@ -944,7 +944,7 @@
                         {/if}
                       </div>
                       <div class="text-[11px] text-fjord-fg-dim mt-0.5">
-                        <span>{volRow.active}/{volRow.total} in use</span>{#if volRow.size && volRow.size !== '-'}<span> · {volRow.size}</span>{/if}
+                        <span>{volRow.active}/{volRow.total} in use</span>{#if volRow.size && volRow.size !== '-'}<span aria-hidden="true"> · </span><span>{volRow.size}</span>{/if}
                       </div>
                     </div>
                   {/if}
