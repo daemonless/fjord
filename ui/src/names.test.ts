@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { get } from 'svelte/store';
 import {
   openUrl,
   canFinishSetup,
@@ -20,6 +21,9 @@ import {
   isLoopbackHost,
   isSelfHTTPSOrigin,
   isBlockedPlainHTTP,
+  skipNames,
+  unskipNames,
+  skippedNames,
   type NamesState,
 } from './names';
 
@@ -167,10 +171,16 @@ describe('unnamed', () => {
     expect(hasWebPort(sonarr)).toBe(true);
     expect(unnamed([radarr, db, samba, wireguard, self, sonarr], ready).map((t) => t.key)).toEqual(['sonarr']);
   });
-  it('skips apps dismissed with Never name this', () => {
+  it('skips dismissed apps and restores them via unskipNames', () => {
     const sonarr = { ...radarr, name: 'sonarr' };
     const lidarr = { ...radarr, name: 'lidarr' };
-    expect(unnamed([sonarr, lidarr], ready, ['sonarr']).map((t) => t.key)).toEqual(['lidarr']);
+    unskipNames(get(skippedNames));
+    skipNames(['sonarr', 'lidarr']);
+    expect(unnamed([sonarr, lidarr], ready, get(skippedNames)).map((t) => t.key)).toEqual([]);
+    unskipNames(['lidarr']);
+    expect(unnamed([sonarr, lidarr], ready, get(skippedNames)).map((t) => t.key)).toEqual(['lidarr']);
+    unskipNames(['sonarr']);
+    expect(get(skippedNames)).toEqual([]);
   });
   // tailscale, adopted and stopped: the provider cannot reach it, so Add name
   // failed and the prompt came back for it every time.

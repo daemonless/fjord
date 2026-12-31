@@ -3029,8 +3029,11 @@
           {#if $names.provider && !$names.linked}
             <p class="text-xs text-fjord-fg-dim max-w-prose mb-3">
               <span class="font-mono">{$names.provider}</span>, installed here, gives your apps names{#if $names.domain} like <span class="font-mono">radarr.{$names.domain}</span>{/if}.
-              {#if $names.error}<span class="text-fjord-warning">{$names.error}</span>{:else if $names.ready}Nothing to set up here.{:else}Not ready yet; finish its setup on its own page.{/if}
+              {#if $names.error}<span class="text-fjord-warning">{$names.error}</span>{:else if $names.ready}Working. Apps get names from the ▾ beside Open, or at install.{:else}Not ready yet; finish its setup on its own page.{/if}
             </p>
+            {#if $names.ready && nameStacks.length}
+              <div class="mt-3"><NamesPrompt stack={{ name: $names.provider || '' }} stacks={nameStacks} /></div>
+            {/if}
           {:else if $names.linked}
             <div class="bg-fjord-card border border-fjord-border rounded-lg p-4 flex items-center justify-between gap-3 flex-wrap">
               <div class="min-w-0">

@@ -1004,6 +1004,7 @@ msgid "Update"
 msgstr "Mettre à jour"
 
 #: src/JailDaemons.svelte
+#: src/NamesPrompt.svelte
 #: src/System.svelte
 #: src/Toasts.svelte
 #: src/Toasts.svelte
@@ -3483,6 +3484,7 @@ msgid "{0} · {1} could not be reached"
 msgstr "{0} · {1} injoignable(s)"
 
 #: src/NamesPrompt.svelte
+#: src/NamesPrompt.svelte
 #: src/OpenMenu.svelte
 #: src/OpenMenu.svelte
 #: src/OpenMenu.svelte
@@ -3739,6 +3741,7 @@ msgstr "comme <0>radarr.{0}</0>"
 msgid ": names like <0>radarr.{0}</0>"
 msgstr " : des noms comme <0>radarr.{0}</0>"
 
+#: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Working. Apps get names from the ▾ beside Open, or at install."
 msgstr "En marche. Les applications reçoivent un nom depuis le ▾ à côté d'Ouvrir, ou à l'installation."
@@ -3998,9 +4001,8 @@ msgstr "Cette page n'a pas pu obtenir la liste des piles : fjord a répondu {0}.
 msgid "This page could not get the list of stacks: fjord did not answer."
 msgstr "Cette page n'a pas pu obtenir la liste des piles : fjord n'a pas répondu."
 
-#: src/Settings.svelte
-msgid "Nothing to set up here."
-msgstr "Rien à configurer ici."
+#~ msgid "Nothing to set up here."
+#~ msgstr "Rien à configurer ici."
 
 #: src/Settings.svelte
 msgid "<0/>, installed here, gives your apps names<1/>. <2/>"
@@ -4129,13 +4131,11 @@ msgstr "Corrigez {0}"
 msgid "{0} unit"
 msgstr "Unité de {0}"
 
-#: src/NamesPrompt.svelte
-msgid "Never name this"
-msgstr "Ne jamais nommer cette application"
+#~ msgid "Never name this"
+#~ msgstr "Ne jamais nommer cette application"
 
-#: src/NamesPrompt.svelte
-msgid "Never name these"
-msgstr "Ne jamais nommer ces applications"
+#~ msgid "Never name these"
+#~ msgstr "Ne jamais nommer ces applications"
 
 #: src/AppStore.svelte
 msgid "Store view"
@@ -9270,3 +9270,34 @@ msgstr "taille inconnue"
 #: src/System.svelte
 msgid ", +{0} more"
 msgstr ", +{0} de plus"
+
+#: src/NamesPrompt.svelte
+msgid "Hidden from name suggestions"
+msgstr "Masquée des suggestions de noms"
+
+#. 0: keys.length
+#: src/NamesPrompt.svelte
+msgid "{0} apps hidden from name suggestions"
+msgstr "{0} applications masquées des suggestions de noms"
+
+#. 0: hiddenCount
+#: src/NamesPrompt.svelte
+msgid "Include {0} hidden"
+msgstr "Inclure {0} masquée(s)"
+
+#: src/NamesPrompt.svelte
+msgid "1 unnamed app"
+msgstr "1 application sans nom"
+
+#. 0: allUnnamed.length
+#: src/NamesPrompt.svelte
+msgid "{0} unnamed apps"
+msgstr "{0} applications sans nom"
+
+#: src/NamesPrompt.svelte
+msgid "Add name"
+msgstr "Ajouter un nom"
+
+#: src/NamesPrompt.svelte
+msgid "Add names"
+msgstr "Ajouter des noms"
