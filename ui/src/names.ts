@@ -305,6 +305,20 @@ export function skipNames(keys: string[]): void {
   });
 }
 
+export function unskipNames(keys: string[]): void {
+  const drop = new Set(keys);
+  skippedNames.update((cur) => {
+    const next = cur.filter((k) => !drop.has(k));
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (next.length) localStorage.setItem(SKIP_KEY, JSON.stringify(next));
+        else localStorage.removeItem(SKIP_KEY);
+      }
+    } catch {}
+    return next;
+  });
+}
+
 /** A host made by hand already points at this app: at its address, or at
  *  this host on the same port when the app is published here. */
 export function handNamed(t: NameTarget, p: NamesState): boolean {
@@ -347,6 +361,8 @@ export async function addNames(list: ({ target: NameTarget } | { stack: NamedSta
   });
   if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
   const out: { results: NameResult[] } = await res.json();
+  const named = out.results.filter((r) => r.host).map((r) => r.stack);
+  if (named.length) unskipNames(named);
   await loadNames();
   return out.results;
 }

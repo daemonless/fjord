@@ -1004,6 +1004,7 @@ msgid "Update"
 msgstr "Update"
 
 #: src/JailDaemons.svelte
+#: src/NamesPrompt.svelte
 #: src/System.svelte
 #: src/Toasts.svelte
 #: src/Toasts.svelte
@@ -3483,6 +3484,7 @@ msgid "{0} · {1} could not be reached"
 msgstr "{0} · {1} could not be reached"
 
 #: src/NamesPrompt.svelte
+#: src/NamesPrompt.svelte
 #: src/OpenMenu.svelte
 #: src/OpenMenu.svelte
 #: src/OpenMenu.svelte
@@ -3739,6 +3741,7 @@ msgstr "like <0>radarr.{0}</0>"
 msgid ": names like <0>radarr.{0}</0>"
 msgstr ": names like <0>radarr.{0}</0>"
 
+#: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Working. Apps get names from the ▾ beside Open, or at install."
 msgstr "Working. Apps get names from the ▾ beside Open, or at install."
@@ -3998,9 +4001,8 @@ msgstr "This page could not get the list of stacks: fjord answered {0}."
 msgid "This page could not get the list of stacks: fjord did not answer."
 msgstr "This page could not get the list of stacks: fjord did not answer."
 
-#: src/Settings.svelte
-msgid "Nothing to set up here."
-msgstr "Nothing to set up here."
+#~ msgid "Nothing to set up here."
+#~ msgstr "Nothing to set up here."
 
 #: src/Settings.svelte
 msgid "<0/>, installed here, gives your apps names<1/>. <2/>"
@@ -4129,13 +4131,11 @@ msgstr "Fix {0}"
 msgid "{0} unit"
 msgstr "{0} unit"
 
-#: src/NamesPrompt.svelte
-msgid "Never name this"
-msgstr "Never name this"
+#~ msgid "Never name this"
+#~ msgstr "Never name this"
 
-#: src/NamesPrompt.svelte
-msgid "Never name these"
-msgstr "Never name these"
+#~ msgid "Never name these"
+#~ msgstr "Never name these"
 
 #: src/AppStore.svelte
 msgid "Store view"
@@ -9270,3 +9270,34 @@ msgstr "size unknown"
 #: src/System.svelte
 msgid ", +{0} more"
 msgstr ", +{0} more"
+
+#: src/NamesPrompt.svelte
+msgid "Hidden from name suggestions"
+msgstr "Hidden from name suggestions"
+
+#. 0: keys.length
+#: src/NamesPrompt.svelte
+msgid "{0} apps hidden from name suggestions"
+msgstr "{0} apps hidden from name suggestions"
+
+#. 0: hiddenCount
+#: src/NamesPrompt.svelte
+msgid "Include {0} hidden"
+msgstr "Include {0} hidden"
+
+#: src/NamesPrompt.svelte
+msgid "1 unnamed app"
+msgstr "1 unnamed app"
+
+#. 0: allUnnamed.length
+#: src/NamesPrompt.svelte
+msgid "{0} unnamed apps"
+msgstr "{0} unnamed apps"
+
+#: src/NamesPrompt.svelte
+msgid "Add name"
+msgstr "Add name"
+
+#: src/NamesPrompt.svelte
+msgid "Add names"
+msgstr "Add names"
