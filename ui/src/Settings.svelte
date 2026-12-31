@@ -3031,6 +3031,17 @@
               <span class="font-mono">{$names.provider}</span>, installed here, gives your apps names{#if $names.domain} like <span class="font-mono">radarr.{$names.domain}</span>{/if}.
               {#if $names.error}<span class="text-fjord-warning">{$names.error}</span>{:else if $names.ready}Working. Apps get names from the ▾ beside Open, or at install.{:else}Not ready yet; finish its setup on its own page.{/if}
             </p>
+            {#if $names.disconnected}
+              <p class="text-xs text-fjord-fg-dim max-w-prose mb-2">
+                In <span class="font-mono">{$names.provider}</span>'s Settings, open Connected apps, choose "Connect a fjord…", and paste the link here to reconnect.
+              </p>
+              <form on:submit|preventDefault={doLink} class="flex gap-2 flex-wrap" data-reconnect-local-proxy>
+                <input bind:value={linkText} placeholder="https://proxy.apps.lan/link#code=XXXX-XXXX" spellcheck="false" autocomplete="off"
+                  class="flex-1 basis-72 min-w-0 px-3 py-1.5 rounded-md bg-fjord-inset border border-fjord-border text-sm font-mono text-fjord-fg-body focus:outline-none focus:border-fjord-accent" />
+                <button disabled={linkBusy || !linkText.trim()} class="px-4 py-1.5 rounded-md text-sm font-medium text-white bg-fjord-accent hover:bg-fjord-accent-hover disabled:opacity-40">{linkBusy ? 'Linking…' : 'Reconnect'}</button>
+              </form>
+              {#if linkError}<p class="text-xs text-fjord-warning mt-2">{linkError}</p>{/if}
+            {/if}
             {#if $names.ready && nameStacks.length}
               <div class="mt-3"><NamesPrompt stack={{ name: $names.provider || '' }} stacks={nameStacks} /></div>
             {/if}
@@ -3044,6 +3055,19 @@
               </div>
               <button on:click={doUnlink} class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium bg-fjord-card border border-fjord-border text-fjord-fg-secondary hover:text-fjord-danger hover:border-fjord-danger/40">Unlink</button>
             </div>
+            {#if $names.disconnected}
+              <div class="mt-3">
+                <p class="text-xs text-fjord-fg-dim max-w-prose mb-2">
+                  In <span class="font-mono">{$names.provider}</span>'s Settings, open Connected apps, choose "Connect a fjord…", and paste the link here to reconnect.
+                </p>
+                <form on:submit|preventDefault={doLink} class="flex gap-2 flex-wrap" data-reconnect-linked-proxy>
+                  <input bind:value={linkText} placeholder="https://proxy.apps.lan/link#code=XXXX-XXXX" spellcheck="false" autocomplete="off"
+                    class="flex-1 basis-72 min-w-0 px-3 py-1.5 rounded-md bg-fjord-inset border border-fjord-border text-sm font-mono text-fjord-fg-body focus:outline-none focus:border-fjord-accent" />
+                  <button disabled={linkBusy || !linkText.trim()} class="px-4 py-1.5 rounded-md text-sm font-medium text-white bg-fjord-accent hover:bg-fjord-accent-hover disabled:opacity-40">{linkBusy ? 'Linking…' : 'Reconnect'}</button>
+                </form>
+                {#if linkError}<p class="text-xs text-fjord-warning mt-2">{linkError}</p>{/if}
+              </div>
+            {/if}
             {#if $names.ready && nameStacks.length}
               <div class="mt-3"><NamesPrompt stack={{ name: $names.provider || '' }} stacks={nameStacks} /></div>
             {/if}

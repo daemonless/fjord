@@ -190,7 +190,10 @@ func (s *server) findProvider(ctx context.Context) (*provider, error) {
 			return nil, err
 		}
 		env := full.EnvMap()
-		key := fillVar(rp.Key, env)
+		key := loadNamesStackKey(s.fjordRoot, st.Name)
+		if key == "" {
+			key = fillVar(rp.Key, env)
+		}
 		if key == "" {
 			return nil, fmt.Errorf("%s has no pairing key in its settings; reinstall it from the store", st.Name)
 		}
@@ -423,44 +426,54 @@ func (p *provider) status(ctx context.Context) (providerStatus, int, error) {
 	return st, code, nil
 }
 
-// pinRoot fetches the provider's root (what its trust page serves) and
-// pins it. The root's fingerprint must match what it says it is: a stray
-// answer on the way does not get pinned.
-func (p *provider) pinRoot(ctx context.Context, trustName string) error {
+// fetchPin fetches the provider's root (what its trust page serves) and
+// validates its fingerprint without writing to disk.
+func (p *provider) fetchPin(ctx context.Context, trustName string) (*providerPin, error) {
 	var trust struct {
 		Needed      bool   `json:"needed"`
 		Fingerprint string `json:"fingerprint"`
 		RootURL     string `json:"rootUrl"`
 	}
 	if _, err := p.callNoAuth(ctx, "GET", "/api/v1/trust", &trust); err != nil {
-		return err
+		return nil, err
 	}
 	if !trust.Needed {
-		return p.savePin(&providerPin{TrustName: trustName})
+		return &providerPin{TrustName: trustName}, nil
 	}
 	if trust.RootURL == "" || trust.Fingerprint == "" {
-		return errors.New("it has no root certificate yet")
+		return nil, errors.New("it has no root certificate yet")
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", p.base+trust.RootURL, nil)
 	resp, err := p.client().Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	block, _ := pem.Decode(raw)
 	if block == nil || block.Type != "CERTIFICATE" {
-		return errors.New("the root is not a PEM certificate")
+		return nil, errors.New("the root is not a PEM certificate")
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sum := sha256.Sum256(cert.Raw)
 	if !strings.EqualFold(strings.ReplaceAll(trust.Fingerprint, ":", ""), hex.EncodeToString(sum[:])) {
-		return errors.New("the root's fingerprint does not match what it reports")
+		return nil, errors.New("the root's fingerprint does not match what it reports")
 	}
-	return p.savePin(&providerPin{TrustName: trustName, Root: string(pem.EncodeToMemory(block))})
+	return &providerPin{TrustName: trustName, Root: string(pem.EncodeToMemory(block))}, nil
+}
+
+// pinRoot fetches the provider's root (what its trust page serves) and
+// pins it. The root's fingerprint must match what it says it is: a stray
+// answer on the way does not get pinned.
+func (p *provider) pinRoot(ctx context.Context, trustName string) error {
+	pin, err := p.fetchPin(ctx, trustName)
+	if err != nil {
+		return err
+	}
+	return p.savePin(pin)
 }
 
 // call is one request to the provider's API. out may be nil.
@@ -1332,6 +1345,7 @@ func forgetProviderPin(fjordRoot, stackName string) {
 		return
 	}
 	os.Remove(filepath.Join(fjordRoot, "secrets", "names-"+stackName+".json"))
+	os.Remove(namesStackKeyPath(fjordRoot, stackName))
 }
 
 func writeJSONValue(w http.ResponseWriter, v any) {

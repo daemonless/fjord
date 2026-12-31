@@ -3507,9 +3507,8 @@ msgstr "{0} n'a pu atteindre aucune application"
 msgid "No names added: {0}"
 msgstr "Aucun nom ajouté : {0}"
 
-#: src/NamesPrompt.svelte
-msgid "It disconnected fjord. Names you have still work; to add or change names, reconnect fjord in its Settings."
-msgstr "Il a déconnecté fjord. Les noms que vous avez fonctionnent toujours ; pour en ajouter ou en changer, reconnectez fjord dans ses Réglages."
+#~ msgid "It disconnected fjord. Names you have still work; to add or change names, reconnect fjord in its Settings."
+#~ msgstr "Il a déconnecté fjord. Les noms que vous avez fonctionnent toujours ; pour en ajouter ou en changer, reconnectez fjord dans ses Réglages."
 
 #: src/NamesPrompt.svelte
 msgid "Open its Settings"
@@ -3759,6 +3758,8 @@ msgstr "Lié à <0/><1/>"
 msgid "Unlink"
 msgstr "Délier"
 
+#: src/Settings.svelte
+#: src/Settings.svelte
 #: src/Settings.svelte
 msgid "Linking…"
 msgstr "Liaison…"
@@ -6698,6 +6699,8 @@ msgstr "● terminé"
 msgid "New shell"
 msgstr "Nouveau shell"
 
+#: src/Settings.svelte
+#: src/Settings.svelte
 #: src/Shell.svelte
 #: src/Shell.svelte
 msgid "Reconnect"
@@ -9301,3 +9304,16 @@ msgstr "Ajouter un nom"
 #: src/NamesPrompt.svelte
 msgid "Add names"
 msgstr "Ajouter des noms"
+
+#: src/NamesPrompt.svelte
+msgid "It disconnected fjord. Names you have still work; copy a link from its Connected apps page and paste it in fjord Settings → Names."
+msgstr "Il a déconnecté fjord. Les noms que vous avez fonctionnent toujours ; copiez un lien depuis sa page Applications connectées et collez-le dans Réglages → Noms de fjord."
+
+#: src/NamesPrompt.svelte
+msgid "Reconnect in fjord"
+msgstr "Reconnecter dans fjord"
+
+#: src/Settings.svelte
+#: src/Settings.svelte
+msgid "In <0/>'s Settings, open Connected apps, choose \"Connect a fjord…\", and paste the link here to reconnect."
+msgstr "Dans les Réglages de <0/>, ouvrez Applications connectées, choisissez « Connecter un fjord… », et collez le lien ici pour reconnecter."

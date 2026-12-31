@@ -89,10 +89,11 @@
 </script>
 
 {#if mine && $names.disconnected}
-  <div class="flex items-center gap-3 rounded-lg border border-fjord-border bg-fjord-card px-4 py-2.5 text-sm" role="status">
+  <div class="flex items-center gap-3 rounded-lg border border-fjord-border bg-fjord-card px-4 py-2.5 text-sm flex-wrap" role="status">
     <Icon name="globe" size={14} class="shrink-0 text-fjord-fg-muted" />
-    <span class="flex-1 min-w-0 text-fjord-fg-secondary">It disconnected fjord. Names you have still work; to add or change names, reconnect fjord in its Settings.</span>
+    <span class="flex-1 basis-full sm:basis-auto min-w-0 text-fjord-fg-secondary">It disconnected fjord. Names you have still work; copy a link from its Connected apps page and paste it in fjord Settings → Names.</span>
     <a href={providerSettingsUrl($names, stacks)} target="_blank" rel="noreferrer" class="shrink-0 font-medium text-fjord-accent hover:underline">Open its Settings</a>
+    <a href="#/settings/names" class="shrink-0 font-medium text-fjord-accent hover:underline">Reconnect in fjord</a>
   </div>
 {:else if mine && !$names.ready && !$names.setupToken && $names.error}
   <!-- Set up before, and fjord cannot ask it now: say what is wrong. Names
