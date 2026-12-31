@@ -3,6 +3,39 @@
 Releases are tagged on GitHub; each rc is a pre-release with the pull
 requests it carries. This file is the story per release.
 
+## 0.6.0-rc3 — 2026-12-31
+
+Reverse-proxy reconnect recovery, post-install GPU setup guidance, richer
+unused-volume cleanup details, fail-closed compose validation, and demo
+startup fixes.
+
+- **Reconnect disconnected reverse proxies from Settings.** Allow
+  **Settings > Names** and `POST /api/names/link` to reconnect both
+  locally installed and hand-linked reverse proxies after a key rotation
+  or revocation. Local proxy reconnects redeem directly against the local
+  container endpoint and store a stack-scoped key override to preserve
+  container-only trusted proxy rules and subnet `proxySources`, while
+  hand-linked proxies reconnect in place without tearing down self-HTTPS.
+  (#497)
+- **Reversible name-suggestion dismissal.** Dismissing unnamed-app
+  suggestions now offers an Undo toast and a reachable control to review
+  and add previously hidden apps later. (#496)
+- **Dismissible Finish GPU setup banner.** New installs with host GPU
+  passthrough enabled show a lowest-priority, daemon-tracked setup card
+  with a one-click render-node path copy chip and dismiss button without
+  nagging upgraded stacks. (#492)
+- **Unused volume details in System > Cleanup.** Show each unused Podman
+  volume's origin (anonymous vs. project), size, age, and top entries
+  under a bounded inspection budget, with a calm **All empty** summary
+  when all unused volumes are empty anonymous volumes. (#494, #495)
+- **Corrupt compose fail-closed and UI polish.** Refuse to bring up a
+  stack with malformed `compose.yaml` instead of falling back silently,
+  surface the YAML error on the stack page, and fix mobile badge wrapping
+  and French middot spacing. (#495)
+- **Live demo startup fix and CI smoke test.** Resolve `auth` fetch
+  lazily so the static browser demo boots cleanly, and run a hardened
+  headless Chrome smoke check against the built demo in CI. (#491, #493)
+
 ## 0.6.0-rc2 — 2026-12-28
 
 Catalog and manifest pre-flight hardening and UI dependency updates.
