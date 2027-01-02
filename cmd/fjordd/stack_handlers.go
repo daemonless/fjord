@@ -327,6 +327,8 @@ func (s *server) handleStackRoutes(w http.ResponseWriter, r *http.Request) {
 		s.stackMigrateDataset(w, r, name)
 	case "unpin":
 		s.stackUnpin(w, r, name)
+	case "login":
+		s.stackLoginSet(w, r, name)
 	case "dismiss-failure":
 		s.stackDismissFailure(w, name)
 	default:

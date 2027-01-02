@@ -158,9 +158,22 @@
   {:else if error}
     <p class="text-sm text-fjord-danger">{error}</p>
   {:else}
-    <h3 class="text-sm font-semibold text-fjord-fg-secondary mb-1">Signed in</h3>
+    <div class="flex items-center justify-between gap-3 mb-1">
+      <h3 class="text-sm font-semibold text-fjord-fg-secondary">Signed in</h3>
+      {#if sessions.length > 1 && !everywhereOpen}
+        <button on:click={() => (everywhereOpen = true)} class="shrink-0 px-2.5 py-1 rounded-lg text-xs font-medium bg-fjord-border hover:bg-fjord-danger hover:text-white transition-colors">Sign out everywhere else…</button>
+      {/if}
+    </div>
     <p class="text-xs text-fjord-fg-dim mb-3">Browsers signed in as <b class="text-fjord-fg-body">{user}</b>. A session ends after 30 days unused.</p>
-    <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
+    {#if sessions.length > 1 && everywhereOpen}
+      <form on:submit|preventDefault={endOthers} class="flex items-center gap-2 mb-3 flex-wrap">
+        <input type="password" bind:value={everywherePassword} placeholder="Your password" aria-label="Your password" autocomplete="current-password" class="{input} max-w-60" required />
+        <button type="submit" class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-danger hover:bg-fjord-danger-hover text-white">Sign out everywhere else</button>
+        <button type="button" on:click={() => (everywhereOpen = false)} class="shrink-0 px-3 py-1.5 text-sm text-fjord-fg-muted hover:text-fjord-fg">Cancel</button>
+      </form>
+      {#if everywhereError}<p class="text-sm text-fjord-danger mb-3" role="alert">{everywhereError}</p>{/if}
+    {/if}
+    <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border max-h-72 overflow-y-auto">
       {#each sessions as s (s.id)}
         <div class="flex items-center gap-4 px-4 py-3">
           <div class="min-w-0 flex-1">
@@ -176,18 +189,6 @@
         </div>
       {/each}
     </div>
-    {#if sessions.length > 1}
-      {#if everywhereOpen}
-        <form on:submit|preventDefault={endOthers} class="flex items-center gap-2 mt-3">
-          <input type="password" bind:value={everywherePassword} placeholder="Your password" aria-label="Your password" autocomplete="current-password" class="{input} max-w-60" required />
-          <button type="submit" class="shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-danger hover:bg-fjord-danger-hover text-white">Sign out everywhere else</button>
-          <button type="button" on:click={() => (everywhereOpen = false)} class="shrink-0 px-3 py-1.5 text-sm text-fjord-fg-muted hover:text-fjord-fg">Cancel</button>
-        </form>
-        {#if everywhereError}<p class="text-sm text-fjord-danger mt-2" role="alert">{everywhereError}</p>{/if}
-      {:else}
-        <button on:click={() => (everywhereOpen = true)} class="mt-3 px-3 py-1.5 rounded-lg text-sm font-medium bg-fjord-border hover:bg-fjord-danger hover:text-white transition-colors">Sign out everywhere else…</button>
-      {/if}
-    {/if}
 
     <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Username and password</h3>
     <p class="text-xs text-fjord-fg-dim mb-3">Every other browser is signed out when you change them. Forgot the password? On the host, as root: <code class="font-mono">fjordd passwd</code></p>
@@ -221,7 +222,7 @@
 
     <h3 class="text-sm font-semibold text-fjord-fg-secondary mt-8 mb-1">Recent sign-in activity</h3>
     {#if activity.length}
-      <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border">
+      <div class="border border-fjord-border rounded-xl overflow-hidden divide-y divide-fjord-border max-h-72 overflow-y-auto">
         {#each activity as e}
           <div class="flex items-center gap-4 px-4 py-2.5">
             <span class="w-32 shrink-0 text-xs text-fjord-fg-dim" title={isoDateTime(e.time, true)}>{when(e.time)}</span>

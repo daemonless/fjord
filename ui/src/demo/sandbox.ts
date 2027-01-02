@@ -877,6 +877,25 @@ export class DemoSandbox {
       if (method === 'GET' && sub === 'login') {
         return this.resolveStackLogin(name);
       }
+      if (method === 'POST' && sub === 'login') {
+        const d = this.getStack(name);
+        if (!d) return { status: 404, text: `Stack not found: ${name}` };
+        const body = parseBody();
+        if (typeof body?.dismissed !== 'boolean') {
+          return { status: 400, text: 'dismissed boolean required' };
+        }
+        const cur = this.resolveStackLogin(name);
+        if (cur.status === 204) return { status: 204 };
+        d.state = d.state || { schema_version: 1, engine: d.engine || 'podman' };
+        const hints: string[] = Array.isArray(d.state.pending_hints) ? [...d.state.pending_hints] : [];
+        if (body.dismissed) {
+          d.state.pending_hints = hints.filter((h) => h !== 'login');
+        } else if (!hints.includes('login')) {
+          d.state.pending_hints = [...hints, 'login'];
+        }
+        this.save();
+        return this.resolveStackLogin(name);
+      }
       if (method === 'GET' && sub === 'migrate-dataset') {
         return { status: 200, json: { eligible: false, dataset: `${this.defaultDatasetRoot()}/${name}` } };
       }
@@ -941,6 +960,11 @@ export class DemoSandbox {
       const d = this.getStack(name);
       if (d?.gpu && b.id === 'gpu') {
         d.gpu.hintPending = false;
+        this.save();
+      } else if (d?.state && b.id === 'login') {
+        if (Array.isArray(d.state.pending_hints)) {
+          d.state.pending_hints = d.state.pending_hints.filter((h: string) => h !== 'login');
+        }
         this.save();
       }
       return { status: 204 };
@@ -1664,6 +1688,7 @@ export class DemoSandbox {
         dataset: `${dsRoot}/${slug}`,
         restore_point_policy: 'updates',
         choices: req.choices && Object.keys(req.choices).length ? req.choices : undefined,
+        pending_hints: rawLogin ? ['login'] : undefined,
       },
       status: statusObj,
       services,
@@ -1964,6 +1989,7 @@ export class DemoSandbox {
     if (!user && !password && !note) {
       return { status: 204 };
     }
+    const pendingLogin = Array.isArray(detail.state?.pending_hints) && detail.state.pending_hints.includes('login');
     return {
       status: 200,
       json: {
@@ -1971,6 +1997,7 @@ export class DemoSandbox {
         ...(password ? { password } : {}),
         ...(password && !fromEnv ? { default: true } : {}),
         ...(note ? { note } : {}),
+        ...(!pendingLogin ? { dismissed: true } : {}),
       },
     };
   }

@@ -905,7 +905,12 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	var pendingHints []string
 	if gpuEnabled && gpuCfg != nil && strings.TrimSpace(gpuCfg.Hint) != "" {
-		pendingHints = []string{stack.HintGPU}
+		pendingHints = append(pendingHints, stack.HintGPU)
+	}
+	if m != nil && m.Login != nil {
+		if _, ok := resolveLogin(*m.Login, res.Env); ok {
+			pendingHints = append(pendingHints, stack.HintLogin)
+		}
 	}
 	st.State = &stack.State{
 		Origin:             stack.OriginInfo{Type: "catalog", AppID: req.AppID, Catalog: strings.TrimSpace(req.Catalog)},

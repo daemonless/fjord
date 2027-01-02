@@ -19,6 +19,9 @@ type stackLoginView struct {
 	// the page says to change it.
 	Default bool   `json:"default,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// Dismissed: the operator dismissed the first-time sign-in banner;
+	// credentials remain readable under Settings.
+	Dismissed bool `json:"dismissed,omitempty"`
 }
 
 // stackLogin answers GET /api/stacks/<name>/login: the login the stack's
@@ -43,6 +46,50 @@ func (s *server) stackLogin(w http.ResponseWriter, r *http.Request, name string)
 	json.NewEncoder(w).Encode(v)
 }
 
+// stackLoginSet answers POST /api/stacks/<name>/login with {"dismissed": bool}
+// to hide or restore the first-time sign-in banner (stored via PendingHints so
+// upgraded stacks are never nagged) while keeping credentials reachable under
+// the stack's Settings tab.
+func (s *server) stackLoginSet(w http.ResponseWriter, r *http.Request, name string) {
+	st, err := s.manager.Get(name)
+	if err != nil {
+		http.Error(w, "Stack not found", http.StatusNotFound)
+		return
+	}
+	var req struct {
+		Dismissed *bool `json:"dismissed"`
+	}
+	if err := decodeNonNullJSON(http.MaxBytesReader(w, r.Body, 16<<10), &req); err != nil || req.Dismissed == nil {
+		http.Error(w, "dismissed boolean required", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if _, ok := s.loginOf(ctx, st); !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := s.manager.UpdateState(name, func(st *stack.State) *stack.State {
+		if st == nil {
+			return nil
+		}
+		var changed bool
+		if *req.Dismissed {
+			changed = st.DismissPendingHint(stack.HintLogin)
+		} else {
+			changed = st.AddPendingHint(stack.HintLogin)
+		}
+		if !changed {
+			return nil
+		}
+		return st
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.stackLogin(w, r, name)
+}
+
 func (s *server) loginOf(ctx context.Context, st *stack.Stack) (stackLoginView, bool) {
 	if st.State == nil || st.State.Origin.Type != "catalog" || st.State.Origin.AppID == "" || s.cat == nil {
 		return stackLoginView{}, false
@@ -55,7 +102,12 @@ func (s *server) loginOf(ctx context.Context, st *stack.Stack) (stackLoginView, 
 	if err != nil || m.Login == nil {
 		return stackLoginView{}, false
 	}
-	return resolveLogin(*m.Login, st.EnvMap())
+	v, ok := resolveLogin(*m.Login, st.EnvMap())
+	if !ok {
+		return stackLoginView{}, false
+	}
+	v.Dismissed = !st.State.HasPendingHint(stack.HintLogin)
+	return v, true
 }
 
 // resolveLogin fills a login's ${VAR}s from env. false when a password it

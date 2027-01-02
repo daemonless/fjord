@@ -250,6 +250,19 @@
   let logsMenuOpen = false;
   $: logsSelected = shellContainers.filter((c) => logsSel[c.name] !== false).map((c) => c.name);
   $: logsAll = shellContainers.length > 0 && logsSelected.length === shellContainers.length;
+  $: logsWaitingForContainers = (termStatus === 'running' || !!stack.busy) && shellContainers.length === 0;
+  // Latch auto-start only when the Logs tab was actively waiting for
+  // containers to appear; clears on fire so an empty exited log stream or
+  // manual stop never triggers a fetch loop.
+  let waitingLogsFor = '';
+  $: if (open && tab === 'logs' && logsWaitingForContainers) {
+    waitingLogsFor = stack.name;
+  } else if (waitingLogsFor === stack.name && (!open || tab !== 'logs')) {
+    waitingLogsFor = '';
+  } else if (open && tab === 'logs' && !logsWaitingForContainers && waitingLogsFor === stack.name && shellContainers.length > 0) {
+    waitingLogsFor = '';
+    streamLogs(stack.name);
+  }
 
   function setLogs(pick: (name: string) => boolean) {
     for (const c of shellContainers) logsSel[c.name] = pick(c.name);
@@ -311,7 +324,7 @@
   }
 
   export function followLogsIfActive(name: string) {
-    if (open && tab === 'logs' && logStacking !== name) streamLogs(name);
+    if (open && tab === 'logs' && !logsWaitingForContainers && logStacking !== name) streamLogs(name);
   }
 
   async function showTab(name: string, nextTab: 'output' | 'logs' | 'shell') {
@@ -321,7 +334,7 @@
       localStorage.setItem('fjord.drawerTab', nextTab);
     } catch {}
     if (nextTab === 'logs') {
-      if (logStacking !== name) streamLogs(name);
+      if (!logsWaitingForContainers && logStacking !== name) streamLogs(name);
     } else {
       stopLogs();
       if (nextTab === 'shell') {
@@ -338,7 +351,7 @@
   }
 
   onMount(() => {
-    if (open && tab === 'logs') streamLogs(stack.name);
+    if (open && tab === 'logs' && !logsWaitingForContainers) streamLogs(stack.name);
   });
 
   onDestroy(() => {
@@ -605,7 +618,20 @@
     {/if}
 
     {#if tab === 'logs'}
-      <LogView text={containerLogs[stack.name] || ''} streaming={logStacking === stack.name} />
+      {#if logsWaitingForContainers}
+        <div
+          class="flex-1 flex items-center justify-center gap-2 text-sm text-fjord-fg-dim bg-fjord-card border border-fjord-border rounded-xl"
+        >
+          <span>Waiting for containers to start.</span>
+          <button
+            type="button"
+            on:click={() => showTab(stack.name, 'output')}
+            class="font-medium text-fjord-accent hover:text-fjord-accent-hover transition-colors"
+          >View Output</button>
+        </div>
+      {:else}
+        <LogView text={containerLogs[stack.name] || ''} streaming={logStacking === stack.name} />
+      {/if}
     {:else if tab === 'shell'}
       {#if shellContainer && shellContainerUp}
         {#key stack.name + '/' + shellContainer}

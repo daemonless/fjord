@@ -483,6 +483,10 @@
       originalMakejail = '';
       return;
     }
+    if (switching && (stack.busy || execStatus[stack.name] === 'running') && !(stack.status?.containers?.length)) {
+      drawerTab = 'output';
+      drawerOpen = true;
+    }
     if (narrow && (stack.busy || execStatus[stack.name] === 'running' || execStatus[stack.name] === 'error')) {
       drawerOpen = true;
     }
@@ -1533,6 +1537,9 @@
       // A 200 always carries the id. Keyed by a handle if one ever doesn't,
       // so the terminal still has somewhere to write.
       key = id || 'installing:' + name;
+      stackDetail?.stopLogs();
+      drawerTab = 'output';
+      drawerOpen = true;
       currentView = 'stacks';
       selectedStack = { name: key, displayName: name, dir: '', compose: '', env: '' };
       originalCompose = '';
