@@ -176,8 +176,8 @@ msgstr "<0/> Recherche des conteneurs…"
 #: src/Adopt.svelte
 #: src/JailDaemons.svelte
 #: src/JailPackages.svelte
-#: src/LoginButton.svelte
 #: src/Networks.svelte
+#: src/StackDetail.svelte
 msgid "Hide"
 msgstr "Masquer"
 
@@ -1364,11 +1364,11 @@ msgstr "Copié"
 #: src/FixSnippet.svelte
 #: src/FixSnippet.svelte
 #: src/HistoryList.svelte
-#: src/LoginButton.svelte
-#: src/LoginButton.svelte
 #: src/MarkdownNotes.svelte
 #: src/ServiceResources.svelte
 #: src/Settings.svelte
+#: src/StackDetail.svelte
+#: src/StackDetail.svelte
 #: src/Terminal.svelte
 msgid "Copy"
 msgstr "Copier"
@@ -1910,17 +1910,15 @@ msgstr "Chemin exporté"
 msgid "Share"
 msgstr "Partage"
 
-#: src/LoginButton.svelte
-#: src/LoginButton.svelte
 #: src/RemoteFolderForm.svelte
+#: src/StackDetail.svelte
 #: src/Volumes.svelte
 msgid "User"
 msgstr "Utilisateur"
 
-#: src/LoginButton.svelte
-#: src/LoginButton.svelte
 #: src/RemoteFolderForm.svelte
 #: src/SignIn.svelte
+#: src/StackDetail.svelte
 #: src/StepUpModal.svelte
 #: src/Volumes.svelte
 msgid "Password"
@@ -3327,33 +3325,30 @@ msgstr "Impossible d'installer"
 msgid "Could not fix"
 msgstr "Impossible de corriger"
 
-#. 0: what
-#: src/LoginButton.svelte
-msgid "{0} copied"
-msgstr "{0} copié"
+#~ msgid "{0} copied"
+#~ msgstr "{0} copié"
 
-#: src/LoginButton.svelte
-msgid "How to sign in to this app"
-msgstr "Comment se connecter à cette application"
+#~ msgid "How to sign in to this app"
+#~ msgstr "Comment se connecter à cette application"
 
-#: src/LoginButton.svelte
+#: src/StackDetail.svelte
 msgid "Copy the user name"
 msgstr "Copier le nom d'utilisateur"
 
 #: src/JailDaemons.svelte
-#: src/LoginButton.svelte
+#: src/StackDetail.svelte
 msgid "Show"
 msgstr "Afficher"
 
-#: src/LoginButton.svelte
+#: src/StackDetail.svelte
 msgid "Copy the password"
 msgstr "Copier le mot de passe"
 
-#: src/LoginButton.svelte
+#: src/StackDetail.svelte
+#: src/StackDetail.svelte
 msgid "The app's default login, the same everywhere it is installed: change it in the app."
 msgstr "L'identifiant par défaut de l'application, le même partout où elle est installée : changez-le dans l'application."
 
-#: src/LoginButton.svelte
 #: src/SignIn.svelte
 msgid "Sign in"
 msgstr "Se connecter"
@@ -3488,6 +3483,7 @@ msgstr "{0} · {1} injoignable(s)"
 #: src/OpenMenu.svelte
 #: src/OpenMenu.svelte
 #: src/OpenMenu.svelte
+#: src/StackDetail.svelte
 msgid "Undo"
 msgstr "Annuler"
 
@@ -9317,3 +9313,59 @@ msgstr "Reconnecter dans fjord"
 #: src/Settings.svelte
 msgid "In <0/>'s Settings, open Connected apps, choose \"Connect a fjord…\", and paste the link here to reconnect."
 msgstr "Dans les Réglages de <0/>, ouvrez Applications connectées, choisissez « Connecter un fjord… », et collez le lien ici pour reconnecter."
+
+#: src/StackDetail.svelte
+msgid "User copied"
+msgstr "Utilisateur copié"
+
+#: src/StackDetail.svelte
+msgid "Password copied"
+msgstr "Mot de passe copié"
+
+#: src/StackDetail.svelte
+msgid "Sign-in"
+msgstr "Connexion"
+
+#: src/BottomDrawer.svelte
+msgid "Waiting for containers to start."
+msgstr "En attente du démarrage des conteneurs."
+
+#: src/BottomDrawer.svelte
+msgid "View Output"
+msgstr "Voir la sortie"
+
+#: src/StackDetail.svelte
+msgid "Could not update sign-in banner"
+msgstr "Impossible de mettre à jour la bannière de connexion"
+
+#: src/StackDetail.svelte
+msgid "Sign-in banner dismissed · Still in Settings"
+msgstr "Bannière de connexion masquée · Toujours dans Réglages"
+
+#: src/StackDetail.svelte
+msgid "Default sign-in"
+msgstr "Identifiants par défaut"
+
+#: src/StackDetail.svelte
+msgid "First-time sign-in"
+msgstr "Première connexion"
+
+#: src/StackDetail.svelte
+msgid "Still available in Settings after dismissing."
+msgstr "Toujours disponible dans Réglages après masquage."
+
+#: src/StackDetail.svelte
+msgid "Hide password"
+msgstr "Masquer le mot de passe"
+
+#: src/StackDetail.svelte
+msgid "Show password"
+msgstr "Afficher le mot de passe"
+
+#: src/StackDetail.svelte
+msgid "Show banner"
+msgstr "Afficher la bannière"
+
+#: src/StackDetail.svelte
+msgid "Hide banner"
+msgstr "Masquer la bannière"

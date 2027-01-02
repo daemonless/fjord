@@ -176,8 +176,8 @@ msgstr "<0/> Looking for containers…"
 #: src/Adopt.svelte
 #: src/JailDaemons.svelte
 #: src/JailPackages.svelte
-#: src/LoginButton.svelte
 #: src/Networks.svelte
+#: src/StackDetail.svelte
 msgid "Hide"
 msgstr "Hide"
 
@@ -1364,11 +1364,11 @@ msgstr "Copied"
 #: src/FixSnippet.svelte
 #: src/FixSnippet.svelte
 #: src/HistoryList.svelte
-#: src/LoginButton.svelte
-#: src/LoginButton.svelte
 #: src/MarkdownNotes.svelte
 #: src/ServiceResources.svelte
 #: src/Settings.svelte
+#: src/StackDetail.svelte
+#: src/StackDetail.svelte
 #: src/Terminal.svelte
 msgid "Copy"
 msgstr "Copy"
@@ -1910,17 +1910,15 @@ msgstr "Export path"
 msgid "Share"
 msgstr "Share"
 
-#: src/LoginButton.svelte
-#: src/LoginButton.svelte
 #: src/RemoteFolderForm.svelte
+#: src/StackDetail.svelte
 #: src/Volumes.svelte
 msgid "User"
 msgstr "User"
 
-#: src/LoginButton.svelte
-#: src/LoginButton.svelte
 #: src/RemoteFolderForm.svelte
 #: src/SignIn.svelte
+#: src/StackDetail.svelte
 #: src/StepUpModal.svelte
 #: src/Volumes.svelte
 msgid "Password"
@@ -3327,33 +3325,30 @@ msgstr "Could not install"
 msgid "Could not fix"
 msgstr "Could not fix"
 
-#. 0: what
-#: src/LoginButton.svelte
-msgid "{0} copied"
-msgstr "{0} copied"
+#~ msgid "{0} copied"
+#~ msgstr "{0} copied"
 
-#: src/LoginButton.svelte
-msgid "How to sign in to this app"
-msgstr "How to sign in to this app"
+#~ msgid "How to sign in to this app"
+#~ msgstr "How to sign in to this app"
 
-#: src/LoginButton.svelte
+#: src/StackDetail.svelte
 msgid "Copy the user name"
 msgstr "Copy the user name"
 
 #: src/JailDaemons.svelte
-#: src/LoginButton.svelte
+#: src/StackDetail.svelte
 msgid "Show"
 msgstr "Show"
 
-#: src/LoginButton.svelte
+#: src/StackDetail.svelte
 msgid "Copy the password"
 msgstr "Copy the password"
 
-#: src/LoginButton.svelte
+#: src/StackDetail.svelte
+#: src/StackDetail.svelte
 msgid "The app's default login, the same everywhere it is installed: change it in the app."
 msgstr "The app's default login, the same everywhere it is installed: change it in the app."
 
-#: src/LoginButton.svelte
 #: src/SignIn.svelte
 msgid "Sign in"
 msgstr "Sign in"
@@ -3488,6 +3483,7 @@ msgstr "{0} · {1} could not be reached"
 #: src/OpenMenu.svelte
 #: src/OpenMenu.svelte
 #: src/OpenMenu.svelte
+#: src/StackDetail.svelte
 msgid "Undo"
 msgstr "Undo"
 
@@ -9317,3 +9313,59 @@ msgstr "Reconnect in fjord"
 #: src/Settings.svelte
 msgid "In <0/>'s Settings, open Connected apps, choose \"Connect a fjord…\", and paste the link here to reconnect."
 msgstr "In <0/>'s Settings, open Connected apps, choose \"Connect a fjord…\", and paste the link here to reconnect."
+
+#: src/StackDetail.svelte
+msgid "User copied"
+msgstr "User copied"
+
+#: src/StackDetail.svelte
+msgid "Password copied"
+msgstr "Password copied"
+
+#: src/StackDetail.svelte
+msgid "Sign-in"
+msgstr "Sign-in"
+
+#: src/BottomDrawer.svelte
+msgid "Waiting for containers to start."
+msgstr "Waiting for containers to start."
+
+#: src/BottomDrawer.svelte
+msgid "View Output"
+msgstr "View Output"
+
+#: src/StackDetail.svelte
+msgid "Could not update sign-in banner"
+msgstr "Could not update sign-in banner"
+
+#: src/StackDetail.svelte
+msgid "Sign-in banner dismissed · Still in Settings"
+msgstr "Sign-in banner dismissed · Still in Settings"
+
+#: src/StackDetail.svelte
+msgid "Default sign-in"
+msgstr "Default sign-in"
+
+#: src/StackDetail.svelte
+msgid "First-time sign-in"
+msgstr "First-time sign-in"
+
+#: src/StackDetail.svelte
+msgid "Still available in Settings after dismissing."
+msgstr "Still available in Settings after dismissing."
+
+#: src/StackDetail.svelte
+msgid "Hide password"
+msgstr "Hide password"
+
+#: src/StackDetail.svelte
+msgid "Show password"
+msgstr "Show password"
+
+#: src/StackDetail.svelte
+msgid "Show banner"
+msgstr "Show banner"
+
+#: src/StackDetail.svelte
+msgid "Hide banner"
+msgstr "Hide banner"

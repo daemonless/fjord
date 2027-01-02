@@ -20,7 +20,6 @@
   import { fetchWithStepUp, isStepUpCancelled } from './auth';
   import DirPicker from './DirPicker.svelte';
   import Spinner from './Spinner.svelte';
-  import LoginButton from './LoginButton.svelte';
   import OpenMenu from './OpenMenu.svelte';
   import { names, openBy, deviceTrust, openUrl as nameOrAddress, opensByName, linkUrl } from './names';
   import TrustMark from './TrustMark.svelte';
@@ -354,7 +353,109 @@
     return 'Automatic update failed';
   }
 
-  $: showGPUHint = Boolean(!isDraft && stack?.gpu?.enabled && stack.gpu.hint && stack.gpu.hintPending);
+  type StackLogin = {
+    user?: string;
+    password?: string;
+    default?: boolean;
+    note?: string;
+    dismissed?: boolean;
+  };
+  let stackLogin: StackLogin | null = null;
+  let stackLoginBusy = false;
+  let stackLoginPasswordShown = false;
+  let bannerPasswordShown = false;
+  let copiedLoginUser = false;
+  let copiedLoginPassword = false;
+  let copiedLoginUserTimer: ReturnType<typeof setTimeout> | undefined;
+  let copiedLoginPasswordTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastLoginStack = '';
+  let lastLoginKey = '';
+  let loginLoadSeq = 0;
+
+  async function loadStackLogin(name: string, clearFirst: boolean) {
+    const seq = ++loginLoadSeq;
+    if (clearFirst) {
+      stackLogin = null;
+      stackLoginPasswordShown = false;
+      bannerPasswordShown = false;
+      copiedLoginUser = false;
+      copiedLoginPassword = false;
+      clearTimeout(copiedLoginUserTimer);
+      clearTimeout(copiedLoginPasswordTimer);
+    }
+    if (!name || isDraft) return;
+    try {
+      const r = await fetch(`/api/stacks/${encodeURIComponent(name)}/login`);
+      if (seq !== loginLoadSeq || name !== stack?.name) return;
+      if (r.status === 200) {
+        stackLogin = await r.json();
+      } else if (r.status === 204) {
+        stackLogin = null;
+      }
+    } catch {
+      // no login card is the honest fallback
+    }
+  }
+
+  $: loginStackName = isDraft ? '' : stack?.name || '';
+  $: loginLoadKey = loginStackName ? `${loginStackName}\n${stack?.env || ''}` : '';
+  $: if (loginLoadKey !== lastLoginKey) {
+    const switched = loginStackName !== lastLoginStack;
+    lastLoginStack = loginStackName;
+    lastLoginKey = loginLoadKey;
+    void loadStackLogin(loginStackName, switched);
+  }
+
+  async function setStackLoginDismissed(dismissed: boolean, targetName?: string) {
+    const name = targetName || (isDraft ? '' : stack?.name || '');
+    if (!name || stackLoginBusy) return;
+    stackLoginBusy = true;
+    try {
+      const r = await fetch(`/api/stacks/${encodeURIComponent(name)}/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dismissed }),
+      });
+      if (!r.ok) {
+        const msg = (await r.text()).trim();
+        throw new Error(msg || `HTTP ${r.status}`);
+      }
+      if (r.status === 200 && name === stack?.name) {
+        stackLogin = await r.json();
+      }
+    } catch (e: any) {
+      toast(e?.message || 'Could not update sign-in banner', { kind: 'error' });
+      throw e;
+    } finally {
+      stackLoginBusy = false;
+    }
+  }
+
+  async function dismissLoginBanner() {
+    const target = stack?.name;
+    if (!target) return;
+    try {
+      await setStackLoginDismissed(true, target);
+      bannerPasswordShown = false;
+      toast('Sign-in banner dismissed · Still in Settings', {
+        actionLabel: 'Undo',
+        timeout: 10000,
+        onAction: () => {
+          void setStackLoginDismissed(false, target).catch(() => {});
+        },
+      });
+    } catch {}
+  }
+
+  $: showLoginBanner = Boolean(
+    !isDraft &&
+      !busyNow &&
+      statusLabel(stack?.status) === 'running' &&
+      stackLogin &&
+      !stackLogin.dismissed,
+  );
+
+  $: showGPUHint = Boolean(!isDraft && !busyNow && stack?.gpu?.enabled && stack.gpu.hint && stack.gpu.hintPending);
   $: gpuRenderDevice = (stack?.gpu?.devices || []).find((d) => d.includes('renderD')) || stack?.gpu?.devices?.[0] || '';
   let copiedGPUDevice = false;
 
@@ -399,6 +500,18 @@
             title: failedLabel(stack.state.last_failure.action),
             tone: 'danger' as const,
             subtitle: stack.state.last_failure.message || '',
+          },
+        ]
+      : []),
+    ...(showLoginBanner && stackLogin
+      ? [
+          {
+            id: 'first-time-sign-in',
+            title: stackLogin.default ? 'Default sign-in' : 'First-time sign-in',
+            tone: (stackLogin.default ? 'warning' : 'info') as 'warning' | 'info',
+            subtitle: stackLogin.default
+              ? "The app's default login, the same everywhere it is installed: change it in the app."
+              : stackLogin.note || 'Still available in Settings after dismissing.',
           },
         ]
       : []),
@@ -1253,7 +1366,6 @@
         <span class="min-w-0 max-w-64 truncate font-mono text-sm text-fjord-fg-secondary">{openUrl.replace(/^https?:\/\//, '').replace(/[#?].*$/, '').replace(/\/$/, '')}</span>
         {#if openByName && statusLabel(stack.status) === 'running'}<TrustMark {stacks} size={13} />{/if}
         {#if openHowNote}<span class="shrink-0 text-xs text-fjord-fg-dim" title="An app with its own address answers on its container port; x-fjord web_port is where it would be published at this host's address.">{openHowNote}</span>{/if}
-        <LoginButton stack={stack.name} />
       {:else if isPersistentJail && stack.linkHost}
         <span class="min-w-0 max-w-64 truncate font-mono text-sm text-fjord-fg-secondary">{stack.linkHost}</span>
       {/if}
@@ -1961,6 +2073,90 @@
             >
           </svelte:fragment>
         </Banner>
+      {:else if activeStackNotice.id === 'first-time-sign-in' && stackLogin}
+        <Banner
+          tone={stackLogin.default ? 'warning' : 'info'}
+          icon="key"
+          role="status"
+          data-login-banner
+          queue={stackNoticeQueue}
+          activeId={activeStackNotice.id}
+          on:selectQueue={(e) => (selectedNoticeId = e.detail)}
+        >
+          <svelte:fragment slot="body">
+            <div class="font-semibold text-fjord-fg">{stackLogin.default ? 'Default sign-in' : 'First-time sign-in'}</div>
+            <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose break-words">
+              {#if stackLogin.default}
+                The app's default login, the same everywhere it is installed: change it in the app.
+              {:else if stackLogin.note}
+                {stackLogin.note}
+              {:else}
+                Still available in Settings after dismissing.
+              {/if}
+            </div>
+            {#if stackLogin.default && stackLogin.note}
+              <div class="text-xs text-fjord-fg-secondary mt-0.5 max-w-prose break-words">{stackLogin.note}</div>
+            {/if}
+          </svelte:fragment>
+          <svelte:fragment slot="actions">
+            {#if stackLogin.user}
+              <button
+                type="button"
+                data-copy-login-user
+                on:click={async () => {
+                  if (await copyText(stackLogin?.user ?? '')) {
+                    copiedLoginUser = true;
+                    clearTimeout(copiedLoginUserTimer);
+                    copiedLoginUserTimer = setTimeout(() => (copiedLoginUser = false), 1500);
+                    toast('User copied', { kind: 'success', timeout: 1500 });
+                  }
+                }}
+                title="Copy the user name"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-fjord-fg-secondary hover:text-fjord-fg border border-fjord-border bg-fjord-card/80 hover:bg-fjord-border/40 transition-colors"
+              >
+                <span class="text-fjord-fg-dim">User</span>
+                <span class="font-mono text-fjord-fg-body">{stackLogin.user}</span>
+                <Icon name={copiedLoginUser ? 'check' : 'copy'} size={12} />
+              </button>
+            {/if}
+            {#if stackLogin.password}
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border border-fjord-border bg-fjord-card/80">
+                <span class="text-fjord-fg-dim">Password</span>
+                <span class="font-mono text-fjord-fg-body max-w-44 truncate">{bannerPasswordShown ? stackLogin.password : '••••••••••'}</span>
+                <button
+                  type="button"
+                  on:click={() => (bannerPasswordShown = !bannerPasswordShown)}
+                  title={bannerPasswordShown ? 'Hide' : 'Show'}
+                  aria-label={bannerPasswordShown ? 'Hide password' : 'Show password'}
+                  class="text-fjord-fg-dim hover:text-fjord-fg transition-colors"
+                ><Icon name={bannerPasswordShown ? 'eye-off' : 'eye'} size={12} /></button>
+                <button
+                  type="button"
+                  data-copy-login-password
+                  on:click={async () => {
+                    if (await copyText(stackLogin?.password ?? '')) {
+                      copiedLoginPassword = true;
+                      clearTimeout(copiedLoginPasswordTimer);
+                      copiedLoginPasswordTimer = setTimeout(() => (copiedLoginPassword = false), 1500);
+                      toast('Password copied', { kind: 'success', timeout: 1500 });
+                    }
+                  }}
+                  title="Copy the password"
+                  aria-label="Copy the password"
+                  class="text-fjord-fg-dim hover:text-fjord-fg transition-colors"
+                ><Icon name={copiedLoginPassword ? 'check' : 'copy'} size={12} /></button>
+              </div>
+            {/if}
+            <button
+              type="button"
+              disabled={stackLoginBusy}
+              on:click={dismissLoginBanner}
+              title="Hide this banner; credentials stay in Settings"
+              class="px-2.5 py-1 rounded-md text-xs font-medium text-fjord-fg-muted hover:text-fjord-fg transition-colors disabled:opacity-40"
+              >Dismiss</button
+            >
+          </svelte:fragment>
+        </Banner>
       {:else if activeStackNotice.id === 'gpu-setup-hint' && stack.gpu?.hint}
         <Banner
           tone="info"
@@ -2433,6 +2629,62 @@
                   label="Use host GPU"
                   on:change={(ev) => toggleStackGPU(ev.detail)}
                 />
+              </div>
+            {/if}
+            {#if stackLogin}
+              <span class="text-fjord-fg-muted self-start pt-0.5">Sign-in</span>
+              <div class="flex items-start justify-between gap-3" data-stack-login-settings>
+                <div class="flex flex-col gap-1 min-w-0">
+                  {#if stackLogin.user}
+                    <div class="flex items-center gap-2 text-sm">
+                      <span class="text-fjord-fg-dim w-16 shrink-0">User</span>
+                      <span class="font-mono text-fjord-fg-body truncate">{stackLogin.user}</span>
+                      <button
+                        type="button"
+                        on:click={async () => {
+                          if (await copyText(stackLogin?.user ?? '')) toast('User copied', { kind: 'success', timeout: 1500 });
+                        }}
+                        title="Copy"
+                        aria-label="Copy the user name"
+                        class="text-fjord-fg-dim hover:text-fjord-fg shrink-0"><Icon name="copy" size={13} /></button
+                      >
+                    </div>
+                  {/if}
+                  {#if stackLogin.password}
+                    <div class="flex items-center gap-2 text-sm">
+                      <span class="text-fjord-fg-dim w-16 shrink-0">Password</span>
+                      <span class="font-mono text-fjord-fg-body truncate">{stackLoginPasswordShown ? stackLogin.password : '••••••••••'}</span>
+                      <button
+                        type="button"
+                        on:click={() => (stackLoginPasswordShown = !stackLoginPasswordShown)}
+                        title={stackLoginPasswordShown ? 'Hide' : 'Show'}
+                        aria-label={stackLoginPasswordShown ? 'Hide password' : 'Show password'}
+                        class="text-fjord-fg-dim hover:text-fjord-fg shrink-0"><Icon name={stackLoginPasswordShown ? 'eye-off' : 'eye'} size={13} /></button
+                      >
+                      <button
+                        type="button"
+                        on:click={async () => {
+                          if (await copyText(stackLogin?.password ?? '')) toast('Password copied', { kind: 'success', timeout: 1500 });
+                        }}
+                        title="Copy"
+                        aria-label="Copy the password"
+                        class="text-fjord-fg-dim hover:text-fjord-fg shrink-0"><Icon name="copy" size={13} /></button
+                      >
+                    </div>
+                  {/if}
+                  {#if stackLogin.default}
+                    <span class="text-xs text-fjord-warning">The app's default login, the same everywhere it is installed: change it in the app.</span>
+                  {/if}
+                  {#if stackLogin.note}
+                    <span class="text-xs text-fjord-fg-dim">{stackLogin.note}</span>
+                  {/if}
+                </div>
+                <button
+                  type="button"
+                  disabled={stackLoginBusy}
+                  on:click={() => void setStackLoginDismissed(!stackLogin?.dismissed).catch(() => {})}
+                  class="shrink-0 text-xs px-2.5 py-1 rounded-lg border border-fjord-border text-fjord-fg-secondary hover:text-fjord-fg hover:border-fjord-border-hover transition-colors disabled:opacity-40"
+                >{stackLogin.dismissed ? 'Show banner' : 'Hide banner'}</button>
               </div>
             {/if}
             <label for="stack-group" class="text-fjord-fg-muted">Group</label>

@@ -142,9 +142,9 @@ type State struct {
 	// count, first/last timestamps, last message, and dismissed state. Cleared
 	// automatically when the corresponding unattended task succeeds again.
 	FailureNotices []FailureNotice `json:"failure_notices,omitempty"`
-	// PendingHints records post-install setup hints (such as "gpu") waiting
-	// to be dismissed by the operator. Set on fresh installs or when enabling
-	// a feature so existing stacks are never nagged after an upgrade.
+	// PendingHints records post-install setup hints (such as "gpu", "login")
+	// waiting to be dismissed by the operator. Set on fresh installs or when
+	// enabling a feature so existing stacks are never nagged after an upgrade.
 	PendingHints []string `json:"pending_hints,omitempty"`
 	// PersistentJail marks a first-class persistent OS jail or container
 	// (Stop stops in place without destroying; Update runs package upgrades).
@@ -153,12 +153,13 @@ type State struct {
 
 // Dismissible post-install setup hint IDs.
 const (
-	HintGPU = "gpu"
+	HintGPU   = "gpu"
+	HintLogin = "login"
 )
 
 // ValidHintID reports whether id is a known dismissible setup hint ID.
 func ValidHintID(id string) bool {
-	return id == HintGPU
+	return id == HintGPU || id == HintLogin
 }
 
 // HasPendingHint reports whether id is currently pending on this stack.

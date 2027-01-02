@@ -434,7 +434,7 @@ x-fjord:
     const leftovers = await sb.handle('GET', new URL('http://localhost/api/maintenance/leftovers'), '', fetch);
     expect(leftovers.json.folders).toHaveLength(0);
 
-    // Stacks without x-fjord.login return 204 No Content so LoginButton stays hidden
+    // Stacks without x-fjord.login return 204 No Content so no sign-in banner is shown
     const radarrLogin = await sb.handle('GET', new URL('http://localhost/api/stacks/radarr/login'), '', fetch);
     expect(radarrLogin.status).toBe(204);
 
@@ -469,6 +469,24 @@ x-fjord:
     expect(qbitLogin.json.user).toBe('admin');
     expect(qbitLogin.json.password).toBe('demo-qbittorrent-pass9');
     expect(qbitLogin.json.default).toBeUndefined();
+    expect(qbitLogin.json.dismissed).toBeUndefined();
+
+    const hidden = await sb.handle(
+      'POST',
+      new URL('http://localhost/api/stacks/qbittorrent/login'),
+      JSON.stringify({ dismissed: true }),
+      fetch,
+    );
+    expect(hidden.status).toBe(200);
+    expect(hidden.json.dismissed).toBe(true);
+    const restored = await sb.handle(
+      'POST',
+      new URL('http://localhost/api/stacks/qbittorrent/login'),
+      JSON.stringify({ dismissed: false }),
+      fetch,
+    );
+    expect(restored.status).toBe(200);
+    expect(restored.json.dismissed).toBeUndefined();
   });
 
   it('persists dismissing a stack GPU setup hint', async () => {
